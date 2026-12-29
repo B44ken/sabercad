@@ -39,6 +39,9 @@ GeomType = Enum('GeomType', 'PLANE CYLINDER CONE SPHERE TORUS BEZIER BSPLINE REV
 SortBy = Enum('SortBy', 'LENGTH RADIUS AREA VOLUME DISTANCE')
 Select = Enum('Select', 'ALL LAST NEW')
 Kind = Enum('Kind', 'ARC INTERSECTION TANGENT')
+AngularDirection = Enum('AngularDirection', 'CLOCKWISE COUNTER_CLOCKWISE')
+LengthMode = Enum('LengthMode', 'DIAGONAL HORIZONTAL VERTICAL')
+Transition = Enum('Transition', 'RIGHT ROUND TRANSFORMED')
 Keep = Enum('Keep', 'ALL TOP BOTTOM BOTH INSIDE OUTSIDE')
 CenterOf = Enum('CenterOf', 'GEOMETRY MASS BOUNDING_BOX')
 
@@ -271,7 +274,7 @@ class Axis(Known, metaclass=_Axes):
         return (Vector(point) - self.position).dot(self.direction)
 
 
-def _any_x(z):
+def any_x(z):
     """the x direction OCC picks for a plane that was only given its normal"""
     x, y, z = z
     a, b, c = abs(x), abs(y), abs(z)
@@ -308,7 +311,7 @@ class Plane(Known, metaclass=_Planes):
             origin, own, z_dir = origin.workplane()
             x_dir = own if x_dir is None else x_dir
         z = Vector(z_dir).normalized()
-        x = _any_x(z) if x_dir is None else Vector(x_dir)
+        x = any_x(z) if x_dir is None else Vector(x_dir)
         y = z.cross(x)  # a slanted x_dir is laid flat into the plane, like gp_Ax3 does
         if y.length < 1e-9:
             raise ValueError('x_dir and z_dir must not be parallel')
