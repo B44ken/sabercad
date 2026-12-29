@@ -35,27 +35,27 @@ def edges_changed(body, edges, how, size):
         done = Part(solid=edges_changed(body, first, how, size))
         return edges_changed(done, _again(done, rest), how, size)
     sweeps = [Sweep(corners, chain, up, how, size) for chain, up in chains]
-    solids = {True: [], False: []}  # what goes, and what is added
+    solids, inside = {True: [], False: []}, {True: [], False: []}  # what goes, and what is added
     for sweep in sweeps:
         solids[sweep.convex].append(sweep.solid())
     for key in {key for sweep in sweeps for key in sweep.around}:
         one, two = (sweep for sweep in sweeps if key in sweep.around)
-        solids[one.convex].append(one.around[key] ^ two.around[key])
+        inside[one.convex].append(solid_of(*one.around[key]) ^ solid_of(*two.around[key]))
     for key in full:
         convex, solid = _corner_cut(corners, key, size)
         solids[convex].append(solid)
     solid = body.in_place()
     for convex, op in ((False, OpType.Add), (True, OpType.Subtract)):
         if solids[convex]:
-            solid = Manifold.batch_boolean([solid, *solids[convex]], op)
-    _check(solid, corners, sweeps, full)
+            solid = Manifold.batch_boolean([solid, *_joined(solids[convex]), *inside[convex]], op)
+    _check(solid, corners, sweeps, full, size)
     return solid
 
 
 def corners_changed(sketch, corners, how, size):
     """the same for corners of a sketch"""
     wanted = {corner._key() for corner in corners}
-    edges = [edge for edge in sketch._edges_down() if any(end._key() in wanted for end in edge.ends())]
+    edges = [edge for edge in sketch._edges_down() if any(key in wanted for key in edge.keys())]
     if len(edges) != len(wanted):
         raise Unsupported('a fillet or chamfer of a corner that is no longer there')
     return edges_changed(sketch, edges, how, size).transform(sketch.place.inverse().matrix())
@@ -125,36 +125,38 @@ class Corners:
         todo = list(edges)
         while todo:  # like in OCC it goes on where the next edge is in line with this one
             edge = todo.pop()
-            for at_end, end in enumerate(edge.ends()):
-                for other in self.star(end._key(), edge):
-                    if id(other) not in self.chosen and not edge.is_closed and self._leaving(other, end).dot(
+            for at_end, key in enumerate(edge.keys()):
+                for other in self.star(key, edge):
+                    if id(other) not in self.chosen and not edge.is_closed and self._leaving(other, key).dot(
                             _tangent(edge, at_end) * (1 if at_end else -1)) > 1 - STRAIGHT:
                         self.chosen[id(other)] = other
                         todo.append(other)
 
-    def _leaving(self, edge, corner):
-        return _tangent(edge) if edge.ends()[0]._key() == corner._key() else -_tangent(edge, True)
+    def _leaving(self, edge, key):
+        return _tangent(edge) if edge.keys()[0] == key else -_tangent(edge, True)
 
     def _ending(self, face, key):
         if id(face) not in self._at:
             own = self._at[id(face)] = {}
             for edge in face._edges:
-                for end in {end._key() for end in edge.ends()}:
+                for end in set(edge.keys()):
                     own.setdefault(end, []).append(edge)
         return self._at[id(face)].get(key, ())
 
     def star(self, key, edge):
         """all edges that end in a corner, but those where a face goes on smoothly. `edge` is one of them"""
         if key not in self._stars:
-            found, faces = {}, {}
-            todo = list(edge.on)
+            found, faces, todo = {}, {id(face): face for face in edge.on}, list(edge.on)
             while todo:
-                face = todo.pop()
-                if id(face) not in faces:
-                    faces[id(face)] = face
-                    for other in self._ending(face, key):
+                for other in self._ending(todo.pop(), key):
+                    if id(other) not in found:
                         found[id(other)] = other
-                        todo += other.on
+                        for face in other.on:
+                            if id(face) in faces:
+                                todo = [own for own in todo if own is not face or len(faces) < 3]
+                            else:  # when a second edge leads to this face, there is nothing more to find in it
+                                faces[id(face)] = face
+                                todo.append(face)
             self._stars[key] = [other for other in found.values() if not _smooth(other)], list(faces.values())
         return self._stars[key][0]
 
@@ -187,7 +189,7 @@ class Corners:
         run_of = {id(edge): [edge for edge, _ in chain] for chain, _ in chains for edge, _ in chain}
         for edge in sorted((edge for edge in self.chosen.values() if id(edge) in best), key=order):
             run = run_of[id(edge)]
-            ends = [(key, own) for own in run for key in {end._key() for end in own.ends()} if key in choice]
+            ends = [(key, own) for own in run for key in set(own.keys()) if key in choice]
             if all(key not in done and own in choice[key] for key, own in ends):
                 first += run
                 done |= {key for key, _ in ends}
@@ -216,7 +218,7 @@ class Corners:
                 for ahead in (True, False):
                     while True:
                         last, turned = chain[-1 if ahead else 0]
-                        key = last.ends()[ahead != turned]._key()
+                        key = last.keys()[ahead != turned]
                         following = [other for other in self._ending(face, key) if id(other) in left]
                         if len(following) != 1 or len(self._chosen_at(key)) != 2 or not _alike(last, following[0], face):
                             break
@@ -354,7 +356,7 @@ class Sweep:
             sides.append((curve, flat(out.cross(along) * sign)))
         self.exact = [curve.radius is None for curve, _ in sides]
         self.section, self.slope, self.middle = _section(sides, self.convex, how, size)
-        self.closed = chain[-1][0].ends()[not chain[-1][1]]._key() == start._key()
+        self.closed = chain[-1][0].keys()[not chain[-1][1]] == edge.keys()[turned]
         self.paths = [_path(edge, turned, self.back) for edge, turned in chain]
         self.witness, self.around = [], {}
         self.rows = self._rows()
@@ -363,19 +365,27 @@ class Sweep:
         """the section at every point of the edges"""
         x, y = self.section.T
         points = [edge.polyline()[::-1 if turned else 1] for edge, turned in self.chain]
-        self.points = np.concatenate([own[[0, -1]] if edge.is_line else own for own, (edge, _) in zip(points, self.chain)])
-        spots = [self.back.points(own)[:, :2] for own in points]
-        corners = []
-        for index in range(len(self.paths) + 1):
-            if index in (0, len(self.paths)) and not self.closed:
-                corners.append(self._end(-1 if index else 0, spots[-1 if index else 0][-1 if index else 0]))
-                continue
-            index %= len(self.paths)
-            spot = spots[index][0]
-            one, two = self.paths[index - 1].through(spot), self.paths[index].through(spot)
-            inward = spot + np.outer(x, two.left(spot))
-            smooth = one.left(spot) @ two.left(spot) > 1 - STRAIGHT
-            corners.append(inward if smooth else _meet(one.moved(x), two.moved(x), inward))
+        after = np.cumsum([len(own) for own in points])
+        spots = np.split(self.back.points(np.concatenate(points))[:, :2], after[:-1])
+        # the corners between edges, going inwards along a straight line
+        starts, stops = np.array([own[0] for own in spots]), np.array([own[-1] for own in spots])
+        one = np.array([path.left(spot) for path, spot in zip(self.paths, stops)])
+        two = np.array([path.left(spot) for path, spot in zip(self.paths, starts)])
+        one, inward = np.roll(one, 1, 0), np.empty_like(two)
+        size = 1 + (one * two).sum(1)
+        sharp = size < 0.02
+        inward = np.where(sharp[:, None], two, (one + two) / np.where(sharp, 1, size)[:, None])
+        corners = starts[:, None] + x[:, None] * inward[:, None]
+        for index, path in enumerate(self.paths):
+            before = self.paths[index - 1]
+            if index == 0 and not self.closed:
+                corners[0] = self._end(0, starts[0])
+            elif sharp[index]:
+                raise Unsupported('a fillet or chamfer around a very sharp corner')
+            elif size[index] < 2 - STRAIGHT and not (path.radius is None and before.radius is None):
+                spot = starts[index]  # next to an arc that is not a straight line
+                corners[index] = _meet(before.through(spot).moved(x), path.through(spot).moved(x), corners[index])
+        corners = np.concatenate([corners, corners[:1] if self.closed else self._end(-1, stops[-1])[None]])
         rows, self.parts = [], []
         for path, own, low, high in zip(self.paths, spots, corners, corners[1:]):
             rows.append(low[None])
@@ -394,15 +404,14 @@ class Sweep:
             if short.any():
                 raise Unsupported('a fillet or chamfer that swallows an edge')
             self.parts.append(sum(map(len, rows)))
-        rows = np.concatenate(rows if self.closed else [*rows, corners[-1][None]])
+        rows = np.concatenate(rows if self.closed else [*rows, corners[-1:]])
         rows = np.concatenate([rows, np.broadcast_to(y[:, None], (*rows.shape[:2], 1))], 2)
         return self.place.points(rows.reshape(-1, 3)).reshape(rows.shape)
 
     def _end(self, at, spot):
         """how it stops: against a face, or in the air, or at a chamfer that it meets there"""
         edge, turned = self.chain[at]
-        point = edge.ends()[turned != bool(at)]
-        key, chosen = point._key(), self.corners.chosen
+        point, key, chosen = edge.ends()[turned != bool(at)], edge.keys()[turned != bool(at)], self.corners.chosen
         others = [other for other in self.corners.star(key, edge) if other is not edge]
         if len(others) != 2:
             raise Unsupported('a fillet or chamfer of an edge that ends where many others meet')
@@ -469,7 +478,7 @@ class Sweep:
 
 
 def _swept(rows, closed, faces, clockwise):
-    """a solid from the same ring of points at many places. `faces`: the surface for each side of the ring, from row to row.
+    """the mesh of the same ring of points at many places, as points, triangles and the surface of each. `faces`: the surface for each side of the ring, from row to row.
     `clockwise`: is the ring, seen against the way it goes"""
     around = rows.shape[1]
     index = np.arange(len(rows) * around).reshape(-1, around)
@@ -485,11 +494,32 @@ def _swept(rows, closed, faces, clockwise):
         triangles += [flat[:, ::-1], index[-1][flat]]
         faces.append(np.repeat([ends, ends + 1], len(flat)))
     triangles, faces, points = np.concatenate(triangles), np.concatenate(faces), rows.reshape(-1, 3)
-    _, first, same = np.unique(np.round(points, 9) + 0.0, axis=0, return_index=True, return_inverse=True)
-    triangles = same.reshape(-1)[triangles]
-    a, b, c = triangles.T
-    keep = (a != b) & (b != c) & (c != a)
-    return solid_of(points[first], triangles[keep][:, ::-1 if clockwise else 1], faces[keep])
+    if (np.abs(np.diff(rows, axis=0)).max(2) < 1e-9).any():  # what went into one point is one point
+        _, first, same = np.unique(np.round(points, 9) + 0.0, axis=0, return_index=True, return_inverse=True)
+        points, triangles = points[first], same.reshape(-1)[triangles]
+        a, b, c = triangles.T
+        keep = (a != b) & (b != c) & (c != a)
+        triangles, faces = triangles[keep], faces[keep]
+    return points, triangles[:, ::-1 if clockwise else 1], faces
+
+
+def _joined(meshes):
+    """solids from (points, triangles, faces), those that are apart in one, which is a lot faster"""
+    groups = []
+    for mesh in meshes:
+        low, high = mesh[0].min(0) - 1e-3, mesh[0].max(0) + 1e-3
+        for group in groups:
+            if all((high < own_low).any() or (low > own_high).any() for own_low, own_high, _ in group):
+                group.append((low, high, mesh))
+                break
+        else:
+            groups.append([(low, high, mesh)])
+    solids = []
+    for group in groups:
+        points, triangles, faces = zip(*(mesh for *_, mesh in group))
+        before = np.cumsum([0, *map(len, points[:-1])])
+        solids.append(solid_of(np.concatenate(points), np.concatenate([a + b for a, b in zip(triangles, before)]), np.concatenate(faces)))
+    return solids
 
 
 def _corner_cut(corners, key, size):
@@ -511,7 +541,7 @@ def _corner_cut(corners, key, size):
         if face.kind != GeomType.CYLINDER or len(beside) != 2 or len(straight) != 1:
             raise Unsupported('a chamfer of all edges that meet in a corner')
         # along the straight edge, and around the cylinder
-        out, away = face.out_at(corner), corners._leaving(straight[0], corner)
+        out, away = face.out_at(corner), corners._leaving(straight[0], key)
         into = out.cross(_tangent(straight[0])) * (1 if straight[0].on[0] is face else -1)
         curve = Curve((0, -face.surface.radius * face._side), None, face.surface.radius)
         a, b = _meet(curve, Curve((0, 0), None, size), np.array([1.0, 0.0])).tolist()
@@ -522,40 +552,27 @@ def _corner_cut(corners, key, size):
     if np.linalg.det(points[1:] - points[0]) < 0:
         sides = sides[:, ::-1]
     face = number(1, lambda _: (GeomType.PLANE, center, (spots[1] - spots[0]).cross(spots[2] - spots[0]).normalized()))
-    return convex.pop(), solid_of(points, sides, np.full(4, face))
+    return convex.pop(), (points, sides, np.full(4, face))
 
 
-def _check(solid, corners, sweeps, full):
+def _check(solid, corners, sweeps, full, size):
     """a fillet or chamfer is right if its border is on what is left of the faces, and if it swallowed no other edge"""
-    points = solid.to_mesh64().vert_properties[:, :3]
-    left = set(_names(points))
-
-    def there(spots, off=1e-5):
-        """round faces are flat between the corners of their triangles, so what is not on a corner can be a little off"""
-        spots = [spot for spot, name in zip(np.asarray(spots), _names(spots)) if name not in left]
-        return all(np.abs(points - spot).max(1).min() < off for spot in spots)
-
-    full = [np.array(key) for key in full]
+    spots = [np.array(sweep.witness).reshape(-1, 3) for sweep in sweeps]
     for sweep in sweeps:
-        off = 1e-5 + sweep.size * 1e-3
-        for sure, at in zip(sweep.exact, (0, sweep.slope - 1)):
-            rows = sweep.rows[:, at] if sweep.closed else sweep.rows[1:-1, at]
-            rows = [row for row in rows if all(np.linalg.norm(row - corner) > 3 * sweep.size for corner in full)]
-            if sure and rows and not there(rows):
-                raise Unsupported('a fillet or chamfer that is too large for a face next to it')
-        if sweep.witness and not there(sweep.witness, off):
-            raise Unsupported('a fillet or chamfer that is too large for a face next to it')
-    on_them = {name for sweep in sweeps for name in _names(sweep.points)}
+        rows = sweep.rows if sweep.closed else sweep.rows[1:-1]
+        spots += [rows[:, at] for sure, at in zip(sweep.exact, (0, sweep.slope - 1)) if sure]
+    for key in full:  # near these the border is cut off by the other two
+        spots = [own[np.linalg.norm(own - key, axis=1) > 3 * size] for own in spots]
+    met = {key for edge in corners.chosen.values() for key in edge.keys()}
     faces = {id(face): face for edge in corners.chosen.values() for face in edge.on}
-    others = {id(edge): edge for face in faces.values() for edge in face._edges if id(edge) not in corners.chosen}
-    for edge in others.values():
-        spots = edge.polyline()
-        ends = [name in on_them for name in _names(spots[[0, -1]])]
-        spots = spots[[0, -1]][[not end for end in ends]] if any(ends) else spots
-        if len(spots) and not there(spots):
-            raise Unsupported('a fillet or chamfer that swallows an edge')
-
-
-def _names(points):
-    """points that are the same get the same name, but for a few that are off by a hair"""
-    return list(map(tuple, (np.asarray(points).round(5) + 0.0).tolist()))
+    for edge in {id(edge): edge for face in faces.values() for edge in face._edges if id(edge) not in corners.chosen}.values():
+        points = edge.polyline()
+        ends = [key in met for key in edge.keys()]
+        spots.append(points[[0, -1]][~np.array(ends)] if any(ends) else points)
+    points, spots = solid.to_mesh64().vert_properties[:, :3], np.concatenate(spots)
+    names = lambda own: map(tuple, (own.round(5) + 0.0).tolist())
+    left = set(names(points))
+    for spot in spots[[name not in left for name in names(spots)]]:
+        # round faces are flat between the corners of their triangles, so what is not on a corner can be a little off
+        if np.abs(points - spot).max(1).min() > 1e-5 + size * 1e-3:
+            raise Unsupported('a fillet or chamfer that is too large here')

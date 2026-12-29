@@ -215,7 +215,7 @@ class Vertex(Vector):
 class Edge(Known):
     """a line from a to b, an arc `middle + x cos + y sin` between two angles (x and y hold the radii), or a run of cubic
     bezier pieces. `on`: the faces it lies between. `loose`: it is a ring, and where it starts is not known"""
-    owner = role = points = None
+    owner = role = points = _keys = None
     on = ()
     loose = False
     bend = None  # above 0 if the edge sticks out of its solid, below in an inside corner, see rounds.py
@@ -397,6 +397,12 @@ class Edge(Known):
         if self.points is not None:
             return Vector(self.points[0]), Vector(self.points[-1])
         return self.spot(0), self.spot(1)
+
+    def keys(self):
+        """names of where it starts and stops, the same for all edges that meet there"""
+        if self._keys is None:
+            self._keys = [end._key() for end in self.ends()]
+        return self._keys
 
     def position_at(self, where):
         self._check(where)
