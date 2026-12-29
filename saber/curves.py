@@ -43,6 +43,19 @@ def distance(point, triangles):
     return float(best)
 
 
+def new_in(things, *before):
+    """what is not a part of anything in the lists from before, for Select.LAST and NEW"""
+    before = [old for things_before in before for old in things_before]
+
+    def part_of(thing, old):
+        if isinstance(thing, Vector):
+            return thing == old
+        if isinstance(thing, Edge):
+            return thing.geom_type == old.geom_type and old.holds(thing.spot(0.5))
+        return thing.surface.same(old.surface)
+    return ShapeList(thing for thing in things if not any(part_of(thing, old) for old in before))
+
+
 class ShapeList(Known, list):
     """faces, edges or corners"""
 
@@ -229,12 +242,15 @@ class Edge(Known):
         if periodic:  # OCC doesn't make it smoother than that where it closes
             wanted[0] = wanted[-1] = slope(slice(min(4, count - 1)), at[0])
         elif tangents:
-            if len(tangents) != 2:
-                raise Unsupported('a spline with a tangent at every point')
-            wanted[0], wanted[-1] = ([*Vector(tangent)] for tangent in tangents)
-            if scale:  # like OCC as long as those of the curve through the first three points, also at the other end
-                for end in (0, -1):
-                    wanted[end] *= np.abs(slope(slice(3), at[end])).sum() / np.abs(wanted[end]).sum()
+            if len(tangents) not in (2, count):
+                raise ValueError('a spline needs a tangent at both ends or at every point')
+            places = range(count) if len(tangents) == count else (0, count - 1)
+            for place, tangent in zip(places, tangents):
+                matrix[place] = np.eye(count)[place]
+                wanted[place] = [*Vector(tangent)]
+                if scale:  # like OCC as long as those of the parabola through the points there, with two always the first ones
+                    three = max(0, min(place - 1, count - 3)) if len(tangents) == count else 0
+                    wanted[place] *= np.abs(slope(slice(three, three + 3), at[place])).sum() / np.abs(wanted[place]).sum()
         else:
             wanted[0], wanted[-1] = slope(slice(4), at[0]), slope(slice(-4, None), at[-1])
         if count == 3 and not tangents:  # one parabola
@@ -243,6 +259,11 @@ class Edge(Known):
         slopes, third = np.linalg.solve(matrix, wanted), gap[:, None] / 3
         pieces = np.stack([points[:-1], points[:-1] + slopes[:-1] * third, points[1:] - slopes[1:] * third, points[1:]], 1)
         return Edge(GeomType.BSPLINE, (pieces, at / at[-1]))
+
+    make_line = staticmethod(lambda point1, point2: line(point1, point2))
+    make_three_point_arc = staticmethod(lambda point1, point2, point3: three_point_arc(point1, point2, point3))
+    make_tangent_arc = staticmethod(lambda start, tangent, end: tangent_arc(start, end, tangent=tangent))
+    make_bezier = staticmethod(lambda *points, weights=None: bezier(*points, weights=weights))
 
     # what they are
 
@@ -355,6 +376,18 @@ class Edge(Known):
         if self.points is not None:
             return Vector(self.points[0]), Vector(self.points[-1])
         return self.spot(0), self.spot(1)
+
+    def holds(self, point):
+        """does it go through a point"""
+        a, b = self.ends()
+        if self.is_line:
+            return abs((point - a).length + (b - point).length - (b - a).length) < 1e-7
+        if not self.is_arc:
+            return distance(point, np.stack([self.polyline()[:-1], *[self.polyline()[1:]] * 2], 1)) < 1e-3
+        middle, x, y, start, end = self.data
+        away = point - middle
+        turn = (atan2(away.dot(y), away.dot(x)) - start) % (2 * pi)
+        return abs(away.length - x.length) < 1e-5 and abs(away.dot(x.cross(y))) < 1e-5 * x.length ** 2 and turn < end - start
 
     def keys(self):
         """names of where it starts and stops, the same for all edges that meet there"""
@@ -542,6 +575,14 @@ class Wire(Known):
                 raise Unsupported('a wire of edges that do not connect')
             self._edges = _turned(runs[0])
         self.owner = owner
+
+    make_polygon = staticmethod(lambda vertices, close=True: polyline(*vertices, close=close))
+    make_circle = staticmethod(lambda radius, plane=Plane.XY: Wire([Edge.make_circle(radius, plane)]))
+
+    @staticmethod
+    def make_rect(width, height, plane=Plane.XY):
+        x, y = plane.x_dir * (width / 2), plane.y_dir * (height / 2)
+        return polyline(*(plane.origin + corner for corner in (-x - y, x - y, x + y, y - x)), close=True)
 
     def edges(self):
         return ShapeList(self._edges)
