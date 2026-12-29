@@ -14,9 +14,9 @@ A point is a tuple, and a list of points is a set of points. So with *
 
     A * (0, 0, 5)           moves A
     A * [p, q, r]           puts a copy of A at each point
-    flat * Line((0, 0, 5))  extrudes it
+    flat * Line(z=5)        extrudes it
     curve * Disc(r=2)       is a band with round ends, if both lie in the same plane
-    curve * Sphere(r=2)     is a rod with round ends
+    curve * Sphere(r=2)     is a rod with round ends; band and rod reach 2 past the ends of the curve
     flat * Disc(r=2)        grows it by 2 and rounds its corners
 
 * and @ come before + and -, and go from left to right.
@@ -25,7 +25,7 @@ A point is a tuple, and a list of points is a set of points. So with *
 
     bottom = Disc(r=46)
     sides = Disc(r=46) - Disc(r=40)
-    cup = bottom * Line((0, 0, 4)) + sides * Line((0, 0, 100))
+    cup = bottom * Line(z=4) + sides * Line(z=100)
     handle = Arc(center=(0, 0), r=26, start=-115, end=115) @ Facing((1, 0, 0)) * Sphere(r=4) * (0, 55, 52)
     submit(cup + handle, soften=1)
 """
@@ -53,25 +53,28 @@ class Shape:
     max: Vec3
     volume: float
 
-    def __add__(self, other: SetLike) -> Shape: ...
-    def __sub__(self, other: Shape) -> Shape:
+    def __add__(self, other: SetLike | Zero) -> Shape: ...
+    def __sub__(self, other: Shape | Zero) -> Shape:
         """Two solids, or two flats in the same plane. Anything else is an error."""
         ...
-    def __and__(self, other: Shape) -> Shape:
+    def __and__(self, other: Shape | Zero) -> Shape:
         """Like -."""
         ...
-    def __mul__(self, other: SetLike) -> Shape: ...
+    def __mul__(self, other: SetLike | Zero) -> Shape: ...
     def __matmul__(self, matrix: Matrix | Rows) -> Shape:
         """Turns around the origin, so turn first and move after."""
         ...
 
-    # so that points may also stand on the left, and sum() works
-    def __radd__(self, other: PointLike | int) -> Shape: ...  # the int is the 0 that sum() starts with
-    def __rmul__(self, other: PointLike) -> Shape: ...
+    # points may also stand on the left
+    def __radd__(self, other: PointLike | Zero) -> Shape: ...
+    def __rsub__(self, other: Zero) -> Shape: ...
+    def __rand__(self, other: Zero) -> Shape: ...
+    def __rmul__(self, other: PointLike | Zero) -> Shape: ...
 
 
 PointLike = Vec | Sequence[Vec]
 SetLike = Shape | PointLike
+Zero = int  # only 0, the empty set, because sum() of no shapes gives that
 
 
 class Matrix:
@@ -142,8 +145,11 @@ def Line(end: Vec, /) -> Shape: ...
 def Line(*points: Vec) -> Shape: ...
 @overload
 def Line(*, start: Vec = (0, 0, 0), end: Vec) -> Shape: ...
-def Line(*points: Vec, **ends: Vec) -> Shape:
-    """From the origin to one point, or through several, with corners. Anywhere in space."""
+@overload
+def Line(*, x: float = 0, y: float = 0, z: float = 0) -> Shape: ...
+def Line(*points: Vec, **how: object) -> Shape:
+    """From the origin to one point, or through several, with corners. Anywhere in space.
+    Line(z=5) is Line((0, 0, 5)), straight up."""
     ...
 
 
@@ -159,7 +165,7 @@ def Arc(*, center: Vec = (0, 0), radius: float, start: float, end: float) -> Sha
 def Arc(*, center: Vec = (0, 0), r: float, start: float, end: float) -> Shape: ...
 def Arc(*points: Vec, **how: object) -> Shape:
     """Through three points; or between two, the shorter way round; or around a center from one angle to
-    another, counterclockwise from +x."""
+    another, counterclockwise from +x: start=270, end=90 is the right half."""
     ...
 
 
@@ -190,17 +196,17 @@ def Square(size: float) -> Shape: ...
 
 
 @overload
-def Polygon(points: Sequence[Vec2], /) -> Shape: ...
+def Polygon(points: Sequence[Vec], /) -> Shape: ...
 @overload
-def Polygon(*points: Vec2) -> Shape: ...
+def Polygon(*points: Vec) -> Shape: ...
 def Polygon(*points: object) -> Shape:
-    """The corners in order, either way round."""
+    """The corners in order, either way round, all at z = 0."""
     ...
 
 
 def RegularPolygon(sides: int, radius: float | None = None, *, r: float | None = None, diameter: float | None = None,
                    d: float | None = None, flats: float | None = None) -> Shape:
-    """Size to the corners, or flats=7 from one flat side to the other, as for a nut."""
+    """The first corner is at +x. Size to the corners, or flats=7 from one flat side to the other, as for a nut."""
     ...
 
 
@@ -231,13 +237,15 @@ def RectangularPrism(x: float, y: float, z: float) -> Shape: ...
 
 
 def hull(*shapes: SetLike) -> Shape:
-    """The smallest convex solid around all of them. hull(Disc(r=5), Disc(r=2) * (0, 0, 3)) is a cone."""
+    """The smallest convex solid around all of them, or flat if they all lie in one plane.
+    hull(Disc(r=5), Disc(r=2) * (0, 0, 3)) is a cone, and this cuts a countersunk hole from the top at z = 0:
+    Disc(d=4.5) * Line(z=-20) + hull(Disc(d=9), Disc(d=4.5) * (0, 0, -2.25))"""
     ...
 
 
 def revolve(flat: Shape, angle: float = 360) -> Shape:
     """Around the flat's y axis, which becomes z: x is the distance from the axis, y the height.
-    The flat has to lie at x >= 0."""
+    The flat has to lie in the plane z = 0, at x >= 0."""
     ...
 
 
@@ -257,6 +265,10 @@ def soften(shape: Shape, by: float) -> Shape:
 # ---------------------------------------------------------------- in and out
 
 
+@overload
+def param(label: str, value: int, min: int, max: int, step: int = 1) -> int: ...
+@overload
+def param(label: str, value: float, min: float, max: float, step: float = 1) -> float: ...
 def param(label: str, value: float, min: float, max: float, step: float = 1) -> float:
     """A number the customer can change. Gives back the value."""
     ...
@@ -271,7 +283,7 @@ def dim(label: str, *what: object) -> None:
     ...
 
 
-def submit(*parts: Shape, title: str = "", soften: float = 0) -> None:
+def submit(*parts: Shape | Zero, title: str = "", soften: float = 0) -> None:
     """The last line of a model. Several parts are printed as separate pieces.
     An error if there is nothing solid, or something flat is left over."""
     ...
