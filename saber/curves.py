@@ -229,12 +229,15 @@ class Edge(Known):
         if periodic:  # OCC doesn't make it smoother than that where it closes
             wanted[0] = wanted[-1] = slope(slice(min(4, count - 1)), at[0])
         elif tangents:
-            if len(tangents) != 2:
-                raise Unsupported('a spline with a tangent at every point')
-            wanted[0], wanted[-1] = ([*Vector(tangent)] for tangent in tangents)
-            if scale:  # like OCC as long as those of the curve through the first three points, also at the other end
-                for end in (0, -1):
-                    wanted[end] *= np.abs(slope(slice(3), at[end])).sum() / np.abs(wanted[end]).sum()
+            if len(tangents) not in (2, count):
+                raise ValueError('a spline needs a tangent at both ends or at every point')
+            places = range(count) if len(tangents) == count else (0, count - 1)
+            for place, tangent in zip(places, tangents):
+                matrix[place] = np.eye(count)[place]
+                wanted[place] = [*Vector(tangent)]
+                if scale:  # like OCC as long as those of the parabola through the points there, with two always the first ones
+                    three = max(0, min(place - 1, count - 3)) if len(tangents) == count else 0
+                    wanted[place] *= np.abs(slope(slice(three, three + 3), at[place])).sum() / np.abs(wanted[place]).sum()
         else:
             wanted[0], wanted[-1] = slope(slice(4), at[0]), slope(slice(-4, None), at[-1])
         if count == 3 and not tangents:  # one parabola
@@ -243,6 +246,11 @@ class Edge(Known):
         slopes, third = np.linalg.solve(matrix, wanted), gap[:, None] / 3
         pieces = np.stack([points[:-1], points[:-1] + slopes[:-1] * third, points[1:] - slopes[1:] * third, points[1:]], 1)
         return Edge(GeomType.BSPLINE, (pieces, at / at[-1]))
+
+    make_line = staticmethod(lambda point1, point2: line(point1, point2))
+    make_three_point_arc = staticmethod(lambda point1, point2, point3: three_point_arc(point1, point2, point3))
+    make_tangent_arc = staticmethod(lambda start, tangent, end: tangent_arc(start, end, tangent=tangent))
+    make_bezier = staticmethod(lambda *points, weights=None: bezier(*points, weights=weights))
 
     # what they are
 
@@ -542,6 +550,14 @@ class Wire(Known):
                 raise Unsupported('a wire of edges that do not connect')
             self._edges = _turned(runs[0])
         self.owner = owner
+
+    make_polygon = staticmethod(lambda vertices, close=True: polyline(*vertices, close=close))
+    make_circle = staticmethod(lambda radius, plane=Plane.XY: Wire([Edge.make_circle(radius, plane)]))
+
+    @staticmethod
+    def make_rect(width, height, plane=Plane.XY):
+        x, y = plane.x_dir * (width / 2), plane.y_dir * (height / 2)
+        return polyline(*(plane.origin + corner for corner in (-x - y, x - y, x + y, y - x)), close=True)
 
     def edges(self):
         return ShapeList(self._edges)
