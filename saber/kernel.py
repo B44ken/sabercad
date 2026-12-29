@@ -216,8 +216,7 @@ class Face(Settable):
         return self.surface.way.cross(way).length <= max(tolerance, 1e-9)
 
     def edges(self):
-        around = self.kind in (GeomType.CYLINDER, GeomType.CONE) and self.surface.goes_around and self._around()[2] is None
-        return ShapeList([*self._edges, *([Seam(self)] if around else [])])
+        return ShapeList(self._edges)
 
     def vertices(self):
         return corners_of(self.edges(), self.owner)
@@ -259,21 +258,6 @@ class Face(Settable):
             return self._center
         middle, radius, out = self._around()
         return middle + (out or Plane(middle, z_dir=self.surface.way).x_dir) * radius
-
-
-class Seam(Edge):
-    """the line on a cylinder or cone where the face that goes all around meets itself, on the side of x"""
-
-    def __init__(self, face):
-        own, points = face.surface, face._points()
-        away = points - [*own.point]
-        along = away @ [*own.way]
-        size = np.linalg.norm(away - along[:, None] * [*own.way], axis=1)
-        side = away @ [*Plane(own.point, z_dir=own.way).x_dir] / np.maximum(size, 1e-9)
-        there = np.flatnonzero((side > side.max() - 1e-6) | (size < 1e-6))
-        ends = (Vector(points[there[pick(along[there])]]) for pick in (np.argmin, np.argmax))
-        super().__init__(GeomType.LINE, tuple(ends))
-        self.owner = face.owner
 
 
 def corners_of(edges, owner):
