@@ -10,7 +10,7 @@ import numpy as np
 from . import curves, flat, kernel, lofts, making, rounds, sweeps
 from .curves import new_in, Curve, Edge, ShapeList, Vertex, Wire
 from .flat import CENTERED, Sketch
-from .kernel import Compound, Face, Part, Singles
+from .kernel import Compound, Face, Mistake, Part, Singles
 from .making import Solid
 from .space import (Align, AngularDirection, Axis, BoundBox, CenterOf, GeomType, Keep, Kind, Known, LengthMode, Location, Mode, Plane, Pos, Rot, Rotation, Select,
                     SortBy, Transition, Unsupported, Vector)
@@ -130,6 +130,8 @@ class Builder(Singles):
             obj = self._obj
             if len(places) > 1 or places[0] != HERE[0]:
                 obj = _together([obj.moved(place) for place in places])
+            if isinstance(obj, kernel.Body):
+                obj._spot = places[0] if len(places) == 1 else HERE[0]
             self._placed = self._obj, obj
         return self._placed[1]
 
@@ -244,7 +246,9 @@ def _solid(make):
         solid = make(*sizes, **more)
         if align is not None:
             solid = solid.moved(Location(solid.bounding_box().to_align_offset(align)))
-        return _publish(solid.moved(rotation if isinstance(rotation, Location) else Rotation(*rotation)), mode)
+        solid = solid.moved(rotation if isinstance(rotation, Location) else Rotation(*rotation))
+        solid._spot = HERE[0]
+        return _publish(solid, mode)
     return made
 
 
@@ -435,11 +439,11 @@ def add(objects, rotation=None, clean=True, mode=Mode.ADD):
 
 def _changed(objects, how, size):
     objects, builder = _things(objects), _builder()
+    if not objects:
+        raise Mistake(f'{how}: the selection is empty, there are no edges or corners in it. The filter before it found nothing')
     target = builder._obj if builder is not None else objects[0].owner if objects else None
     if target is None or not target._some():
         raise ValueError('nothing to fillet or chamfer')
-    if not objects:
-        return target
     if isinstance(target, Sketch):
         if not all(isinstance(corner, Vertex) for corner in objects):
             raise ValueError('a sketch takes corners')

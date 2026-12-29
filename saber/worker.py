@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import ON_BUILD123D, _say, dims, params, shown
 from .geometry import matrix, measure, meshed, numbers, topology, write_glb
-from .kernel import write_stl
+from .kernel import Mistake, write_stl
 from .pictures import closed, sheet, thumb
 from .space import Unsupported
 
@@ -81,7 +81,7 @@ def work():
             if not ON_BUILD123D and Unsupported.last:
                 raise Unsupported.last
         except (Exception, Unsupported) as problem:
-            if ON_BUILD123D:
+            if ON_BUILD123D or isinstance(problem, Mistake):
                 raise
             (folder / 'built.json').unlink(missing_ok=True)
             _say(type(problem), problem)

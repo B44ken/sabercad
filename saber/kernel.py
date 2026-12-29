@@ -1,6 +1,7 @@
 """solids: triangles in manifold3d, and for every triangle the number of the exact surface it lies on. a sketch is one too"""
+import sys
 from bisect import bisect_right
-from math import atan2, cos, pi, sin
+from math import asin, atan2, cos, degrees, pi, sin
 
 import numpy as np
 from manifold3d import Error, Manifold, Mesh64, OpType
@@ -74,7 +75,20 @@ def solid_of(points, triangles, faces):
 
 # faces and edges of solids
 
-class Face(Known):
+class Mistake(ValueError):
+    """one in the model that is certain, so build123d is not tried after it"""
+
+
+class Settable(Known):
+    """a model can set what is a property here. anything else would do nothing without a word, so it is refused"""
+    def __setattr__(self, name, value):
+        if name not in ('label', 'color') and type(self).__module__.startswith('saber.') and not isinstance(
+                getattr(type(self), name, None), property) and not sys._getframe(1).f_globals.get('__name__', '').startswith('saber.'):
+            raise Unsupported(f'setting {type(self).__name__}.{name}')
+        object.__setattr__(self, name, value)
+
+
+class Face(Settable):
     """a face of a solid or a sketch. its surface and edges are worked out when they are asked for"""
     owner = fill = _way = _rings = _side = None
 
@@ -447,7 +461,7 @@ def reflection(plane):
     return Location.of(rows, tuple(z * (2 * plane.origin.dot(z))))
 
 
-class Singles(Known):
+class Singles(Settable):
     vertex = lambda self: self.vertices().vertex()
     edge = lambda self: self.edges().edge()
     wire = lambda self: self.wires().wire()
@@ -458,6 +472,7 @@ class Singles(Known):
 class Body(Singles):
     """what solids and sketches have in common. `solid` is None if there is nothing"""
     label, owner, parts, _topology = '', None, None, None
+    _spot = Location()  # where it was moved to since it was made
 
     def __init__(self, solid=None):
         self.solid = solid
@@ -483,11 +498,52 @@ class Body(Singles):
                 face.owner = self
         return self._topology
 
+    @property
+    def location(self):
+        return self._spot
+
+    @location.setter
+    def location(self, to):
+        new = self.moved(to * self._spot.inverse())
+        self.solid, self.parts, self._topology, self._spot = new.solid, new.parts, None, to
+        if 'place' in vars(new):  # a sketch
+            self.place = new.place
+
+    @property
+    def position(self):
+        return self._spot.position
+
+    @position.setter
+    def position(self, to):
+        self.location = Location(Vector(to)) * Location((0, 0, 0), self.orientation)
+
+    @property
+    def orientation(self):
+        """angles around x, y and z, as Rotation takes them"""
+        (a, b, c), (_, _, f), (_, _, i) = self._spot.rows
+        if abs(c) > 1 - 1e-9:  # straight up or down: all of it around x
+            (_, e, _), (_, h, _) = self._spot.rows[1:]
+            return Vector(degrees(atan2(h, e)), 90 if c > 0 else -90, 0)
+        return Vector(degrees(atan2(-f, i)), degrees(asin(c)), degrees(atan2(-b, a)))
+
+    @orientation.setter
+    def orientation(self, to):
+        self.location = Location(self.position) * Location((0, 0, 0), tuple(to))
+
+    def _at_spot(self, location, new):
+        new._spot = location * self._spot
+        return new
+
+    def clean(self):
+        return self
+
     def rotate(self, axis, angle):
         return self.moved(axis.turned(angle))
 
     def mirror(self, plane=Plane.XY):
-        return self.moved(reflection(plane))
+        new = self.moved(reflection(plane))
+        new._spot = Location()
+        return new
 
     def faces(self):
         return ShapeList(face for body in self.bodies() if body for face in body._known()[0])
@@ -520,8 +576,8 @@ class Compound(Body):
 
     def moved(self, location):
         if self.parts is not None:
-            return Compound([part.moved(location) for part in self.parts])
-        return Part(solid=self.solid and self.solid.transform(Location(location).matrix()))
+            return self._at_spot(location, Compound([part.moved(location) for part in self.parts]))
+        return self._at_spot(location, Part(solid=self.solid and self.solid.transform(Location(location).matrix())))
 
     def _with(self, other, how):
         solids = [body.fused() for body in _listed(other) if _bodies(body) and body._some()]

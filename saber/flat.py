@@ -8,7 +8,7 @@ from manifold3d import CrossSection, FillRule, Manifold, OpType, triangulate
 
 from .curves import ShapeList, Wire, chain, flatten, steps
 from .kernel import Body, Face, number, reflection, solid_of
-from .space import Align, GeomType, Location, Plane, Unsupported, Vector
+from .space import Align, BoundBox, GeomType, Location, Plane, Unsupported, Vector
 
 LINE = 'line'  # what a straight run came from. an arc is ('arc', x, y, radius), anything else a tuple of its own
 
@@ -194,7 +194,12 @@ class Sketch(Body):
     area = property(lambda self: self.solid.volume() if self.solid else 0.0)
 
     def moved(self, location):
-        return Sketch(self.solid, Location(location) * self.place, self.up)
+        return self._at_spot(location, Sketch(self.solid, Location(location) * self.place, self.up))
+
+    def bounding_box(self):
+        points = self.solid.to_mesh64().vert_properties[:, :3]
+        points = self.place.points(points[points[:, 2] > -0.5])
+        return BoundBox(points.min(0), points.max(0))
 
     def mirror(self, plane=Plane.XY):
         turn = Location.of(((-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), (0.0, 0.0, 0.0))
