@@ -6,11 +6,6 @@ import numpy as np
 
 from . import ON_BUILD123D, Edge, Face, GeomType, Pos, Vector
 
-FACES = Face,
-if not ON_BUILD123D:
-    from .kernel import BodyFace
-    FACES = Face, BodyFace
-
 KINDS = {GeomType.PLANE: 'plane', GeomType.CYLINDER: 'cylinder', GeomType.LINE: 'line', GeomType.CIRCLE: 'circle'}
 ROUND = 0.15  # radians between two points of a curve
 
@@ -85,6 +80,10 @@ def matrix(place):
     return [value for column, last in zip([*columns, origin], (0, 0, 0, 1)) for value in (*column, last)]
 
 
+def kind_of(face):
+    return KINDS.get(face.geom_type if ON_BUILD123D else face.kind, 'other')
+
+
 def middle_of(face):
     return face.center() if ON_BUILD123D else face.label()
 
@@ -93,7 +92,7 @@ def topology(shape, face_of):
     faces, edges, sides = [], [], {}
     for index, face in enumerate(shape.faces()):
         start, end = np.searchsorted(face_of, [index, index + 1]).tolist()
-        kind = KINDS.get(face.geom_type, 'other')
+        kind = kind_of(face)
         about = {'kind': kind, 'center': numbers(middle_of(face)), 'tris': [start, end - start]}
         if kind == 'plane':
             about['normal'] = numbers(face.normal_at())
@@ -125,7 +124,7 @@ def measure(label, what, box):
         a, b = Vector(box.min), Vector(box.min)
         setattr(b, first.upper(), getattr(box.max, first.upper()))
     elif len(what) == 2:
-        a, b = (thing.center() if isinstance(thing, (Edge, *FACES)) else Vector(thing) for thing in what)
+        a, b = (thing.center() if isinstance(thing, (Edge, Face)) else Vector(thing) for thing in what)
     elif first.geom_type in (GeomType.CIRCLE, GeomType.CYLINDER):
         kind = 'diameter'
         b = first.positions([0.5])[0] if isinstance(first, Edge) else middle_of(first)

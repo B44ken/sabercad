@@ -2,6 +2,8 @@
 from enum import Enum, auto
 from math import cos, radians, sin, sqrt
 
+import numpy as np
+
 TOLERANCE = 1e-6
 
 
@@ -181,6 +183,13 @@ class Location(Known):
     def point(self, vector):
         x, y, z = _three((vector,))
         return Vector(*(a * x + b * y + c * z + d for (a, b, c), d in zip(self.rows, self.at)))
+
+    def points(self, points):
+        """the same for the rows of an array"""
+        return points @ np.array(self.rows).T + self.at
+
+    def matrix(self):
+        return np.column_stack([self.rows, self.at])
 
     def inverse(self):
         rows = tuple(zip(*self.rows))

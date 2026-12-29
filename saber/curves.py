@@ -1,5 +1,5 @@
 """lists of shapes with build123d's selectors, and edges and wires that know exactly what they are"""
-from math import atan2, ceil, cos, pi, radians, sin
+from math import atan2, ceil, cos, hypot, pi, radians, sin
 
 import numpy as np
 
@@ -389,6 +389,14 @@ class Edge(Known):
             return middle + x * cos(angle) + y * sin(angle)
         return Vector(self.at([self._param(where)])[0][0])
 
+    def ends(self):
+        """where it starts and stops"""
+        if self.is_line:
+            return self.data
+        if self.points is not None:
+            return Vector(self.points[0]), Vector(self.points[-1])
+        return self.spot(0), self.spot(1)
+
     def position_at(self, where):
         self._check(where)
         return self.spot(where)
@@ -423,11 +431,17 @@ class Edge(Known):
         if not self.loose:
             at = axis.along(self.center())
             return at, at
-        box = [axis.along(Vector(point)) for point in self.at(np.linspace(0, 1, 129))[0]]
+        if self.geom_type == GeomType.CIRCLE:
+            _, x, y, *_ = self.data
+            at, reach = axis.along(self.arc_center), hypot(x.dot(axis.direction), y.dot(axis.direction))
+            return (at - reach, at + reach) if reach > 1e-9 else (at, at)
+        box = [axis.along(Vector(point)) for point in self.points]
         return min(box), max(box)
 
     def polyline(self):
-        """points fine enough to print, both ends included"""
+        """points fine enough to print, both ends included. for the edge of a solid, those of its triangles"""
+        if self.points is not None:
+            return self.points
         if self.is_line:
             return np.array([[*point] for point in self.data])
         if self.is_arc:
@@ -506,30 +520,56 @@ def _slope(points, at, where):
     return slope
 
 
+class Traced(Edge):
+    """an edge known only by points along it"""
+
+    def __init__(self, points, loose=False):
+        super().__init__(GeomType.OTHER, None)
+        self.points, self.loose = points, loose
+
+    def at(self, t):
+        points = self.points
+        size = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
+        t = np.asarray(t, float) * size[-1]
+        index = np.clip(np.searchsorted(size, t, 'right') - 1, 0, len(points) - 2)
+        step = np.diff(points, axis=0)[index]
+        return points[index] + step * ((t - size[index]) / (size[index + 1] - size[index]))[:, None], step
+
+    length = property(lambda self: float(np.linalg.norm(np.diff(self.points, axis=0), axis=1).sum()))
+
+    def _param(self, where):
+        return where
+
+
 def chain(edges):
-    """edges put end to end, as a list of runs. they are turned around where needed, the first one keeps its direction"""
-    left, runs = list(edges), []
+    """edges put end to end, as a list of runs of (edge, does it have to be turned around). the first one never is"""
+    ends, at = [edge.ends() for edge in edges], {}
+    key = lambda point: (round(point.X, 4), round(point.Y, 4), round(point.Z, 4))
+    for index, pair in enumerate(ends):
+        for point in pair:
+            at.setdefault(key(point), []).append(index)
+    left, runs = dict.fromkeys(range(len(ends))), []
+    near = lambda a, b: abs(a.X - b.X) < 1e-5 and abs(a.Y - b.Y) < 1e-5 and abs(a.Z - b.Z) < 1e-5
     while left:
-        run = [left.pop(0)]
-        start, end = run[0].spot(0), run[0].spot(1)
-        grown = True
-        while grown and left and (start - end).length > 1e-5:
-            grown = False
-            for index, edge in enumerate(left):
-                a, b = edge.spot(0), edge.spot(1)
-                for near, far, at_end, turn in ((a, end, True, False), (b, end, True, True), (b, start, False, False),
-                                                (a, start, False, True)):
-                    if (near - far).length < 1e-5:
-                        edge = edge.reversed() if turn else edge
-                        run.insert(len(run) if at_end else 0, edge)
-                        start, end = run[0].spot(0), run[-1].spot(1)
-                        left.pop(index)
-                        grown = True
-                        break
-                if grown:
+        index = next(iter(left))
+        del left[index]
+        run, tips = [(edges[index], False)], list(ends[index])
+        for tip in (1, 0):  # on from the end, then back from the start
+            while not near(*tips):
+                index = next((other for other in (*at.get(key(tips[tip]), ()), *left) if other in left
+                              and (near(ends[other][0], tips[tip]) or near(ends[other][1], tips[tip]))), None)
+                if index is None:
                     break
+                del left[index]
+                turned = not near(ends[index][1 - tip], tips[tip])
+                run.insert(len(run) if tip else 0, (edges[index], turned))
+                tips[tip] = ends[index][tip != turned]
         runs.append(run)
     return runs
+
+
+def _turned(run):
+    return [edge.reversed() if turned else edge for edge, turned in run]
 
 
 class Wire(Known):
@@ -544,7 +584,7 @@ class Wire(Known):
             runs = chain(self._edges)
             if len(runs) != 1:
                 raise Unsupported('a wire of edges that do not connect')
-            self._edges = runs[0]
+            self._edges = _turned(runs[0])
         self.owner = owner
 
 
@@ -607,6 +647,8 @@ class Wire(Known):
     def __bool__(self):
         return bool(self._edges)
 
+    _some = __bool__
+
 
 class Curve(Wire):
     """any edges, end to end or not"""
@@ -615,7 +657,7 @@ class Curve(Wire):
         self._edges, self.owner = [part for edge in edges for part in edge.edges()], None
 
     def wires(self):
-        return ShapeList([Wire(run) for run in chain(self._edges)], known=True)
+        return ShapeList([Wire(_turned(run)) for run in chain(self._edges)], known=True)
 
     def wire(self):
         return self.wires().wire()
@@ -624,7 +666,7 @@ class Curve(Wire):
         runs = chain(self._edges)
         if len(runs) != 1:
             raise Unsupported('a place along edges that do not connect')
-        return Wire._of(runs[0])
+        return Wire._of(_turned(runs[0]))
 
     def position_at(self, where):
         return self._whole().position_at(where)

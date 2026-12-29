@@ -1,62 +1,35 @@
 """solids from scratch: boxes, balls, and sketches that are extruded or revolved"""
-from functools import lru_cache
-from math import cos, pi, radians, sin
+from math import cos, pi, radians, sin, tan
 
 import numpy as np
 from manifold3d import triangulate
 
 from .curves import steps
-from .flat import LINE, Loop, is_arc
-from .kernel import BodyFace, Part, Prism, number, solid_of
+from .flat import LINE, Loop, check_moved, circle, grid, is_arc, outlines, rectangle_loop, walls
+from .kernel import Part, number, solid_of
 from .space import GeomType, Location, Plane, Unsupported, Vector
 
 
 def box(length, width, height):
     if min(length, width, height) <= 0:
         raise ValueError('a box needs sizes above 0')
-    x, y = length / 2, width / 2
-    made = Part(prisms=[Prism([Loop.polygon([(-x, -y), (x, -y), (x, y), (-x, y)])], Location(), -height / 2, height / 2)])
-    made.prisms[0].is_box = True
-    return made
+    levels = [[(0.0, -height / 2), (0.0, height / 2)]]
+    return Part(solid=walls([rectangle_loop(length, width)], levels, Location(), x=(1, 0, 0), side_x=(0, 0, 1)))
 
 
-def _ring(radius, count):
-    angle = np.linspace(0, 2 * pi, count, endpoint=False)
-    return np.stack([radius * np.cos(angle), radius * np.sin(angle)], 1)
-
-
-def _round(radius):
-    loop = Loop(np.array(_ring(radius, steps(radius, 2 * pi))), [])
-    loop.runs = [(('arc', 0.0, 0.0, float(radius)), 0, len(loop.points))]
-    return loop
-
-
-def _kept(make):
-    """the same ball or cone is often used again. what is made here never changes, but a model may put a label on it"""
-    make = lru_cache(make)
-    return lambda *sizes: Part(prisms=(made := make(*sizes)).prisms, solid=made.solid)
-
-
-def cylinder(radius, height, angle=360):
-    if angle != 360:
-        raise Unsupported('a piece of a cylinder')
-    if min(radius, height) <= 0:
+def cylinder(radius, height):
+    if height <= 0:
         raise ValueError('a cylinder needs sizes above 0')
-    return Part(prisms=[Prism([_round(radius)], Location(), 0.0, height)])
+    return extruded(circle(radius), height)
 
 
-@_kept
-def cone(bottom, top, height, angle=360):
-    if angle != 360:
-        raise Unsupported('a piece of a cone')
+def cone(bottom, top, height):
     if min(bottom, top) < 0 or height <= 0 or bottom == top:
         raise ValueError('a cone needs sizes above 0, and two different radii')
-    return revolved([[Loop.polygon([p for p in ((0, 0), (bottom, 0), (top, height), (0, height)) if p != (0, 0) or bottom])
-                      if top else Loop.polygon([(0, 0), (bottom, 0), (0, height)])]] if bottom else
-                    [[Loop.polygon([(0, 0), (top, height), (0, height)])]], Location())
+    corners = [(0, 0), (bottom, 0), (top, height), (0, height)]
+    return revolved([[Loop.polygon(list(dict.fromkeys(corners)))]], Location())
 
 
-@_kept
 def sphere(radius):
     if radius <= 0:
         raise ValueError('a ball needs a radius above 0')
@@ -68,50 +41,31 @@ def sphere(radius):
     return revolved([[loop]], Location(), around=2 * count)
 
 
-def extruded(faces, amount, both=False, taper=0.0, way=None):
-    """faces along their own normal, or along `way`"""
-    prisms = []
-    for face in faces:
-        if isinstance(face, BodyFace):
-            face = face.flat()
-        place, loops, up = face.place, face.loops, face.place.z_axis.direction
-        reach = amount
-        if way is not None:
-            way = Vector(way).normalized()
-            along = way.dot(up)
-            if abs(along) < 1 - 1e-9:
-                raise Unsupported('extruding at a slant')
-            reach = amount * (1 if along > 0 else -1)
-        else:
-            face._sure()
-        if abs(reach) < 1e-9:
-            raise ValueError('extruding by nothing')
-        low, high = (-abs(reach), abs(reach)) if both else (min(0, reach), max(0, reach))
-        if taper:
-            if both or reach < 0:
-                raise Unsupported('a taper downwards or both ways')
-            if len(loops) > 1 or any(source is not LINE and not is_arc(source) for source, _, _ in loops[0].runs):
-                raise Unsupported('a taper of anything but lines and arcs around one outline')
-        prisms.append(Prism(loops, place, low, high, taper=taper))
-    return joined(prisms)
-
-
-def joined(prisms):
-    """prisms as one body. if none touch, their triangles can go into one mesh"""
-    if len(prisms) == 1:
-        return Part(prisms=prisms)
-    boxes = []
-    for prism in prisms:
-        points = np.concatenate([loop.points for loop in prism.loops])
-        ends = np.concatenate([np.column_stack([points, np.full(len(points), z)]) for z in (prism.low, prism.high)])
-        ends = ends @ np.array(prism.place.rows).T + prism.place.at
-        boxes.append((ends.min(0), ends.max(0)))
-    grown = any(prism.taper for prism in prisms)
-    for i, (low, high) in enumerate(boxes):
-        for other_low, other_high in boxes[:i]:
-            if grown or not ((low > other_high + 1e-6).any() or (other_low > high + 1e-6).any()):
-                return Part()._add([Part(prisms=[prism]) for prism in prisms])
-    return Part(prisms=prisms)
+def extruded(sketch, amount, both=False, taper=0.0, way=None):
+    """a sketch along its normal, or along `way`"""
+    if way is None:
+        sketch.normal()
+    else:
+        along = Vector(way).normalized().dot(sketch.place.z_axis.direction)
+        if abs(along) < 1 - 1e-9:
+            raise Unsupported('extruding at a slant')
+        amount = amount if along > 0 else -amount
+    if abs(amount) < 1e-9:
+        raise ValueError('extruding by nothing')
+    low, high = (-abs(amount), abs(amount)) if both else (min(0, amount), max(0, amount))
+    if not taper:
+        stretch = Location.of(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, high - low)), (0.0, 0.0, high))
+        return Part(solid=sketch.solid.transform((sketch.place * stretch).matrix()))
+    if both or amount < 0:
+        raise Unsupported('a taper downwards or both ways')
+    parts = []
+    for face in sketch.faces():
+        loops, by = outlines(face, sketch.place), tan(radians(taper)) * amount
+        if len(loops) > 1 or any(source is not LINE and not is_arc(source) for source, _, _ in loops[0].runs):
+            raise Unsupported('a taper of anything but lines and arcs around one outline')
+        check_moved(loops, [loops[0].inset(by)])
+        parts.append(Part(solid=walls(loops, [[(0.0, 0.0), (by, amount)]], sketch.place)))
+    return parts[0] + parts[1:]
 
 
 def _disc(count):
@@ -150,8 +104,7 @@ def revolved(groups, place, angle=360.0, around=None):
             index = np.concatenate([index, index[:, :1]], 1)
             if whole:
                 index = np.concatenate([index, index[:1]])
-            a, b, c, d = index[:-1, :-1], index[:-1, 1:], index[1:, 1:], index[1:, :-1]
-            squares = np.stack([a, c, b, a, d, c], -1).reshape(-1, 3)
+            squares = grid(index)[:, ::-1]
             start = number(len(loop.runs), lambda i, loop=loop: _turned(loop, i, place))
             run = np.repeat(np.arange(len(loop.runs)), [last - first for _, first, last in loop.runs])
             on = np.repeat(np.tile(start + run, len(index) - 1), 2)
@@ -173,7 +126,7 @@ def revolved(groups, place, angle=360.0, around=None):
         if not whole:
             flat = np.asarray(triangulate([loop.points for loop in loops]), 'i8')
             cap = number(2, lambda side, end=turn[-1]: (GeomType.PLANE, place.position, place.turn(
-                (-sin(end), cos(end), 0) if side else (0, -1, 0)), None, None))
+                (-sin(end), cos(end), 0) if side else (0, -1, 0))))
             for side in (0, 1):
                 corners = np.concatenate([ends[side] for ends in starts])
                 triangles.append(corners[flat[:, ::-1] if side else flat])
@@ -181,26 +134,26 @@ def revolved(groups, place, angle=360.0, around=None):
         triangles = np.concatenate(triangles)
         if size < 0:
             triangles = triangles[:, ::-1]
-        points = np.concatenate(points) @ np.array(place.rows).T + place.at
+        points = place.points(np.concatenate(points))
         used = np.zeros(len(points), bool)
         used[triangles] = True
         triangles = (np.cumsum(used) - 1)[triangles]
         bodies.append(Part(solid=solid_of(points[used], triangles, np.concatenate(faces))))
-    return bodies[0] if len(bodies) == 1 else Part()._add(bodies)
+    return bodies[0] if len(bodies) == 1 else bodies[0] + bodies[1:]
 
 
 def _turned(loop, i, place):
     """the surface that a run of a loop makes when it goes around"""
     source, first, last = loop.runs[i]
-    up, x = place.z_axis.direction, place.x_axis.direction
+    up = place.z_axis.direction
     a, b = loop.points[first], loop.points[last % len(loop.points)]
     if source is LINE:
         if abs(a[1] - b[1]) < 1e-9:
-            return GeomType.PLANE, place.point((0, 0, a[1])), up if b[0] < a[0] else -up, None, x
+            return GeomType.PLANE, place.point((0, 0, a[1])), up if b[0] < a[0] else -up
         if abs(a[0] - b[0]) < 1e-9:
-            return GeomType.CYLINDER, place.position, up, float(a[0]), x
+            return GeomType.CYLINDER, place.position, up, float(a[0])
         opens = (b[0] - a[0]) / (b[1] - a[1])
-        return GeomType.CONE, place.point((0, 0, a[1] - a[0] / opens)), up, float(opens), x
+        return GeomType.CONE, place.point((0, 0, a[1] - a[0] / opens)), up, float(opens)
     if is_arc(source):
         _, away, height, radius = source
         if abs(away) < 1e-9:
@@ -209,43 +162,24 @@ def _turned(loop, i, place):
     return GeomType.OTHER, place.position, up, source
 
 
-def revolve_faces(faces, axis, angle):
-    groups, place = [], None
-    for face in faces:
-        if isinstance(face, BodyFace):
-            face = face.flat()
-        z = axis.direction
-        normal = face.place.z_axis.direction
-        if abs(normal.dot(z)) > 1e-9 or abs((axis.position - face.place.position).dot(normal)) > 1e-6:
-            raise Unsupported('revolving around an axis that is not in the plane of the sketch')
-        # x points from the axis to where the shape is
-        out = normal.cross(z)
-        points = np.concatenate([loop.points for loop in face.loops])
-        reach = points @ np.array([out.dot(face.place.x_axis.direction), out.dot(face.place.y_axis.direction)])
-        reach = reach + (face.place.position - axis.position).dot(out)
-        if abs(reach.min()) > abs(reach.max()):
-            out = -out
-        own = Plane(axis.position, out, z).location
-        to = own.inverse() * face.place
-        rows = np.array(to.rows)
-        loops = []
-        for loop in face.loops:
-            flat = rows[[0, 2]][:, :2]
-            moved = loop.changed(flat, np.array([to.at[0], to.at[2]]))
-            loops.append(moved if (loop.area() > 0) == (moved.area() > 0) else moved.reversed())
-        groups.append(revolved([loops], own, angle))
-    return groups[0] if len(groups) == 1 else Part()._add(groups)
+def revolve(sketch, axis, angle):
+    z, normal = axis.direction, sketch.place.z_axis.direction
+    if abs(normal.dot(z)) > 1e-9 or abs((axis.position - sketch.place.position).dot(normal)) > 1e-6:
+        raise Unsupported('revolving around an axis that is not in the plane of the sketch')
+    out = normal.cross(z)  # from the axis to where the shape is
+    box = [out.dot(Vector(point) - axis.position) for face in sketch.faces() for point in face._points()]
+    if abs(min(box)) > abs(max(box)):
+        out = -out
+    # x of this place is the distance from the axis and y goes along it
+    groups = [outlines(face, Location.of(tuple(zip(out, z, out.cross(z))), tuple(axis.position))) for face in sketch.faces()]
+    return revolved(groups, Plane(axis.position, out, z).location, angle)
 
 
 class Solid(Part):
     @classmethod
-    def make_box(cls, length, width, height, plane=Plane.XY):
-        return box(length, width, height).moved(plane.location * Location((length / 2, width / 2, height / 2)))
+    def make_cylinder(cls, radius, height, plane=Plane.XY):
+        return cylinder(radius, height).moved(plane.location)
 
     @classmethod
-    def make_cylinder(cls, radius, height, plane=Plane.XY, angle=360):
-        return cylinder(radius, height, angle).moved(plane.location)
-
-    @classmethod
-    def make_cone(cls, base_radius, top_radius, height, plane=Plane.XY, angle=360):
-        return cone(base_radius, top_radius, height, angle).moved(plane.location)
+    def make_cone(cls, base_radius, top_radius, height, plane=Plane.XY):
+        return cone(base_radius, top_radius, height).moved(plane.location)

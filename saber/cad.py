@@ -8,8 +8,8 @@ import numpy as np
 
 from . import curves, flat, kernel, making, rounds, sweeps
 from .curves import Curve, Edge, ShapeList, Vertex, Wire
-from .flat import CENTERED, Face, Sketch
-from .kernel import BodyFace, Compound, Part
+from .flat import CENTERED, Sketch
+from .kernel import Compound, Face, Part
 from .making import Solid
 from .space import (Align, Axis, BoundBox, CenterOf, GeomType, Keep, Kind, Known, Location, Mode, Plane, Pos, Rot, Rotation, Select,
                     SortBy, Unsupported, Vector)
@@ -63,8 +63,6 @@ class Locations(LocationList):
         for point in _flat(points):
             if isinstance(point, Axis):
                 raise Unsupported('Locations(axis)')
-            if isinstance(point, (Face, Sketch, BodyFace)):
-                point = Plane(point)
             own.append(point if isinstance(point, Location) else Location(point))
         super().__init__(own)
 
@@ -93,8 +91,8 @@ class PolarLocations(LocationList):
 
 # builders
 
-def _some(thing):
-    return thing._some() if isinstance(thing, Compound) else bool(thing)
+def _together(things):
+    return things[0] + things[1:]
 
 
 class Builder(Known):
@@ -123,7 +121,7 @@ class Builder(Known):
     def __exit__(self, kind, *_):
         _scopes.pop()
         if kind is None and self.parent is not None and self.mode != Mode.PRIVATE:
-            if not _some(self._obj):
+            if not self._obj._some():
                 raise Unsupported('a builder that made nothing')
             self.parent._accept(self._out(), self.mode)
 
@@ -133,7 +131,7 @@ class Builder(Known):
             places = [where * place for where in self._where for place in self._placements]
             obj = self._obj
             if len(places) > 1 or places[0] != HERE[0]:
-                obj = self._together([obj.moved(place) for place in places])
+                obj = _together([obj.moved(place) for place in places])
             self._placed = self._obj, obj
         return self._placed[1]
 
@@ -144,9 +142,9 @@ class Builder(Known):
             self.pending_edges += thing.edges()
         elif isinstance(thing, Sketch):
             if self._kind == 'part':
-                self.pending_faces += thing._faces
+                self.pending_faces.append(thing)
             elif self._kind == 'sketch':
-                self._combine(Sketch([_laid_flat(face) for face in thing._faces]), mode)
+                self._combine(_laid_flat(thing), mode)
             else:
                 raise RuntimeError('a line can not take a sketch')
         elif self._kind == 'part':
@@ -160,8 +158,8 @@ class Builder(Known):
         if mode == Mode.REPLACE:
             self._obj = thing
         elif mode == Mode.ADD:
-            self._obj = self._obj + thing if _some(self._obj) else thing
-        elif not _some(self._obj):
+            self._obj = self._obj + thing if self._obj._some() else thing
+        elif not self._obj._some():
             raise RuntimeError('Nothing to subtract from' if mode == Mode.SUBTRACT else 'Nothing to intersect with')
         elif mode == Mode.SUBTRACT:
             self._obj = self._obj - thing
@@ -187,10 +185,6 @@ class BuildPart(Builder):
     _kind = 'part'
     _nothing = Part
 
-    @staticmethod
-    def _together(parts):
-        return parts[0] if len(parts) == 1 else parts[0] + parts[1:]
-
     part = property(lambda self: self._out())
     part_local = property(lambda self: self._obj)
 
@@ -199,10 +193,6 @@ class BuildSketch(Builder):
     _kind = 'sketch'
     _nothing = Sketch
 
-    @staticmethod
-    def _together(sketches):
-        return Sketch(sketches)
-
     sketch = property(lambda self: self._out())
     sketch_local = property(lambda self: self._obj)
 
@@ -210,10 +200,6 @@ class BuildSketch(Builder):
 class BuildLine(Builder):
     _kind = 'line'
     _nothing = Curve
-
-    @staticmethod
-    def _together(curves):
-        return Curve(curves)
 
     line = property(lambda self: self._out())
     line_local = property(lambda self: self._obj)
@@ -226,18 +212,15 @@ class BuildLine(Builder):
         self._obj = Curve([self._obj, thing])
 
 
-def _laid_flat(face):
-    """a face as a sketch takes it: into the x and y of the sketch, looking up"""
-    if not face.up:
-        raise Unsupported('a face that is not flat on the ground in a sketch')
-    z = face.place.z_axis.direction
+def _laid_flat(sketch):
+    """a sketch as another one takes it: into its x and y, looking up"""
+    z, at = sketch.normal(), sketch.place.at
     if abs(z.Z) > 1 - 1e-9:
-        if abs(face.place.position.Z) > 1e-6:
-            face = face.moved(Location((0, 0, -face.place.position.Z)))
-        return face if z.Z > 0 else -face
-    x = None if abs(z.X) > 1 - 1e-9 else (1, 0, 0)
-    place = Plane((0, 0, 0), x, z).location.inverse() * face.place
-    return Face(face.loops, Location.of(place.rows, (*place.at[:2], 0.0)))
+        if abs(at[2]) > 1e-6:
+            sketch = sketch.moved(Location((0, 0, -at[2])))
+        return sketch if z.Z > 0 else -sketch
+    sketch = sketch.moved(Plane((0, 0, 0), None if abs(z.X) > 1 - 1e-9 else (1, 0, 0), z).location.inverse())
+    return sketch.moved(Location((0, 0, -sketch.place.at[2])))
 
 
 def _publish(thing, mode):
@@ -251,7 +234,7 @@ def _publish(thing, mode):
     if builder._kind != 'line':
         places = _locations()
         if len(places) > 1 or places[0] != HERE[0]:
-            thing = builder._together([thing.moved(place) for place in places])
+            thing = _together([thing.moved(place) for place in places])
     elif not isinstance(_scopes[-1], Builder):
         raise Unsupported('lines inside of locations')
     builder._accept(thing, mode)
@@ -262,7 +245,7 @@ def _publish(thing, mode):
 
 def _solid_object(made, rotation, align, mode):
     if align is not None:
-        move = made.bounding_box().to_align_offset(align) if made._prism() is None else _recipe_box(made).to_align_offset(align)
+        move = made.bounding_box().to_align_offset(align)
         if move.length > 1e-12:
             made = made.moved(Location(move))
     turn = rotation if isinstance(rotation, Location) else Rotation(*rotation)
@@ -271,30 +254,19 @@ def _solid_object(made, rotation, align, mode):
     return _publish(made, mode)
 
 
-def _recipe_box(made):
-    """without making the triangles"""
-    prism = made._prism()
-    points = np.concatenate([loop.points for loop in prism.loops])
-    ends = np.concatenate([np.column_stack([points, np.full(len(points), z)]) for z in (prism.low, prism.high)])
-    ends = ends @ np.array(prism.place.rows).T + prism.place.at
-    return BoundBox(ends.min(0), ends.max(0))
-
-
-def Box(length, width, height, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
+def Box(length, width, height, *, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
     return _solid_object(making.box(length, width, height), rotation, align, mode)
 
 
-def Cylinder(radius, height, arc_size=360, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
-    return _solid_object(making.cylinder(radius, height, arc_size), rotation, align, mode)
+def Cylinder(radius, height, *, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
+    return _solid_object(making.cylinder(radius, height), rotation, align, mode)
 
 
-def Cone(bottom_radius, top_radius, height, arc_size=360, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
-    return _solid_object(making.cone(bottom_radius, top_radius, height, arc_size), rotation, align, mode)
+def Cone(bottom_radius, top_radius, height, *, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
+    return _solid_object(making.cone(bottom_radius, top_radius, height), rotation, align, mode)
 
 
-def Sphere(radius, arc_size1=-90, arc_size2=90, arc_size3=360, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
-    if (arc_size1, arc_size2, arc_size3) != (-90, 90, 360):
-        raise Unsupported('a piece of a ball')
+def Sphere(radius, *, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
     return _solid_object(making.sphere(radius), rotation, align, mode)
 
 
@@ -306,27 +278,20 @@ def _through():
     return box.diagonal + max((box.center() - place.position).length for place in _locations())
 
 
-def _no_point(point_angle):
-    if point_angle is not None:
-        raise Unsupported('a hole with a pointed end')
+def Hole(radius, depth=None, *, mode=Mode.SUBTRACT):
+    depth = _through() if depth is None else depth
+    return _publish(making.cylinder(radius, 2 * depth).moved(Location((0, 0, -depth))), mode)
 
 
-def _drill(radius, low, high):
-    # build123d's starts on the other side, which is where the center of its face comes from
-    return making.cylinder(radius, high - low).moved(Location((0, 0, low), 180))
-
-
-def CounterBoreHole(radius, counter_bore_radius, counter_bore_depth, depth=None, point_angle=None, mode=Mode.SUBTRACT):
-    _no_point(point_angle)
+def CounterBoreHole(radius, counter_bore_radius, counter_bore_depth, depth=None, *, mode=Mode.SUBTRACT):
     depth = _through() if depth is None else depth
     if not 0 < radius < counter_bore_radius or not 0 < counter_bore_depth < depth:
         raise Unsupported('a counter bore that is smaller or deeper than its hole')
     wide = making.cylinder(counter_bore_radius, counter_bore_depth + depth).moved(Location((0, 0, -counter_bore_depth)))
-    return _publish(_drill(radius, -depth, 0) + wide, mode)
+    return _publish(making.cylinder(radius, depth).moved(Location((0, 0, -depth))) + wide, mode)
 
 
-def CounterSinkHole(radius, counter_sink_radius, depth=None, counter_sink_angle=82, point_angle=None, mode=Mode.SUBTRACT):
-    _no_point(point_angle)
+def CounterSinkHole(radius, counter_sink_radius, depth=None, counter_sink_angle=82, *, mode=Mode.SUBTRACT):
     depth = _through() if depth is None else depth
     slope = tan(radians(counter_sink_angle / 2))
     reach = (counter_sink_radius - radius) / slope
@@ -365,10 +330,10 @@ def _things(things):
     return [thing for thing in _flat([things]) if thing is not None]
 
 
-def _faces(things, name):
+def _sketches(things, name):
     builder = _builder()
     if things is not None:
-        return [face for thing in _things(things) for face in thing.faces()]
+        return flat.sketches(_things(things))
     if builder is None or not builder.pending_faces:
         raise ValueError(f'nothing to {name}, there is no sketch')
     faces, builder.pending_faces = builder.pending_faces, []
@@ -383,18 +348,17 @@ def _give(thing, mode):
     return thing
 
 
-def extrude(to_extrude=None, amount=None, dir=None, until=None, target=None, both=False, taper=0.0, clean=True, mode=Mode.ADD):
-    if until is not None or target is not None:
-        raise Unsupported('extrude(until)')
+def extrude(to_extrude=None, amount=None, dir=None, *, both=False, taper=0.0, clean=True, mode=Mode.ADD):
     if amount is None:
-        raise ValueError('Either amount or until must be provided')
-    return _give(making.extruded(_faces(to_extrude, 'extrude'), amount, both, taper, dir), mode)
+        raise Unsupported('extrude without an amount')
+    return _give(_together([making.extruded(sketch, amount, both, taper, dir) for sketch in _sketches(to_extrude, 'extrude')]), mode)
 
 
 def revolve(profiles=None, axis=Axis.Z, revolution_arc=360.0, clean=True, mode=Mode.ADD):
     if revolution_arc < 0:
         raise Unsupported('revolving backwards')
-    return _give(making.revolve_faces(_faces(profiles, 'revolve'), axis, revolution_arc % 360 or 360), mode)
+    angle = revolution_arc % 360 or 360
+    return _give(_together([making.revolve(sketch, axis, angle) for sketch in _sketches(profiles, 'revolve')]), mode)
 
 
 def sweep(sections=None, path=None, *, clean=True, mode=Mode.ADD):
@@ -407,8 +371,9 @@ def sweep(sections=None, path=None, *, clean=True, mode=Mode.ADD):
         path = Wire([path])
     elif isinstance(path, Curve) or not isinstance(path, Wire):
         path = Wire(Curve(path if isinstance(path, (list, tuple)) else [path])._edges)
-    faces = _faces(sections, 'sweep')
-    return _give(BuildPart._together([sweeps.swept(face, path) for face in faces]), mode)
+    parts = [sweeps.swept(sketch.place, flat.outlines(face, sketch.place), path)
+             for sketch in _sketches(sections, 'sweep') for face in sketch.faces()]
+    return _give(_together(parts), mode)
 
 
 def make_face(edges=None, mode=Mode.ADD):
@@ -419,12 +384,12 @@ def make_face(edges=None, mode=Mode.ADD):
         edges, builder.pending_edges = builder.pending_edges, []
     face = flat.face_from(_things(edges))
     if builder is None:
-        return Sketch([face])
+        return face
     if builder._kind != 'sketch':
         raise RuntimeError('make_face only works in a sketch')
     if abs(face.place.position.Z) > 1e-6:
         raise Unsupported('a face off the ground in a sketch')
-    return _give(Sketch([face]), mode)
+    return _give(face, mode)
 
 
 def insert(objects, rotation=None, clean=True, mode=Mode.ADD):
@@ -435,9 +400,7 @@ def insert(objects, rotation=None, clean=True, mode=Mode.ADD):
         if isinstance(thing, Builder):
             thing = thing._out() if builder._kind == 'part' else thing._obj
         if isinstance(thing, Face):
-            thing = Sketch([thing])
-        if isinstance(thing, BodyFace):
-            thing = Sketch([thing.flat()])
+            thing, = flat.sketches([thing])
         if rotation:
             turn = Rotation(*rotation) if builder._kind == 'part' else Location((0, 0, 0), rotation)
             thing = thing.moved(turn)
@@ -448,29 +411,19 @@ def insert(objects, rotation=None, clean=True, mode=Mode.ADD):
 add = insert
 
 
-def _target(objects):
-    objects = _things(objects)
-    builder = _builder()
-    if builder is not None:
-        return builder, builder._obj, objects
-    if not objects:
+def _changed(objects, how, size):
+    objects, builder = _things(objects), _builder()
+    target = builder._obj if builder is not None else objects[0].owner if objects else None
+    if target is None or not target._some():
         raise ValueError('nothing to fillet or chamfer')
-    return None, objects[0].owner, objects
-
-
-def _changed(objects, end):
-    builder, target, objects = _target(objects)
-    if target is None or not _some(target):
-        raise ValueError('nothing to fillet or chamfer')
-    if isinstance(target, Compound):
-        if not all(isinstance(edge, Edge) for edge in objects):
-            raise ValueError('a solid takes edges')
-        changed = rounds.edges_changed(target, objects, end)
-    elif isinstance(target, (Sketch, Face)):
+    if isinstance(target, Sketch):
         if not all(isinstance(corner, Vertex) for corner in objects):
             raise ValueError('a sketch takes corners')
-        target = Sketch([target]) if isinstance(target, Face) else target
-        changed = flat.corner_change(target, objects, end[1], None if end[0] == 'fillet' else end[1:])
+        changed = Sketch(rounds.corners_changed(target, objects, how, size), target.place, target.up)
+    elif isinstance(target, Compound):
+        if not all(isinstance(edge, Edge) for edge in objects):
+            raise ValueError('a solid takes edges')
+        changed = Part(solid=rounds.edges_changed(target if target.parts is None else Part(solid=target.fused()), objects, how, size))
     else:
         raise Unsupported('a fillet or chamfer of lines')
     if builder is not None:
@@ -479,35 +432,31 @@ def _changed(objects, end):
 
 
 def fillet(objects, radius):
-    return _changed(objects, ('fillet', radius))
+    return _changed(objects, 'fillet', radius)
 
 
-def chamfer(objects, length, length2=None, angle=None, reference=None):
-    if (length2 is not None and length2 != length) or angle is not None or reference is not None:
+def chamfer(objects, length, length2=None):
+    if length2 is not None and length2 != length:
         raise Unsupported('a chamfer with two lengths')
-    return _changed(objects, ('chamfer', length, length))
+    return _changed(objects, 'chamfer', length)
 
 
 def _own(objects):
     builder = _builder()
     if objects is not None:
         return _things(objects)
-    if builder is None or not _some(builder._obj):
+    if builder is None or not builder._obj._some():
         raise ValueError('objects must be provided')
     return [builder._obj]
 
 
-def offset(objects=None, amount=0, openings=None, kind=Kind.ARC, mode=Mode.REPLACE):
+def offset(objects=None, amount=0, *, kind=Kind.ARC, mode=Mode.REPLACE):
     things = _own(objects)
-    if amount == 0 or kind == Kind.TANGENT:
+    if amount == 0 or kind == Kind.TANGENT or not all(isinstance(thing, Sketch) for thing in things):
         raise Unsupported('offset like this')
-    if all(isinstance(thing, (Sketch, Face)) for thing in things) and openings is None:
-        faces = [face for thing in things for face in thing.faces()]
-        if any(not isinstance(face, Face) for face in faces):
-            raise Unsupported('offset of the face of a solid')
-        made = Sketch([flat.offset_face(face, amount, kind == Kind.ARC) for face in faces])
-        return _give(made, mode)
-    raise Unsupported('offset of this')
+    made = [Sketch.of(flat.offset_loops(flat.outlines(face, thing.place), amount, kind == Kind.ARC), thing.place, thing.up)
+            for thing in things for face in thing.faces()]
+    return _give(_together(made), mode)
 
 
 def _context_pick(what):
@@ -533,7 +482,7 @@ def export_stl(to_export, file_path, tolerance=0.001, angular_tolerance=0.1, asc
 
 __all__ = """
 Align Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterOf Circle Compound Cone CounterBoreHole
-CounterSinkHole Curve Cylinder Edge Ellipse FT Face GeomType GridLocations IN Keep Kind Line Location Locations M MM Mode
+CounterSinkHole Curve Cylinder Edge Ellipse FT Face GeomType GridLocations Hole IN Keep Kind Line Location Locations M MM Mode
 Part Plane PolarLocations Polygon Polyline Pos Rectangle RectangleRounded RegularPolygon Rot Rotation Select ShapeList
 Sketch SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU ThreePointArc Vector Vertex Wire add chamfer
 edges export_stl extrude faces fillet insert make_face offset revolve solids sweep vertices wires

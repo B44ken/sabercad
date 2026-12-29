@@ -1,22 +1,20 @@
-"""flat shapes. a loop is a ring of points, and the runs of points that came from one curve each, so that after cutting and
-rounding it is still known which part is a straight line and which is an arc around where"""
-from math import atan2, cos, hypot, pi, radians, sin, sqrt
+"""flat shapes. a loop is a ring of points, and the runs of points that came from one curve each, so that it is known which part
+is a straight line and which is an arc around where. a sketch is a solid 1 thick, so that cutting and rounding it, and finding
+its edges and corners, is the same as for any solid. extruding only stretches it"""
+from math import atan2, cos, hypot, pi, radians, sin
 
 import numpy as np
-from manifold3d import CrossSection, FillRule
+from manifold3d import CrossSection, FillRule, Manifold, OpType, triangulate
 
-from .curves import Curve, Edge, ShapeList, Vertex, Wire, flatten, steps
-from .space import Known, TOLERANCE, Align, BoundBox, GeomType, Location, Plane, Unsupported, Vector
+from .curves import ShapeList, Wire, chain, flatten, steps
+from .kernel import Body, Face, number, solid_of
+from .space import TOLERANCE, Align, BoundBox, GeomType, Location, Plane, Unsupported, Vector
 
 LINE = 'line'  # what a straight run came from. an arc is ('arc', x, y, radius), anything else a tuple of its own
 
 
 def is_arc(source):
     return source[0] == 'arc'
-
-
-def same_source(a, b):
-    return a is b or a[0] == b[0] == 'arc' and max(abs(p - q) for p, q in zip(a[1:], b[1:])) < 1e-6
 
 
 class Loop:
@@ -119,7 +117,7 @@ class Loop:
         for source, first, last in self.runs:
             if is_arc(source):
                 # towards the middle if that is on the inside
-                radius = source[3] - by * (1 if self._bulges(source, first) else -1)
+                radius = source[3] - by * (1 if self.bulges(source, first) else -1)
                 if radius < -TOLERANCE:
                     raise Unsupported('a chamfer, fillet or offset larger than an arc')
                 source = *source[:3], radius
@@ -128,7 +126,7 @@ class Loop:
             runs.append((source, first, last))
         return Loop(self.points + inward * by, runs)
 
-    def _bulges(self, source, first):
+    def bulges(self, source, first):
         a, b = self.points[first], self.points[(first + 1) % len(self.points)]
         return (b[0] - a[0]) * (source[2] - a[1]) - (b[1] - a[1]) * (source[1] - a[0]) > 0
 
@@ -144,435 +142,205 @@ def check_moved(before, after):
         raise Unsupported('a chamfer, fillet or offset that runs into itself')
 
 
-def meet(loops, others, how):
-    """add, subtract or intersect two sets of loops, and find out again what each piece of the outcome came from"""
-    a, b = (CrossSection([loop.points for loop in group], FillRule.Positive) for group in (loops, others))
-    rings = {'+': a.__add__, '-': a.__sub__, '^': a.__xor__}[how](b).to_polygons()
-    sources = [*loops, *others]
-    known = {}  # corner -> the edges it is an end of, as (loop, index)
-    for which, loop in enumerate(sources):
-        count = len(loop.points)
-        for index, (x, y) in enumerate(loop.points.round(6).tolist()):
-            known.setdefault((x + 0.0, y + 0.0), []).extend(((which, index), (which, (index - 1) % count)))
-    starts = np.concatenate([loop.points for loop in sources])
-    ends = np.concatenate([np.roll(loop.points, -1, 0) for loop in sources])
-    names = [(which, index) for which, loop in enumerate(sources) for index in range(len(loop.points))]
-    ahead = ends - starts
-    sizes = (ahead * ahead).sum(1)
-    run_of = []
-    for loop in sources:
-        owner = [None] * len(loop.points)
-        for number, (_, first, last) in enumerate(loop.runs):
-            owner[first:last] = [number] * (last - first)
-        run_of.append(owner)
-
-    def edges_at(point):
-        """all edges that go through a point"""
-        along = np.clip(((point - starts) * ahead).sum(1) / sizes, 0, 1)
-        away = starts + ahead * along[:, None] - point
-        return {names[index] for index in np.flatnonzero((away * away).sum(1) < 1e-11)}
-
-    out = []
-    for ring in rings:
-        if len(ring) < 3:
-            continue
-        on = [set(known.get((x + 0.0, y + 0.0), ())) for x, y in ring.round(6).tolist()]
-        full = [False] * len(ring)
-        tags = []
-        for index in range(len(ring)):
-            following = (index + 1) % len(ring)
-            shared = on[index] & on[following]
-            if not shared:  # one of them is new, or lies on an edge of the other shape
-                for end in (index, following):
-                    if not full[end]:
-                        on[end], full[end] = edges_at(ring[end]), True
-                shared = on[index] & on[following]
-            if shared:
-                which, edge = min(shared)
-                number = run_of[which][edge]
-                tags.append((sources[which].runs[number][0], which, number))
-                continue
-            # two straight edges in one line became one
-            step = ring[following] - ring[index]
-            step /= hypot(*step)
-            for which, edge in on[index]:
-                number = run_of[which][edge]
-                if sources[which].runs[number][0] is LINE:
-                    line = np.roll(sources[which].points, -1, 0)[edge] - sources[which].points[edge]
-                    if abs(line[0] * step[1] - line[1] * step[0]) < 1e-5 * hypot(*line):
-                        tags.append((LINE, which, number))
-                        break
-            else:
-                raise Unsupported('a sketch whose outlines nearly touch')
-        out.append(_runs(np.array(ring), tags))
-    return out
+def walls(loops, bands, place, closed=False, x=None, side_x=None):
+    """a solid from loops in the x and y of `place`. `bands`: the surfaces from the bottom up, each as its levels (moved inwards,
+    z). `closed`: the last level is the first one again,
+    without a top and bottom, and what is inside of the levels is solid. `x`, `side_x`: of the flat ends and the sides, see Surface"""
+    levels = [bands[0][0]] + [level for band in bands for level in band[1:]]
+    band = np.repeat(np.arange(len(bands)), [len(own) - 1 for own in bands])
+    points, triangles, faces, base = [], [], [], 0
+    for loop in loops:
+        count, inward = len(loop.points), loop.inward() if any(by for by, _ in levels) else 0.0
+        points += [np.column_stack([loop.points + inward * by, np.full(count, z)]) for by, z in levels[:len(levels) - closed]]
+        index = np.arange(base, base + count * (len(levels) - closed)).reshape(-1, count)
+        index = np.concatenate([index, index[:closed]])
+        triangles.append(grid(np.concatenate([index, index[:, :1]], 1)))
+        start = number(len(bands) * len(loop.runs), lambda i, loop=loop: side(
+            loop, bands[i // len(loop.runs)], place, i % len(loop.runs), side_x))
+        run = np.repeat(np.arange(len(loop.runs)), [last - first for _, first, last in loop.runs])
+        faces.append(np.repeat((start + band[:, None] * len(loop.runs) + run).reshape(-1), 2))
+        base += count * (len(levels) - closed)
+    if not closed:
+        up = place.z_axis.direction
+        cap = number(2, lambda i: (GeomType.PLANE, place.point((0, 0, levels[-i][1])), up if i else -up, None, True, x))
+        counts = [len(loop.points) for loop in loops]
+        before = np.repeat(np.cumsum([0, *counts[:-1]]) * (len(levels) - 1), counts)  # the rings of other loops lie between
+        for i in (0, 1):
+            ends = [loop.points + loop.inward() * levels[-i][0] if levels[-i][0] else loop.points for loop in loops]
+            index = np.arange(len(before)) + before + (np.repeat(counts, counts) * (len(levels) - 1) if i else 0)
+            flat = np.asarray(triangulate(ends), 'i8')
+            triangles.append(index[flat if i else flat[:, ::-1]])
+            faces.append(np.full(len(flat), cap + i))
+    triangles = np.concatenate(triangles)
+    return solid_of(place.points(np.concatenate(points)), triangles[:, ::-1] if closed else triangles, np.concatenate(faces))
 
 
-def _runs(points, tags):
-    """neighbouring edges from the same line or arc are one run"""
-    count = len(points)
-
-    def joined(i):
-        (a, *whose), (b, *other) = tags[i - 1], tags[i]
-        if a is LINE and b is LINE:
-            p, q = points[i] - points[i - 1], points[(i + 1) % count] - points[i]
-            return abs(p[0] * q[1] - p[1] * q[0]) < 1e-7 * hypot(*p) * hypot(*q) and p @ q > 0
-        return same_source(a, b) if is_arc(a) and is_arc(b) else a is not LINE and b is not LINE and whose == other
-    breaks = [i for i in range(count) if not joined(i)]
-    start = breaks[0] if breaks else 0
-    order = [(start + i) % count for i in range(count)]
-    keep, runs = [], []
-    for i in order:
-        if not runs or not joined(i):
-            runs.append([tags[i][0], len(keep), len(keep) + 1])
-            keep.append(i)
-        elif tags[i][0] is LINE:
-            continue  # the point in the middle of a straight line goes
-        else:
-            runs[-1][2] += 1
-            keep.append(i)
-    return Loop(points[keep], [tuple(run) for run in runs])
+def grid(index):
+    """two triangles for each square between the rows and columns of point numbers"""
+    a, b, c, d = index[:-1, :-1], index[:-1, 1:], index[1:, 1:], index[1:, :-1]
+    return np.stack([a, b, c, a, c, d], -1).reshape(-1, 3)
 
 
-def nest(loops):
-    """outlines with the holes that are in them, as lists of loops with the outline first"""
-    outer = [[loop] for loop in loops if loop.area() > 0]
-    for hole in loops:
-        if hole.area() > 0:
-            continue
-        inside = [group for group in outer if _inside(hole.points[0], group[0].points)]
-        if not inside:
-            raise Unsupported('a hole outside of everything')
-        min(inside, key=lambda group: group[0].area()).append(hole)
-    return outer
+def side(loop, band, place, run, x=None):
+    """the surface that one run of a loop makes from the first to the last level of a band. more than two levels are a fillet"""
+    source, first, last = loop.runs[run]
+    (by, z), (next_by, next_z) = band[0], band[-1]
+    size = max(by, next_by)  # of the fillet, and its middle is as far in, and as high as the lower or higher end of the band
+    middle = z if by < next_by else next_z
+    up = place.z_axis.direction
+    if source is LINE:
+        (ax, ay), (bx, by_) = loop.points[first].tolist(), loop.points[last % len(loop.points)].tolist()
+        along = Vector(bx - ax, by_ - ay, 0).normalized()
+        inside = Vector(-along.Y, along.X, 0)
+        if len(band) > 2:
+            return GeomType.CYLINDER, place.point(inside * size + (ax, ay, middle)), place.turn(along), size
+        slope = inside * (next_by - by) + (0, 0, next_z - z)
+        return GeomType.PLANE, place.point(inside * by + (ax, ay, z)), place.turn(along.cross(slope).normalized()), None, True, x
+    if is_arc(source):
+        _, x, y, radius = source
+        inwards = 1 if loop.bulges(source, first) else -1
+        if len(band) > 2:
+            if abs(radius - size * inwards) < 1e-9:
+                return GeomType.SPHERE, place.point((x, y, middle)), None, size, False
+            return GeomType.TORUS, place.point((x, y, middle)), up, size
+        low, high = radius - by * inwards, radius - next_by * inwards
+        if abs(high - low) < 1e-9:
+            return GeomType.CYLINDER, place.point((x, y, 0)), up, low
+        opens = (high - low) / (next_z - z)
+        return GeomType.CONE, place.point((x, y, z - low / opens)), up, opens
+    return GeomType.OTHER, place.position, up, source
 
 
-def _inside(point, ring):
-    x, y = (ring - point).T
-    a, b = np.roll(x, -1), np.roll(y, -1)
-    cross = (y > 0) != (b > 0)
-    return bool(((x[cross] - y[cross] * (a - x)[cross] / (b - y)[cross]) > 0).sum() % 2)
+def outlines(face, place):
+    """the loops of a flat face, in the x and y of `place`, which lies in it: the outline counterclockwise, holes the other way"""
+    back = place.inverse()
+    loops = [ring_loop(ring, back) for ring in face._loops()]
+    return [loop if (loop.area() > 0) == (index == 0) else loop.reversed() for index, loop in enumerate(loops)]
 
 
-def _box(loops):
-    points = np.concatenate([loop.points for loop in loops])
-    return points.min(0), points.max(0)
+def ring_loop(ring, back):
+    """edges that go around, as chain() gives them, as a Loop in the x and y that `back` leads to"""
+    parts = []
+    for edge, turned in ring:
+        points = back.points(edge.polyline())
+        if np.abs(points[:, 2]).max() > 1e-6:
+            raise Unsupported('a face that is not flat')
+        source = LINE
+        if edge.geom_type == GeomType.CIRCLE:
+            middle = back.point(edge.arc_center)
+            source = 'arc', middle.X, middle.Y, edge.radius
+        elif not edge.is_line:
+            source = 'curve', edge
+        parts.append((source, points[::-1, :2] if turned else points[:, :2]))
+    return Loop.join(parts)
 
 
-def _apart(a, b):
-    (low, high), (other_low, other_high) = _box(a), _box(b)
-    return (low > other_high + 1e-6).any() or (other_low > high + 1e-6).any()
+FLIP = Location.of(((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0)), (0.0, 0.0, 0.0))
 
 
-class Face(Known):
-    """a flat face: loops in the x and y of `place`, the outline first and counterclockwise. `up`: is z of `place` known to
-    be the way build123d would have it"""
-    geom_type = GeomType.PLANE
-    owner = None
+class Sketch(Body):
+    """`solid` is in the x, y and z of `place`, from z = -1 to 0. `up`: is z of `place` known to be the way build123d would
+    have it"""
 
-    def __init__(self, loops=None, place=None, up=True):
-        if not isinstance(loops, list):
-            if isinstance(loops, (Edge, Wire)):
-                made = face_from(loops)
-                loops, place, up = made.loops, made.place, made.up
-            else:
-                raise Unsupported('Face made from this')
-        self.loops, self.place, self.up = loops, place or Location(), up
+    def __init__(self, solid=None, place=None, up=True):
+        super().__init__(solid)
+        self.place, self.up = place or Location(), up
 
-    def workplane(self):
-        self._sure()
-        return self.center(), self.place.x_axis.direction, self.place.z_axis.direction
+    @classmethod
+    def of(cls, loops, place=None, up=True, x_known=True):
+        return Sketch(walls(loops, [[(0.0, -1.0), (0.0, 0.0)]], Location(), x=(1, 0, 0) if x_known else None), place, up)
 
-    def _sure(self):
+    def in_place(self):
+        return self.solid.transform(self.place.matrix())
+
+    def normal(self):
         if not self.up:
             raise Unsupported('which side is up of a face made from lines that are not in a sketch')
-
-    area = property(lambda self: sum(loop.area() for loop in self.loops))
-    is_planar = True
-
-    def center(self, center_of=None):
-        if center_of is not None:
-            raise Unsupported('Face.center(center_of)')
-        return self.place.point((*_centroid(self.loops), 0))
-
-    def normal_at(self, *_):
-        self._sure()
         return self.place.z_axis.direction
 
     def faces(self):
-        return ShapeList([self], known=True)
+        up = self.place.z_axis.direction
+        return ShapeList(face for face in super().faces() if face.is_planar and face.surface.way.dot(up) > 0.5)
 
-    face = lambda self: self
-    solids = lambda self: ShapeList()
+    def _edges_down(self):
+        """what it has at its corners, as a solid"""
+        way = self.place.z_axis.direction
+        edges = {id(edge): edge for face in self._known()[0] for edge in face._edges if edge.is_line}.values()
+        return [edge for edge in edges if abs((edge.data[1] - edge.data[0]).dot(way)) > 0.5
+                and (edge.data[1] - edge.data[0]).cross(way).length < 1e-9]
 
-    def _runs_along(self, way, flat, tolerance):
-        return self.place.z_axis.direction.cross(way).length <= max(tolerance, 1e-9)
-
-    def wires(self):
-        return ShapeList(Wire(loop_edges(loop, self.place, self), owner=self) for loop in self.loops)
-
-    def outer_wire(self):
-        return Wire(loop_edges(self.loops[0], self.place, self), owner=self)
-
-    def inner_wires(self):
-        return ShapeList(Wire(loop_edges(loop, self.place, self), owner=self) for loop in self.loops[1:])
-
-    def edges(self):
-        return ShapeList(edge for loop in self.loops for edge in loop_edges(loop, self.place, self))
-
-    def vertices(self):
-        return ShapeList(Vertex(self.place.point((*loop.points[at], 0)), owner=self)
-                         for loop in self.loops for at in loop.corners())
-
-    def bounding_box(self):
-        return loops_box(self.loops, self.place)
-
-    def moved(self, location):
-        return Face(self.loops, Location(location) * self.place, self.up)
-
-    def __rmul__(self, other):
-        return self.moved(other.location) if isinstance(other, Plane) else NotImplemented
-
-    def __neg__(self):
-        turned = Location.of(((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0)), (0.0, 0.0, 0.0))
-        flip = ((1, 0), (0, -1))
-        return Face([loop.changed(flip, 0).reversed() for loop in self.loops], self.place * turned, self.up)
-
-    def __add__(self, other):
-        return Sketch([self]) + other
-
-    def __sub__(self, other):
-        return Sketch([self]) - other
-
-    def __and__(self, other):
-        return Sketch([self]) & other
-
-
-def loose_ring(loop, run):
-    """a whole circle that doesn't start at its x, which can be how it was turned, or just what a 2D boolean gave"""
-    source, first, last = run
-    if not is_arc(source) or last - first < len(loop.points):
-        return False
-    return abs(loop.points[first][1] - source[2]) > 1e-9 or loop.points[first][0] < source[1]
-
-
-def loop_edges(loop, place, owner):
-    """the exact edges of a loop, in space"""
-    return [loop_edge(loop, run, place, owner) for run in loop.runs]
-
-
-def loop_edge(loop, run, place, owner=None):
-    """the exact edge of one run"""
-    source, first, last = run
-    if source is LINE:
-        a, b = loop.points[first], loop.points[last % len(loop.points)]
-        edge = Edge(GeomType.LINE, (place.point((*a, 0)), place.point((*b, 0))))
-    elif is_arc(source):
-        _, x, y, radius = source
-        a, b, c = loop.points[first], loop.points[first + 1 if first + 1 < len(loop.points) else 0], loop.points[last % len(loop.points)]
-        left = (a[0] - x) * (b[1] - y) - (a[1] - y) * (b[0] - x) > 0
-        start, end = atan2(a[1] - y, a[0] - x), atan2(c[1] - y, c[0] - x)
-        size = (end - start if left else start - end) % (2 * pi)
-        if last - first == len(loop.points) or size < 1e-9:
-            size = 2 * pi
-        across = place.turn((cos(start), sin(start), 0)) * radius
-        along = place.turn((-sin(start), cos(start), 0)) * (radius if left else -radius)
-        edge = Edge(GeomType.CIRCLE, (place.point((x, y, 0)), across, along, 0.0, size))
-        edge.loose = loose_ring(loop, run)
-    else:
-        edge = Edge(GeomType.OTHER, None)
-        edge.points = np.array([[*place.point((*point, 0))] for point in loop.piece(first, last)])
-        edge.__class__ = Traced
-    edge.owner = owner
-    return edge
-
-
-class Traced(Edge):
-    """an edge known only by points along it"""
-
-    def at(self, t):
-        points = self.points
-        size = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
-        t = np.asarray(t, float) * size[-1]
-        index = np.clip(np.searchsorted(size, t, 'right') - 1, 0, len(points) - 2)
-        step = np.diff(points, axis=0)[index]
-        return points[index] + step * ((t - size[index]) / (size[index + 1] - size[index]))[:, None], step
-
-    length = property(lambda self: float(np.linalg.norm(np.diff(self.points, axis=0), axis=1).sum()))
-
-    def _param(self, where):
-        return where
-
-    def polyline(self):
-        return self.points
-
-    def _with(self, point, turn):
-        edge = Traced(self.geom_type, None)
-        edge.points = np.array([[*point(Vector(row))] for row in self.points])
-        return edge
-
-    def reversed(self):
-        edge = Traced(self.geom_type, None)
-        edge.points = self.points[::-1]
-        return edge
-
-
-def _centroid(loops):
-    x = y = whole = 0.0
-    for loop in loops:
-        a, b = loop.points.T
-        c, d = np.roll(a, -1), np.roll(b, -1)
-        cross = a * d - c * b
-        x, y, whole = x + float((a + c) @ cross), y + float((b + d) @ cross), whole + float(cross.sum())
-    return x / (3 * whole), y / (3 * whole)
-
-
-def loops_box(loops, place):
-    low, high = _box(loops)
-    if place.still:
-        x, y, z = place.at
-        return BoundBox((low[0] + x, low[1] + y, z), (high[0] + x, high[1] + y, z))
-    points = np.concatenate([loop.points for loop in loops])
-    points = points @ np.array(place.rows)[:, :2].T + place.at
-    return BoundBox(points.min(0), points.max(0))
-
-
-class Sketch(Known):
-    """flat faces, side by side"""
-    owner = None
-
-    def __init__(self, faces=()):
-        self._faces = [part for face in faces for part in (face._faces if isinstance(face, Sketch) else [face])]
-        for face in self._faces:
-            if not isinstance(face, Face):
-                raise Unsupported('a Sketch made from this')
-
-    def __bool__(self):
-        return bool(self._faces)
-
-    def __iter__(self):
-        return iter(self._faces)
-
-    def faces(self):
-        return ShapeList(self._faces)
-
-    def face(self):
-        return self.faces().face()
-
-    area = property(lambda self: sum(face.area for face in self._faces))
-    solids = lambda self: ShapeList()
-    wires = lambda self: self.faces().wires()
-    wire = lambda self: self.faces().wire()
-
-    def edges(self):
-        edges = self.faces().edges()
-        for edge in edges:
-            edge.owner = self
-        return edges
-
-    def vertices(self):
-        corners = self.faces().vertices()
-        for corner in corners:
-            corner.owner = self
-        return corners
-
-    edge = lambda self: self.edges().edge()
-    vertex = lambda self: self.vertices().vertex()
+    area = property(lambda self: self.solid.volume() if self.solid else 0.0)
 
     def center(self, center_of=None):
-        if center_of is not None:
-            raise Unsupported('Sketch.center(center_of)')
-        return sum((face.center() * face.area for face in self._faces), Vector()) / self.area
-
-    def workplane(self):
-        return self.face().workplane()
+        faces = self.faces()
+        return sum((face.center(center_of) * face.area for face in faces), Vector()) / sum(face.area for face in faces)
 
     def bounding_box(self):
-        boxes = [face.bounding_box() for face in self._faces]
-        return BoundBox(np.min([[*box.min] for box in boxes], 0), np.max([[*box.max] for box in boxes], 0))
+        points = np.concatenate([face._points() for face in self.faces()])
+        return BoundBox(points.min(0), points.max(0))
 
     def moved(self, location):
-        return Sketch([face.moved(location) for face in self._faces])
+        return Sketch(self.solid, Location(location) * self.place, self.up)
 
-    def __rmul__(self, other):
-        return self.moved(other.location) if isinstance(other, Plane) else NotImplemented
+    def __neg__(self):
+        """the same area, looking the other way"""
+        return Sketch(self.solid.transform(Location.of(FLIP.rows, (0.0, 0.0, -1.0)).matrix()), self.place * FLIP, self.up)
 
-    def _meet(self, others, how):
-        faces = [face for other in (others if isinstance(others, (list, tuple)) else [others]) for face in other.faces()]
-        if not self._faces:
-            return Sketch(faces) if how == '+' else Sketch()
-        if not faces:
-            return self if how != '^' else Sketch()
-        place = self._faces[0].place
-        back = place.inverse()
-        mine, theirs = [], []
-        for face, group in [(face, mine) for face in self._faces] + [(face, theirs) for face in faces]:
-            to = back * face.place
+    def _with(self, others, how):
+        others = [other for other in ([others] if isinstance(others, Sketch) else others) if other._some()]
+        if not self._some() and others and how == OpType.Add:
+            self, *others = others
+        if not others or not self._some():
+            return Sketch() if how == OpType.Intersect else self
+        solids = [self.solid]
+        for other in others:
+            to = self.place.inverse() * other.place
             if abs(to.rows[2][2]) < 1 - 1e-9 or abs(to.at[2]) > 1e-6:
                 raise Unsupported('combining sketches that are not in one plane')
             if to.rows[2][2] < 0:
-                if not (face.up and self._faces[0].up):
-                    raise Unsupported('combining faces that look opposite ways')
-                face = -face
-                to = back * face.place
-            turn = np.array(to.rows)[:2, :2]
-            group.append(face.loops if to.still and not any(to.at) else
-                         [loop.changed(turn, to.at[:2]) for loop in face.loops])
-        # shapes that are apart need no work
-        if how == '+':
-            groups = mine
-            for new in theirs:
-                near = [group for group in groups if not _apart(group, new)]
-                if near:
-                    groups = [group for group in groups if not any(group is one for one in near)]
-                    groups += nest(meet([loop for group in near for loop in group], new, '+'))
-                else:
-                    groups = [*groups, new]
-        else:
-            tool = [loop for group in _merged(theirs) for loop in group]
-            groups = []
-            for group in mine:
-                if _apart(group, tool):
-                    groups += [group] if how == '-' else []
-                else:
-                    groups += nest(meet(group, tool, how))
-        return Sketch([Face(group, place, self._faces[0].up) for group in groups])
+                self.normal(), other.normal()
+                other = -other
+                to = self.place.inverse() * other.place
+            solids.append(other.solid.transform(to.matrix()))
+        return Sketch(Manifold.batch_boolean(solids, how), self.place, self.up)
 
     def __add__(self, other):
-        return self._meet(other, '+')
+        return self._with(other, OpType.Add)
 
     def __sub__(self, other):
-        return self._meet(other, '-')
+        return self._with(other, OpType.Subtract)
 
     def __and__(self, other):
-        return self._meet(other, '^')
-
-    def __radd__(self, other):
-        return self if not other else NotImplemented
+        return self._with(other, OpType.Intersect)
 
 
-def _merged(groups):
-    out = groups[:1]
-    for new in groups[1:]:
-        near = [group for group in out if not _apart(group, new)]
-        out = [group for group in out if not any(group is one for one in near)]
-        out += nest(meet([loop for group in near for loop in group], new, '+')) if near else [new]
+def sketches(things):
+    """what can be extruded, from sketches and flat faces of solids"""
+    out = []
+    for thing in things:
+        if isinstance(thing, Face):
+            if not thing.is_planar:
+                raise Unsupported('a sketch from a round face')
+            place = Plane(thing.center(), thing.surface.x, thing.normal_at()).location
+            thing = Sketch.of(outlines(thing, place), place, x_known=thing.surface.x is not None)
+        if not isinstance(thing, Sketch):
+            raise Unsupported(f'a sketch from {type(thing).__name__}')
+        out.append(thing)
     return out
 
 
 # the shapes there are
 
-def aligned(loops, align, rotation=0.0):
+def aligned(loops, align, rotation=0.0, x_known=True):
     if align is not None:
         align = align if isinstance(align, tuple) else (align, align)
-        low, high = _box(loops)
+        points = np.concatenate([loop.points for loop in loops])
+        low, high = points.min(0), points.max(0)
         move = [{Align.MIN: -a, Align.CENTER: -(a + b) / 2, Align.MAX: -b}.get(how, 0.0) for a, b, how in zip(low, high, align)]
         if any(abs(by) > 1e-12 for by in move):
             loops = [loop.changed(((1, 0), (0, 1)), np.array(move)) for loop in loops]
-    if rotation:
-        rows = Location((0, 0, 0), rotation).rows
-        loops = [loop.changed([rows[0][:2], rows[1][:2]], 0) for loop in loops]
-    return Sketch([Face(loops)])
+    sketch = Sketch.of(loops, x_known=x_known)
+    return sketch.moved(Location((0, 0, 0), rotation)) if rotation else sketch
 
 
 CENTERED = Align.CENTER, Align.CENTER
@@ -598,7 +366,7 @@ def ellipse(x_radius, y_radius, rotation=0, align=CENTERED):
     return aligned([Loop.join([(('curve', object()), points)])], None if align == CENTERED else align, rotation)
 
 
-def _rectangle(width, height):
+def rectangle_loop(width, height):
     if width <= 0 or height <= 0:
         raise ValueError('a rectangle needs sizes above 0')
     x, y = width / 2, height / 2
@@ -606,14 +374,16 @@ def _rectangle(width, height):
 
 
 def rectangle(width, height, rotation=0, align=CENTERED):
-    return aligned([_rectangle(width, height)], None if align == CENTERED else align, rotation)
+    return aligned([rectangle_loop(width, height)], None if align == CENTERED else align, rotation)
 
 
 def rectangle_rounded(width, height, radius, rotation=0, align=CENTERED):
     if width <= 2 * radius or height <= 2 * radius:
         raise ValueError('width and height must be > 2*radius')
-    loop = _rectangle(width, height)
-    return aligned([round_corners(loop, range(4), radius)], None if align == CENTERED else align, rotation)
+    x, y = width / 2 - radius, height / 2 - radius
+    corners = [_arc(a, b, radius, turn * pi / 2, pi / 2) for turn, (a, b) in enumerate(((x, y), (-x, y), (-x, -y), (x, -y)))]
+    parts = [part for i, corner in enumerate(corners) for part in (corner, (LINE, [corner[1][-1], corners[(i + 1) % 4][1][0]]))]
+    return aligned([Loop.join(parts)], None if align == CENTERED else align, rotation)
 
 
 def polygon(*points, rotation=0, align=None):
@@ -632,14 +402,7 @@ def polygon(*points, rotation=0, align=None):
         raise Unsupported('a polygon that crosses itself')
     if area > 0:
         return aligned([loop], align, rotation)
-    # clockwise is a face that looks down
-    sketch = aligned([loop.reversed()], align, rotation)
-    return Sketch([_seen_from_below(sketch._faces[0])])
-
-
-def _seen_from_below(face):
-    """the same area, looking the other way"""
-    return -face
+    return -aligned([loop.reversed()], align, rotation, x_known=False)  # clockwise is a face that looks down
 
 
 def regular_polygon(radius, side_count, major_radius=True, rotation=0, align=CENTERED):
@@ -652,7 +415,7 @@ def regular_polygon(radius, side_count, major_radius=True, rotation=0, align=CEN
     low, high = points.min(0), points.max(0)
     # centered is around the middle of the circle here, not of the box
     points += [{Align.MIN: -a, Align.MAX: -b}.get(how, 0.0) for a, b, how in zip(low, high, align)]
-    return Sketch([Face([Loop.polygon(points)])])
+    return Sketch.of([Loop.polygon(points)])
 
 
 def slot(ax, ay, bx, by, radius):
@@ -679,11 +442,8 @@ def slot_center_to_center(center_separation, height, rotation=0):
 
 def slot_curve(curve, height, rotation=0):
     edge = curve.edges().edge() if len(curve.edges()) == 1 else None
-    if edge is not None and edge.is_line:
-        a, b = edge.data
-        return aligned([slot(a.X, a.Y, b.X, b.Y, height / 2)], None, rotation)
     if edge is None or edge.geom_type != GeomType.CIRCLE or abs(edge.normal().Z) < 1 - 1e-9:
-        raise Unsupported('a slot along anything but one line or arc')
+        raise Unsupported('a slot along anything but one arc')
     middle, across, along, start, end = edge.data
     half, size, radius = height / 2, end - start, across.length
     if half >= radius or size > 2 * pi - 2 * half / radius - 1e-3:
@@ -700,85 +460,10 @@ def slot_curve(curve, height, rotation=0):
     return aligned([Loop.join([(outer, there), far, (inner, back), near])], None, rotation)
 
 
-# corners
-
-def round_corners(loop, corners, radius, flat=None):
-    """fillet the corners, given as indexes into the points, or with `flat` cut them off with two lengths"""
-    if not flat and radius <= 0:
-        raise ValueError('a fillet needs a radius above 0')
-    count, corners = len(loop.points), set(corners)
-    before = {last % count: (source, first, last) for source, first, last in loop.runs}
-    after = {first: (source, first, last) for source, first, last in loop.runs}
-    cuts, used = {}, {}
-    for corner in corners:
-        (source, first, last), (next_source, next_first, next_last) = before[corner], after[corner]
-        if source is not LINE or next_source is not LINE:
-            raise Unsupported('a fillet or chamfer in a sketch between anything but straight lines')
-        point, a, b = loop.points[corner], loop.points[first], loop.points[next_last % count]
-        (ux, uy), (vx, vy) = a - point, b - point
-        size, next_size = hypot(ux, uy), hypot(vx, vy)
-        ux, uy, vx, vy = ux / size, uy / size, vx / next_size, vy / next_size
-        dot, cross = ux * vx + uy * vy, ux * vy - uy * vx
-        if abs(cross) < 1e-6:
-            raise Unsupported('a fillet or chamfer where a line just goes on')
-        px, py = point
-        if flat:
-            one, two = flat
-            cuts[corner] = (LINE, [(px + ux * one, py + uy * one), (px + vx * two, py + vy * two)])
-        else:
-            half = sqrt((1 + dot) / (1 - dot))  # 1 / tan of half the angle
-            one = two = radius * half
-            sx, sy, ex, ey = px + ux * one, py + uy * one, px + vx * two, py + vy * two
-            side = radius if cross < 0 else -radius  # the middle is to the left of the way in when it turns left
-            mx, my = sx + uy * side, sy - ux * side
-            start, end = atan2(sy - my, sx - mx), atan2(ey - my, ex - mx)
-            turn = (end - start) % (2 * pi)
-            turn = turn - 2 * pi if turn > pi else turn
-            source, piece = _arc(mx, my, radius, start, turn)
-            piece[0], piece[-1] = (sx, sy), (ex, ey)
-            cuts[corner] = (source, piece)
-        for key, length, whole in (((first, last), one, size), ((next_first, next_last), two, next_size)):
-            used[key] = used.get(key, 0) + length
-            if used[key] > whole + 1e-9:
-                raise ValueError('Failed creating a fillet or chamfer that size, try a smaller one')
-            if used[key] > whole - 1e-6:
-                raise Unsupported('a fillet or chamfer that takes up all of a line')
-    parts = []
-    for source, first, last in loop.runs:
-        piece = loop.piece(first, last)
-        if first in cuts:
-            parts.append(cuts[first])
-            piece = np.concatenate([[cuts[first][1][-1]], piece[1:]])
-        if last % count in cuts:
-            piece = np.concatenate([piece[:-1], [cuts[last % count][1][0]]])
-        parts.append((source, piece))
-    return Loop.join(parts)
-
-
-def corner_change(sketch, vertices, radius, flat=None):
-    """fillet or chamfer the corners of a sketch"""
-    left = [Vector(vertex) for vertex in vertices]
-    faces = []
-    for face in sketch._faces:
-        back, loops = face.place.inverse(), []
-        wanted = [back.point(vertex) for vertex in left]
-        for loop in face.loops:
-            at = loop.corners()
-            places = loop.points[at]
-            chosen = [at[int(near)] for point in wanted if abs(point.Z) < 1e-6
-                      for near in np.flatnonzero(np.hypot(*(places - (point.X, point.Y)).T) < 1e-6)]
-            loops.append(round_corners(loop, chosen, radius, flat) if chosen else loop)
-        faces.append(Face(loops, face.place, face.up))
-    changed = Sketch(faces)
-    for face in faces:
-        check_moved([], face.loops)
-    return changed
-
-
-def offset_face(face, amount, round_outside=True):
+def offset_loops(before, amount, round_outside=True):
     """moved outwards by `amount`. the corners become arcs, or stay sharp"""
     loops = []
-    for loop in face.loops:
+    for loop in before:
         sharp = loop.inset(-amount)
         if round_outside:
             arrive, leave = loop.along()
@@ -804,47 +489,29 @@ def offset_face(face, amount, round_outside=True):
             loops.append(sharp)
         check_moved([loop], [sharp]) if loop.area() > 0 else None
     check_moved([], loops)
-    return Face(loops, face.place, face.up)
+    return loops
 
-
-# from lines
 
 def face_from(edges):
     """the face inside of edges that go around once"""
-    wires = Curve([edges] if isinstance(edges, (Edge, Wire)) else edges).wires()
-    if len(wires) != 1:
+    runs = chain([edge for thing in edges for edge in thing.edges()])
+    if len(runs) != 1:
         raise Unsupported('a face of edges that do not go around once')
-    wire = list.__getitem__(wires, 0)
-    if not wire.is_closed:
+    points = np.concatenate([edge.polyline()[::-1 if turned else 1][:-1] for edge, turned in runs[0]])
+    if not Wire._of([edge.reversed() if turned else edge for edge, turned in runs[0]]).is_closed:
         raise ValueError('a face needs edges that close')
-    lines = [(edge, edge.polyline()) for edge in wire._edges]
-    ring = np.concatenate([points[:-1] for _, points in lines])
-    around = np.cross(ring, np.roll(ring, -1, 0)).sum(0)
-    size = np.linalg.norm(around)
-    if size < 1e-9:
+    around = np.cross(points, np.roll(points, -1, 0)).sum(0)
+    if np.linalg.norm(around) < 1e-9:
         raise ValueError('a face needs some area')
-    normal = Vector(around / size)
+    normal = Vector(around).normalized()
     if abs(normal.Z) > 1 - 1e-9:
-        place, up = Location((0, 0, ring[0, 2])), True  # make_face turns it up, whichever way the lines go
+        place, up = Location((0, 0, points[0, 2])), True  # make_face turns it up, whichever way the lines go
     else:
-        place, up = Plane(Vector(ring[0]), z_dir=normal).location, False
-    back = place.inverse()
-    rows, at = np.array(back.rows), np.array(back.at)
-    parts = []
-    for edge, points in lines:
-        flat = points @ rows.T + at
-        if np.abs(flat[:, 2]).max() > 1e-6:
-            raise Unsupported('a face that is not flat')
-        source = LINE
-        if edge.geom_type == GeomType.CIRCLE:
-            middle = back.point(edge.arc_center)
-            source = 'arc', middle.X, middle.Y, edge.radius
-        elif not edge.is_line:
-            source = 'curve', edge
-        parts.append((source, flat[:, :2]))
-    loop = Loop.join(parts)
-    if loop.area() < 0:
+        place, up = Plane(Vector(points[0]), z_dir=normal).location, False
+    loop = ring_loop(runs[0], place.inverse())
+    turned = loop.area() < 0
+    if turned:
         loop = loop.reversed()
     if abs(CrossSection([loop.points], FillRule.Positive).area() - loop.area()) > 1e-6 * max(1, loop.area()):
         raise Unsupported('a face with an outline that crosses itself')
-    return Face([loop], place, up)
+    return Sketch.of([loop], place, up, x_known=up and not turned)
