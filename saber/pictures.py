@@ -11,9 +11,10 @@ VIEWS = {
 BATCH = 1 << 17  # pixels filled in one go, few enough to stay in the cache
 
 
-def raster(x, y, z, width, height, cut):
+def raster(x, y, z, width, height, cut, solid):
     """z-buffer. x, y in pixels and z towards the eye, three corners per triangle, a row each.
-    the triangle seen at every pixel, -1 where there is none. cut: nothing with z above 0"""
+    the triangle seen at every pixel, -1 where there is none. cut: nothing with z above 0.
+    solid: the mesh is closed, so what faces away is never seen"""
     seen = np.full(width * height, -1)
     depth = np.full(width * height, -np.inf, np.float32)
 
@@ -23,7 +24,8 @@ def raster(x, y, z, width, height, cut):
     top = np.maximum(np.ceil(np.minimum(np.minimum(y[0], y[1]), y[2]) - 1e-7), 0)
     bottom = np.minimum(np.floor(np.maximum(np.maximum(y[0], y[1]), y[2]) + 1e-7), height - 1)
     area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
-    keep = (left <= right) & (top <= bottom) & (np.abs(area) > 1e-8)  # no area: seen edge on
+    facing = -area if solid else np.abs(area)  # y goes down, so what faces the eye has a negative area
+    keep = (left <= right) & (top <= bottom) & (facing > 1e-8)  # no area: seen edge on
     if cut:
         keep &= np.minimum(np.minimum(z[0], z[1]), z[2]) <= 0
     index = np.flatnonzero(keep)
@@ -80,7 +82,18 @@ def raster(x, y, z, width, height, cut):
     return seen.reshape(height, width)
 
 
-def picture(mesh, face_of, toward, size, cut=False):
+def closed(mesh):
+    """every side of every triangle is matched by one going the other way, so no inside can be seen"""
+    x, y, z = np.round(mesh.vertices * 1000).astype(np.int64).T + (1 << 20)
+    _, same = np.unique(x << 42 | y << 21 | z, return_inverse=True)  # faces have corners of their own
+    a, b, c = same[mesh.faces.T]
+    solid = (a != b) & (b != c) & (c != a)
+    a, b, c = a[solid], b[solid], c[solid]
+    start, end = np.concatenate([a, b, c]), np.concatenate([b, c, a])
+    return np.array_equal(np.sort(start * len(x) + end), np.sort(end * len(x) + start))
+
+
+def picture(mesh, face_of, toward, size, cut=False, solid=False):
     """seen from `toward`. cut: only what lies behind the middle, orange where it goes through plastic"""
     toward = np.array(toward) / np.linalg.norm(toward)
     right = np.cross((0, 0, 1), toward)
@@ -93,7 +106,7 @@ def picture(mesh, face_of, toward, size, cut=False):
     x = (u - (u.min() + u.max()) / 2) / scale + width / 2
     y = height / 2 - (v - (v.min() + v.max()) / 2) / scale
     faces = mesh.faces.T
-    seen = raster(x[faces], y[faces], z[faces], width, height, cut)
+    seen = raster(x[faces], y[faces], z[faces], width, height, cut, solid and not cut)
 
     # the colour and face of every triangle, and one more at the end for none, which is where -1 leads
     light = toward + right / 3
@@ -114,14 +127,15 @@ def picture(mesh, face_of, toward, size, cut=False):
 
 
 def thumb(mesh, face_of):
-    return picture(mesh, face_of, VIEWS['front right'], (512, 384))
+    return picture(mesh, face_of, VIEWS['front right'], (512, 384), solid=closed(mesh))
 
 
 def sheet(mesh, face_of):
     width, height = 560, 440
     out = Image.new('RGB', (width * 2, height * 2), 'white')
+    solid = closed(mesh)
     with ThreadPoolExecutor() as pool:  # made anew each time, so that it works after a fork
-        views = pool.map(lambda view: picture(mesh, face_of, view[1], (width, height), 'cut' in view[0]), VIEWS.items())
+        views = pool.map(lambda view: picture(mesh, face_of, view[1], (width, height), 'cut' in view[0], solid), VIEWS.items())
         for index, (name, view) in enumerate(zip(VIEWS, views)):
             corner = index % 2 * width, index // 2 * height
             out.paste(view, corner, view)
