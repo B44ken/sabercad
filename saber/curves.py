@@ -10,9 +10,10 @@ TIE = 1e-6
 
 
 def steps(radius, angle):
-    """how many straight pieces an arc is cut into. whole circles get a multiple of four, so that the box around them is right"""
-    whole = 64 if abs(radius) <= 2 else 128
-    return max(2, ceil(whole * abs(angle) / (2 * pi) - 1e-9))
+    """how many straight pieces an arc is cut into. whole circles get a multiple of four, so that the box around them is right,
+    and short arcs some more, like OCC's"""
+    count = ceil((64 if abs(radius) <= 2 else 128) * abs(angle) / (2 * pi) - 1e-9)
+    return count if count > 12 else count + 2
 
 
 def flatten(things):
