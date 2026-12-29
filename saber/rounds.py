@@ -116,19 +116,9 @@ def _again(body, edges):
     for own in body.edges():
         if not isinstance(own, Seam) and (own.is_line or own.geom_type == GeomType.CIRCLE):
             middle = own.spot(0.5)
-            if any(edge.geom_type == own.geom_type and _lies_on(middle, edge) for edge in edges):
+            if any(edge.geom_type == own.geom_type and edge.holds(middle) for edge in edges):
                 found.append(own)
     return found
-
-
-def _lies_on(point, edge):
-    a, b = edge.ends()
-    if edge.is_line:
-        return abs((point - a).length + (b - point).length - (b - a).length) < 1e-7
-    middle, x, y, start, end = edge.data
-    away = point - middle
-    turn = (atan2(away.dot(y), away.dot(x)) - start) % (2 * pi)
-    return abs(away.length - x.length) < 1e-5 and abs(away.dot(x.cross(y))) < 1e-5 * x.length ** 2 and turn < end - start
 
 
 def _tangent(edge, at_end=False):

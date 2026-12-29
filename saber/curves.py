@@ -43,6 +43,19 @@ def distance(point, triangles):
     return float(best)
 
 
+def new_in(things, *before):
+    """what is not a part of anything in the lists from before, for Select.LAST and NEW"""
+    before = [old for things_before in before for old in things_before]
+
+    def part_of(thing, old):
+        if isinstance(thing, Vector):
+            return thing == old
+        if isinstance(thing, Edge):
+            return thing.geom_type == old.geom_type and old.holds(thing.spot(0.5))
+        return thing.surface.same(old.surface)
+    return ShapeList(thing for thing in things if not any(part_of(thing, old) for old in before))
+
+
 class ShapeList(Known, list):
     """faces, edges or corners"""
 
@@ -363,6 +376,18 @@ class Edge(Known):
         if self.points is not None:
             return Vector(self.points[0]), Vector(self.points[-1])
         return self.spot(0), self.spot(1)
+
+    def holds(self, point):
+        """does it go through a point"""
+        a, b = self.ends()
+        if self.is_line:
+            return abs((point - a).length + (b - point).length - (b - a).length) < 1e-7
+        if not self.is_arc:
+            return distance(point, np.stack([self.polyline()[:-1], *[self.polyline()[1:]] * 2], 1)) < 1e-3
+        middle, x, y, start, end = self.data
+        away = point - middle
+        turn = (atan2(away.dot(y), away.dot(x)) - start) % (2 * pi)
+        return abs(away.length - x.length) < 1e-5 and abs(away.dot(x.cross(y))) < 1e-5 * x.length ** 2 and turn < end - start
 
     def keys(self):
         """names of where it starts and stops, the same for all edges that meet there"""
