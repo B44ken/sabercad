@@ -15,7 +15,7 @@ def raster(x, y, z, width, height, cut):
     """z-buffer. x, y in pixels and z towards the eye, three corners per triangle, a row each.
     the triangle seen at every pixel, -1 where there is none. cut: nothing with z above 0"""
     seen = np.full(width * height, -1)
-    depth = np.full(width * height, -np.inf)
+    depth = np.full(width * height, -np.inf, np.float32)
 
     # most tiny triangles lie between the pixels and can go at once
     left = np.maximum(np.ceil(np.minimum(np.minimum(x[0], x[1]), x[2]) - 1e-7), 0)
@@ -52,8 +52,9 @@ def raster(x, y, z, width, height, cut):
     filled = count > 0
     of, row, first, count = of[filled], row[filled], first[filled], count[filled]
 
-    step = slope_x[of]
-    start = flat[of] + slope_y[of] * row + step * first
+    # in single precision from here, which fills much faster
+    start = (flat[of] + slope_y[of] * row + slope_x[of] * first).astype(np.float32)
+    step = slope_x.astype(np.float32)[of]
     where = row * width + first
     triangle = index[of]
     end = np.cumsum(count)
@@ -64,9 +65,11 @@ def raster(x, y, z, width, height, cut):
         if not len(n):
             continue
         before = end[a:b] - n - (end[a] - n[0])
-        along = np.arange(int(before[-1] + n[-1]))
-        pixel = along + np.repeat(where[a:b] - before, n)
-        near = along * np.repeat(step[a:b], n) + np.repeat(start[a:b] - step[a:b] * before, n)
+        total = int(before[-1] + n[-1])
+        pixel = np.arange(total) + np.repeat(where[a:b] - before, n)
+        near = np.arange(total, dtype=np.float32)
+        near *= np.repeat(step[a:b], n)
+        near += np.repeat(start[a:b] - step[a:b] * before.astype(np.float32), n)
         who = np.repeat(triangle[a:b], n)
         if cut:
             behind = near <= 0
@@ -100,12 +103,14 @@ def picture(mesh, face_of, toward, size, cut=False):
     paint[:-1, :3][mesh.face_normals @ toward < 0] = CUT
     paint[:-1, 3] = 255
     pixels = paint.view(np.uint32).ravel()[seen]
-    face = np.append(face_of, -1)[seen]
+    face = np.append(face_of, -1).astype(np.int32)[seen]
     edge = np.zeros(face.shape, bool)
     edge[:, 1:] = face[:, 1:] != face[:, :-1]
     edge[1:] |= face[1:] != face[:-1]
     pixels[edge] = np.array([*INK, 255], np.uint8).view(np.uint32)[0]
-    return Image.frombuffer('RGBA', (width, height), pixels, 'raw', 'RGBA', 0, 1).resize(size, Image.Resampling.BOX)
+    # wholly clear or wholly solid, so already premultiplied, which saves PIL the work
+    fine = Image.frombuffer('RGBa', (width, height), pixels, 'raw', 'RGBa', 0, 1)
+    return fine.resize(size, Image.Resampling.BOX).convert('RGBA')
 
 
 def thumb(mesh, face_of):
