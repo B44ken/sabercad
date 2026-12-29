@@ -214,16 +214,8 @@ class Edge(Known):
 
     def __init__(self, geom_type, data):
         self.geom_type, self.data = geom_type, data
-        self._table = None
 
     # making them
-
-    @classmethod
-    def make_line(cls, a, b):
-        a, b = Vector(a), Vector(b)
-        if (b - a).length < 1e-7:
-            raise ValueError('a line needs two different points')
-        return Edge(GeomType.LINE, (a, b))
 
     @classmethod
     def make_circle(cls, radius, plane=Plane.XY, start_angle=0.0, end_angle=360.0):
@@ -231,24 +223,6 @@ class Edge(Known):
             raise ValueError('a circle needs a radius above 0')
         start, size = radians(start_angle % 360), radians((end_angle - start_angle) % 360) or 2 * pi
         return Edge(GeomType.CIRCLE, (plane.origin, plane.x_dir * radius, plane.y_dir * radius, start, start + size))
-
-    @classmethod
-    def make_three_point_arc(cls, a, b, c):
-        a, b, c = Vector(a), Vector(b), Vector(c)
-        u, v = b - a, c - a
-        w = u.cross(v)
-        if w.length < 1e-9 * max(1, v.length):
-            raise ValueError('an arc needs three points that are not in line')
-        middle = a + (w.cross(u) * v.dot(v) + v.cross(w) * u.dot(u)) / (2 * w.dot(w))
-        x = a - middle
-        y = w.normalized().cross(x)
-        return Edge(GeomType.CIRCLE, (middle, x, y, 0.0, atan2((c - middle).dot(y), (c - middle).dot(x)) % (2 * pi)))
-
-    @classmethod
-    def make_bezier(cls, *points):
-        if len(points) != 4:
-            raise Unsupported('a bezier with more or less than 4 points')
-        return Edge(GeomType.BEZIER, (np.array([[[*Vector(point)] for point in points]]), np.array([0.0, 1.0])))
 
     @classmethod
     def make_spline(cls, points, tangents=None):
@@ -577,14 +551,17 @@ class Curve(Wire):
 
 
 def line(*points):
-    return Edge.make_line(*flatten(points))
+    a, b = flatten(points)
+    if (b - a).length < 1e-7:
+        raise ValueError('a line needs two different points')
+    return Edge(GeomType.LINE, (a, b))
 
 
 def polyline(*points, close=False):
     points = flatten(points)
     if close and (points[0] - points[-1]).length > 1e-5:
         points.append(points[0])
-    return Wire._of([Edge.make_line(a, b) for a, b in zip(points, points[1:])])
+    return Wire._of([line(a, b) for a, b in zip(points, points[1:])])
 
 
 def spline(*points, tangents=None):
@@ -592,8 +569,19 @@ def spline(*points, tangents=None):
 
 
 def bezier(*points):
-    return Edge.make_bezier(*flatten(points))
+    points = flatten(points)
+    if len(points) != 4:
+        raise Unsupported('a bezier with more or less than 4 points')
+    return Edge(GeomType.BEZIER, (np.array([[[*point] for point in points]]), np.array([0.0, 1.0])))
 
 
 def three_point_arc(*points):
-    return Edge.make_three_point_arc(*flatten(points))
+    a, b, c = flatten(points)
+    u, v = b - a, c - a
+    w = u.cross(v)
+    if w.length < 1e-9 * max(1, v.length):
+        raise ValueError('an arc needs three points that are not in line')
+    middle = a + (w.cross(u) * v.dot(v) + v.cross(w) * u.dot(u)) / (2 * w.dot(w))
+    x = a - middle
+    y = w.normalized().cross(x)
+    return Edge(GeomType.CIRCLE, (middle, x, y, 0.0, atan2((c - middle).dot(y), (c - middle).dot(x)) % (2 * pi)))
