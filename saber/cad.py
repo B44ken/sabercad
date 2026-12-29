@@ -345,7 +345,7 @@ def revolve(profiles=None, axis=Axis.Z, revolution_arc=360.0, clean=True, mode=M
     return _give(_together([making.revolve(sketch, axis, angle) for sketch in _sketches(profiles, 'revolve')]), mode)
 
 
-def sweep(sections=None, path=None, *, is_frenet=False, clean=True, mode=Mode.ADD):
+def sweep(sections=None, path=None, *, transition=Transition.RIGHT, is_frenet=False, clean=True, mode=Mode.ADD):
     builder = _builder()
     if path is None:
         if builder is None or not builder.pending_edges:
@@ -357,7 +357,8 @@ def sweep(sections=None, path=None, *, is_frenet=False, clean=True, mode=Mode.AD
             raise Unsupported('a frenet sweep along anything but a helix')
         from .threads import swept
         return _give(_together([part for sketch in _sketches(sections, 'sweep') for part in swept(sketch, path._edges[0])]), mode)
-    parts = [sweeps.swept(sketch.place, flat.outlines(face, sketch.place), path)
+    parts = [sweeps.swept(sketch.place, flat.outlines(face, sketch.place), path,
+                           Transition.RIGHT if transition == Transition.TRANSFORMED else transition)
              for sketch in _sketches(sections, 'sweep') for face in sketch.faces()]
     return _give(_together(parts), mode)
 

@@ -78,6 +78,12 @@ class Face(Known):
     """a face of a solid or a sketch. its surface and edges are worked out when they are asked for"""
     owner = fill = _way = _rings = _side = None
 
+    def __new__(cls, surface, area=None, *_, **__):
+        if area is None:  # Face(wire), which is a sketch here
+            from .flat import face_from
+            return face_from([surface])
+        return object.__new__(cls)
+
     def __init__(self, surface, area, center, points):
         self.surface, self.kind, self.area, self._center, self._points = surface, surface.kind, area, center, points
         self._edge_list, self.is_planar = [], surface.kind == GeomType.PLANE
