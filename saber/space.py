@@ -91,26 +91,22 @@ class Vector(Known):
         x, y, z = _three((other,))
         return Vector(self.X + x, self.Y + y, self.Z + z)
 
-    __radd__ = add = __add__
+    __radd__ = __add__
 
     def __sub__(self, other):
         x, y, z = _three((other,))
         return Vector(self.X - x, self.Y - y, self.Z - z)
 
-    sub = __sub__
-
     def __mul__(self, by):
         return Vector(self.X * by, self.Y * by, self.Z * by)
 
-    __rmul__ = multiply = __mul__
+    __rmul__ = __mul__
 
     def __truediv__(self, by):
         return Vector(self.X / by, self.Y / by, self.Z / by)
 
     def __neg__(self):
         return Vector(-self.X, -self.Y, -self.Z)
-
-    reverse = __neg__
 
     def normalized(self):
         length = self.length
