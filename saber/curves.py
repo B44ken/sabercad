@@ -1,5 +1,5 @@
 """lists of shapes with build123d's selectors, and edges and wires that know exactly what they are"""
-from math import acos, atan2, ceil, copysign, cos, pi, radians, sin, sqrt, tan
+from math import acos, atan2, ceil, copysign, cos, pi, radians, sin, tan
 
 import numpy as np
 
@@ -178,7 +178,7 @@ class Edge(Known):
 
     @classmethod
     def make_circle(cls, radius, plane=Plane.XY, start_angle=360.0, end_angle=360.0):
-        return arc(GeomType.CIRCLE, plane, radius, radius, start_angle, (end_angle - start_angle) % 360 or 360)
+        return arc(plane, radius, start_angle, (end_angle - start_angle) % 360 or 360)
 
     @classmethod
     def make_spline(cls, points, tangents=None, periodic=False):
@@ -609,29 +609,16 @@ def three_point_arc(*points):
     return Edge(GeomType.CIRCLE, (middle, x, y, 0.0, atan2((c - middle).dot(y), (c - middle).dot(x)) % (2 * pi)))
 
 
-def arc(kind, plane, x_radius, y_radius, start, size):
-    """a piece of a circle or ellipse, the other way around for a size below 0"""
-    if min(x_radius, y_radius) <= 0 or size == 0:
+def arc(plane, radius, start, size):
+    """a piece of a circle, the other way around for a size below 0"""
+    if radius <= 0 or size == 0:
         raise ValueError('an arc needs a radius above 0, and a size')
     size = copysign(min(abs(size), 360), size)
-    return Edge(kind, (plane.origin, plane.x_dir * x_radius, plane.y_dir * y_radius, radians(start), radians(start + size)))
+    return Edge(GeomType.CIRCLE, (plane.origin, plane.x_dir * radius, plane.y_dir * radius, radians(start), radians(start + size)))
 
 
 def center_arc(center, radius, start_angle, arc_size):
-    return arc(GeomType.CIRCLE, Plane(center), radius, radius, start_angle, arc_size)
-
-
-def elliptical_center_arc(center, x_radius, y_radius, start_angle=0.0, arc_size=90.0, rotation=0.0):
-    return arc(GeomType.ELLIPSE, Plane(center, Vector(1, 0, 0).rotate(Axis.Z, rotation)), x_radius, y_radius, start_angle, arc_size)
-
-
-def jern_arc(start, tangent, radius, arc_size):
-    """from a point in a direction, bending to the left for a size above 0"""
-    start, along = Vector(start), Vector(tangent).normalized()
-    right = along.cross((0, 0, 1)).normalized()
-    out = right * copysign(abs(radius), arc_size)
-    size = copysign(min(abs(arc_size), 360), arc_size)
-    return Edge(GeomType.CIRCLE, (start - out, out, right.cross(along).cross(out), 0.0, radians(size)))
+    return arc(Plane(center), radius, start_angle, arc_size)
 
 
 def tangent_arc(*points, tangent):
@@ -643,24 +630,6 @@ def tangent_arc(*points, tangent):
     up = up.normalized()
     out = along.cross(up) * (chord.dot(chord) / (2 * chord.dot(up.cross(along))))
     return Edge(GeomType.CIRCLE, (start - out, out, up.cross(out), 0.0, 2 * acos(max(-1, min(1, along.dot(chord.normalized()))))))
-
-
-def sagitta_arc(start_point, end_point, sagitta):
-    start, end = Vector(start_point), Vector(end_point)
-    out = (end - start).normalized().rotate(Axis.Z, 90) * sagitta
-    return three_point_arc(start, (start + end) / 2 + out, end)
-
-
-def radius_arc(start_point, end_point, radius, short_sagitta=True):
-    half = (Vector(end_point) - Vector(start_point)).length / 2
-    if abs(radius) < half:
-        raise ValueError('Arc radius is not large enough to reach the end point.')
-    rest = sqrt(radius ** 2 - half ** 2)
-    return sagitta_arc(start_point, end_point, copysign(1, radius) * ((abs(radius) if short_sagitta else -abs(radius)) - rest))
-
-
-def polar_line(start, length, angle):
-    return line(start, Vector(start) + Vector(length, 0, 0).rotate(Axis.Z, angle))
 
 
 def fillet_polyline(*points, radius, close=False):
