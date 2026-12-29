@@ -414,8 +414,7 @@ def _edge_between(one, two, points, closed):
     a, b = points[0], points[-1]
     circle = _round_edge(one, two, points)
     if circle is None:
-        away = points - a
-        if not closed and np.linalg.norm(np.cross(away, b - a), axis=1).max() < 1e-6 * np.linalg.norm(b - a):
+        if not closed and (len(points) == 2 or np.linalg.norm(np.cross(points - a, b - a), axis=1).max() < 1e-6 * np.linalg.norm(b - a)):
             return Edge(GeomType.LINE, (Vector(a), Vector(b)))
         return Traced(points, closed)
     middle, way, radius = circle
