@@ -27,8 +27,13 @@ def edges_changed(body, edges, how, size):
         raise ValueError('a fillet or chamfer needs a size above 0')
     # like OCC, which skips seams, and edges where there is nothing to round
     edges = [edge for edge in dict.fromkeys(edges) if not isinstance(edge, Seam) and not _smooth(edge)]
-    if any(edge.owner is not body for edge in edges):
-        raise Unsupported('a fillet or chamfer of an edge of another shape')
+    others = [edge for edge in edges if edge.owner is not body]
+    if others:  # like those of something that was added to it since
+        edges = [*(edge for edge in edges if edge.owner is body), *_again(body, others)]
+    short = [edge for edge in edges if edge.length < min(0.02, size / 10)]
+    if short:
+        joined = _without(body, short)
+        return edges_changed(joined, _again(joined, [edge for edge in edges if edge not in short]), how, size)
     if not edges:
         raise ValueError('no edges to fillet or chamfer')
     faces, *mesh = body._known()
@@ -82,6 +87,27 @@ def corners_changed(sketch, corners, how, size):
     if len(edges) != len(wanted):
         raise Unsupported('a fillet or chamfer of a corner that is no longer there')
     return edges_changed(sketch, edges, how, size).transform(sketch.place.inverse().matrix())
+
+
+def _without(body, short):
+    """the same solid with both ends of some very short edges in one place"""
+    faces = body._known()[0]
+    points = np.concatenate([face._points() for face in faces])
+    names = [tuple(point) for point in (points.round(6) + 0.0).tolist()]
+    to = {}
+    for edge in short:
+        two, one = sorted(edge.keys())  # the same end on both sides of a plate
+        to[one] = to.get(two, two)
+    exact = dict(zip(names, points.tolist()))
+    points = np.array([exact[to.get(name, name)] for name in names])
+    points, triangles = np.unique(points, axis=0, return_inverse=True)
+    triangles = triangles.reshape(-1, 3)
+    first = number(len(faces), lambda i: tuple(getattr(faces[i].surface, name) for name in (
+        'kind', 'point', 'way', 'radius', 'goes_around', 'x', 'wide', 'drawn')))
+    face = np.repeat(np.arange(len(faces)), [len(face._points()) // 3 for face in faces]) + first
+    a, b, c = triangles.T
+    keep = (a != b) & (b != c) & (c != a)
+    return Part(solid=solid_of(points, triangles[keep], face[keep]))
 
 
 def _again(body, edges):
@@ -642,7 +668,7 @@ def _check(solid, corners, sweeps, full, size):
     left = set(names(points))
     for spot in spots[[name not in left for name in names(spots)]]:
         # round faces are flat between the corners of their triangles, so what is not on a corner can be a little off
-        if np.abs(points - spot).max(1).min() > 1e-5 + size * 1e-3:
+        if np.abs(points - spot).max(1).min() > 0.005 + size * 1e-3:
             raise Unsupported('a fillet or chamfer that is too large here')
 
 
