@@ -33,7 +33,10 @@ def edges_changed(body, edges, how, size):
     short = [edge for edge in edges if edge.length < min(0.02, size / 10)]
     if short:
         joined = _without(body, short)
-        return edges_changed(joined, _again(joined, [edge for edge in edges if edge not in short]), how, size)
+        rest = _again(joined, [edge for edge in edges if edge not in short])
+        if len(rest) > len(edges) - len(short):
+            raise Unsupported('a fillet or chamfer that swallows an edge')
+        return edges_changed(joined, rest, how, size)
     if not edges:
         raise ValueError('no edges to fillet or chamfer')
     faces, *mesh = body._known()
@@ -54,6 +57,8 @@ def _changed(body, edges, how, size):
         # where three edges meet, one goes first, and the others then go around it: that makes the ball in the corner
         first = corners.first(chains, full)
         rest = [edge for edge in corners.chosen if edge not in first]
+        if len(Corners(first).full()) >= len(full):
+            raise Unsupported('the order in which to fillet edges')
         done = Part(solid=edges_changed(body, first, how, size))
         return edges_changed(done, _again(done, rest), how, size)
     sweeps = [Sweep(corners, chain, up, how, size, apart) for chain, up in chains]
@@ -762,7 +767,7 @@ def _check(solid, corners, sweeps, full, size):
     left = set(names(points))
     for spot in spots[[name not in left for name in names(spots)]]:
         # round faces are flat between the corners of their triangles, so what is not on a corner can be a little off
-        if np.abs(points - spot).max(1).min() > 0.005 + size * 1e-3:
+        if np.abs(points - spot).max(1).min() > 0.01 + size * 1e-3:
             raise Unsupported('a fillet or chamfer that is too large here')
 
 

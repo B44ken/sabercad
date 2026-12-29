@@ -1,6 +1,6 @@
 """solids: triangles in manifold3d, and for every triangle the number of the exact surface it lies on. a sketch is one too"""
 from bisect import bisect_right
-from math import atan2, cos, pi, sin
+from math import cos, pi, sin
 
 import numpy as np
 from manifold3d import Error, Manifold, Mesh64, OpType
@@ -144,8 +144,10 @@ class Face(Known):
             ways = np.unique((ways / np.linalg.norm(ways, axis=1)[:, None]).round(6), axis=0)
             return Vector(ways.sum(0)).normalized()
         if self._side is None:
-            a, b, c = (Vector(corner) for corner in self._points()[:3])
-            self._side = 1 if self._from_middle(a).dot((b - a).cross(c - a)) > 0 else -1
+            corners = self._points().reshape(-1, 3, 3)
+            ways = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+            largest = (ways ** 2).sum(1).argmax()
+            self._side = 1 if self._from_middle(Vector(corners[largest].mean(0))).dot(Vector(ways[largest])) > 0 else -1
         return self._from_middle(point) * self._side
 
     def _from_middle(self, point):
@@ -408,10 +410,11 @@ def _edge_between(one, two, points, closed):
     start = Vector(a) - middle
     x = (start - way * start.dot(way)).normalized() * radius
     y = way.cross(x)
-    if (Vector(points[1]) - middle).dot(y) < 0:
+    away = points - [*middle]
+    turn = np.unwrap(np.arctan2(away @ [*y], away @ [*x]))
+    if turn[-1] < 0:
         y = -y
-    last = Vector(b) - middle
-    end = 2 * pi if closed else atan2(last.dot(y), last.dot(x)) % (2 * pi)
+    end = 2 * pi if closed else float(abs(turn[-1]))
     edge = Edge(GeomType.CIRCLE, (middle, x, y, 0.0, end))
     edge.points = points
     return edge
@@ -431,7 +434,8 @@ def _round_edge(one, two, points):
     along = away @ np.array([*way])
     radii = np.linalg.norm(away - along[:, None] * np.array([*way]), axis=1)
     radius = float(radii.max())  # the corners of the triangles are on the circle, what was cut later is a hair inside
-    if np.ptp(along) > 2e-3 or np.ptp(radii) > 0.005 * radius + 1e-5 or flats and way.cross(flats[0].way).length > 1e-6:
+    off = 0.02 if flats and not turned else 1e-5  # it ends a little off where it meets the flat of something else
+    if np.ptp(along) > 2e-3 or np.ptp(radii) > 0.005 * radius + off or flats and way.cross(flats[0].way).length > 1e-6:
         return None
     for surface in round_ones:
         if surface.kind == GeomType.CYLINDER and abs(surface.radius - radius) < 0.01 * radius:
