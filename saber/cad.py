@@ -336,15 +336,15 @@ def _no_point(point_angle):
         raise Unsupported('a hole with a pointed end')
 
 
-def _turned(points):
-    """a solid around z, from (radius, height) going up on the outside"""
-    return kernel.revolved([[flat.Loop.polygon(points)]], Location())
+def _drill(radius, low, high):
+    # build123d's starts on the other side, which is where the center of its face comes from
+    return kernel.cylinder(radius, high - low).moved(Location((0, 0, low), 180))
 
 
 def Hole(radius, depth=None, point_angle=None, mode=Mode.SUBTRACT):
     _no_point(point_angle)
     depth = _through() if depth is None else depth
-    return _publish(kernel.cylinder(radius, 2 * depth).moved(Location((0, 0, -depth))), mode)
+    return _publish(_drill(radius, -depth, depth), mode)
 
 
 def CounterBoreHole(radius, counter_bore_radius, counter_bore_depth, depth=None, point_angle=None, mode=Mode.SUBTRACT):
@@ -352,8 +352,8 @@ def CounterBoreHole(radius, counter_bore_radius, counter_bore_depth, depth=None,
     depth = _through() if depth is None else depth
     if not 0 < radius < counter_bore_radius or not 0 < counter_bore_depth < depth:
         raise Unsupported('a counter bore that is smaller or deeper than its hole')
-    return _publish(_turned([(0, -depth), (radius, -depth), (radius, -counter_bore_depth),
-                             (counter_bore_radius, -counter_bore_depth), (counter_bore_radius, depth), (0, depth)]), mode)
+    wide = kernel.cylinder(counter_bore_radius, counter_bore_depth + depth).moved(Location((0, 0, -counter_bore_depth)))
+    return _publish(_drill(radius, -depth, 0) + wide, mode)
 
 
 def CounterSinkHole(radius, counter_sink_radius, depth=None, counter_sink_angle=82, point_angle=None, mode=Mode.SUBTRACT):
@@ -363,8 +363,8 @@ def CounterSinkHole(radius, counter_sink_radius, depth=None, counter_sink_angle=
     reach = (counter_sink_radius - radius) / slope
     if not 0 < radius < counter_sink_radius or reach >= depth:
         raise Unsupported('a counter sink that is smaller or deeper than its hole')
-    return _publish(_turned([(0, -depth), (radius, -depth), (radius, -reach), (counter_sink_radius, 0),
-                             (counter_sink_radius, depth), (0, depth)]), mode)
+    outline = [(0, -depth), (radius, -depth), (radius, -reach), (counter_sink_radius, 0), (counter_sink_radius, depth), (0, depth)]
+    return _publish(kernel.revolved([[flat.Loop.polygon(outline)]], Location((0, 0, 0), 180)), mode)
 
 
 def _object(make):

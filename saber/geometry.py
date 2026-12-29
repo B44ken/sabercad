@@ -78,12 +78,6 @@ def write_glb(path, mesh):
                      + size(len(body)) + b'BIN\0' + body)
 
 
-def write_stl(path, mesh):
-    rows = np.zeros(len(mesh.faces), [('normal', '<f4', 3), ('corners', '<f4', (3, 3)), ('rest', '<u2')])
-    rows['normal'], rows['corners'] = mesh.face_normals, mesh.vertices[mesh.faces]
-    path.write_bytes(bytes(80) + len(rows).to_bytes(4, 'little') + rows.tobytes())
-
-
 def matrix(place):
     """the 16 numbers of a Location, column by column"""
     origin = place.position
@@ -91,17 +85,21 @@ def matrix(place):
     return [value for column, last in zip([*columns, origin], (0, 0, 0, 1)) for value in (*column, last)]
 
 
+def middle_of(face):
+    return face.center() if ON_BUILD123D else face.label()
+
+
 def topology(shape, face_of):
     faces, edges, sides = [], [], {}
     for index, face in enumerate(shape.faces()):
         start, end = np.searchsorted(face_of, [index, index + 1]).tolist()
         kind = KINDS.get(face.geom_type, 'other')
-        about = {'kind': kind, 'center': numbers(face.center()), 'tris': [start, end - start]}
+        about = {'kind': kind, 'center': numbers(middle_of(face)), 'tris': [start, end - start]}
         if kind == 'plane':
             about['normal'] = numbers(face.normal_at())
         if kind == 'cylinder':
             axis = face.axis_of_rotation
-            along = (face.center() - axis.position).dot(axis.direction)
+            along = (middle_of(face) - axis.position).dot(axis.direction)
             about['center'] = numbers(axis.position + axis.direction * along)
             about |= {'axis': numbers(axis.direction), 'radius': round(face.radius, 4)}
         faces.append(about)
@@ -130,13 +128,13 @@ def measure(label, what, box):
         a, b = (thing.center() if isinstance(thing, (Edge, *FACES)) else Vector(thing) for thing in what)
     elif first.geom_type in (GeomType.CIRCLE, GeomType.CYLINDER):
         kind = 'diameter'
-        b = first.position_at(0.5) if isinstance(first, Edge) else first.position_at(0.5, 0.5)
+        b = first.positions([0.5])[0] if isinstance(first, Edge) else middle_of(first)
         middle = first.arc_center if isinstance(first, Edge) else first.axis_of_rotation.position
         axis = first.normal() if isinstance(first, Edge) else first.axis_of_rotation.direction
         out = (b - middle) - axis * (b - middle).dot(axis)
         a = b - out * 2
     elif isinstance(first, Edge):
-        a, b = first.position_at(0), first.position_at(1)
+        a, b = first.positions([0, 1])
     else:
         raise ValueError(f'dim("{label}") takes "x", "y" or "z", a round edge or face, a straight edge, or two points')
     return {'label': label, 'kind': kind, 'value': round((b - a).length, 2), 'a': numbers(a), 'b': numbers(b)}

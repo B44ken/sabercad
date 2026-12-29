@@ -7,7 +7,7 @@ import numpy as np
 from manifold3d import Error, Manifold, Mesh64, OpType, triangulate
 
 from .curves import Edge, ShapeList, Vertex, Wire, steps
-from .flat import LINE, Face, Loop, Sketch, Traced, check_moved, is_arc, loop_edge, round_corners
+from .flat import LINE, Face, Loop, Sketch, Traced, check_moved, is_arc, loop_edge, loose_ring, round_corners
 from .space import Axis, BoundBox, GeomType, Known, Location, Plane, Unsupported, Vector
 
 BEYOND = 0.01  # how far cutters for fillets and chamfers reach out of the material
@@ -40,8 +40,11 @@ class Surface:
     def same(self, other):
         if self is other:
             return True
-        if self.kind != other.kind or self.kind == GeomType.OTHER:
+        if self.kind != other.kind:
             return False
+        if self.kind == GeomType.OTHER:  # radius is the curve it comes from
+            return (self.radius is not None and self.radius == other.radius and (self.point - other.point).length < 1e-6
+                    and (self.way - other.way).length < 1e-6)
         if self.kind == GeomType.PLANE:
             return (self.way - other.way).length < 1e-6 and abs((self.point - other.point).dot(self.way)) < 1e-6
         if self.kind == GeomType.CYLINDER:
@@ -211,11 +214,12 @@ class Prism:
                     return GeomType.SPHERE, middle(z if by < next_by else next_z), None, size
                 return GeomType.TORUS, middle(z if by < next_by else next_z), up, size
             low, high = (self._arc_radius(loop, source, first, by) for by in (by, next_by))
+            seam = None if loose_ring(loop, loop.runs[i % len(loop.runs)]) else place.x_axis.direction
             if abs(high - low) < 1e-9:
-                return GeomType.CYLINDER, middle(0), up, low, place.x_axis.direction
+                return GeomType.CYLINDER, middle(0), up, low, seam
             opens = (high - low) / (next_z - z)
-            return GeomType.CONE, middle(z - low / opens), up, opens
-        return (GeomType.OTHER,)
+            return GeomType.CONE, middle(z - low / opens), up, opens, seam
+        return GeomType.OTHER, place.position, up, source if self.plain else None
 
     def topology(self):
         """faces straight from the recipe, and their edges once they are asked for"""
@@ -223,7 +227,7 @@ class Prism:
         for side, rings in enumerate(self.rings()):
             place = self.place * Location((0, 0, self.high if side else self.low))
             caps.append(BodyFace(lambda side=side: Surface(*self._cap(side)), GeomType.PLANE,
-                                 sum(ring.area() for ring in rings), Face(rings, place).center()))
+                                 sum(ring.area() for ring in rings), Face(rings, place).center(), None))
         faces, sides = list(caps), []
         turn, at = np.array(self.place.rows).T, np.array(self.place.at)
         for which, loop in enumerate(self.loops):
@@ -244,7 +248,9 @@ class Prism:
                 for run, (area, middle) in enumerate(zip(size.tolist(), middles.tolist())):
                     i = level * len(loop.runs) + run
                     own.append(BodyFace(lambda loop=loop, bands=bands, i=i: Surface(*self._side(loop, bands, i)),
-                                        self._kind(loop, bands, i), area, Vector(*middle)))
+                                        self._kind(loop, bands, i), area, Vector(*middle),
+                                        lambda rows=rows, run=loop.runs[run]:
+                                        rows[:, np.arange(run[1], run[2] + 1) % rows.shape[1]].reshape(-1, 3) @ turn + at))
             sides.append(own)
             faces += own
 
@@ -327,7 +333,9 @@ class Later(Edge):
 
 def _edge_of_loop(ring, run, place):
     if run[0] is LINE or is_arc(run[0]):
-        return Later(GeomType.LINE if run[0] is LINE else GeomType.CIRCLE, lambda: loop_edge(ring, run, place).data)
+        edge = Later(GeomType.LINE if run[0] is LINE else GeomType.CIRCLE, lambda: loop_edge(ring, run, place).data)
+        edge.loose = loose_ring(ring, run)
+        return edge
     return loop_edge(ring, run, place)
 
 
@@ -347,10 +355,11 @@ def _corner(end):
 
 class BodyFace(Known):
     """a face of a solid. its surface and edges are worked out when they are asked for"""
-    owner = fill = _surface = None
+    owner = fill = _surface = _way = None
 
-    def __init__(self, surface, geom_type, area, center):
+    def __init__(self, surface, geom_type, area, center, points):
         self._make, self.geom_type, self.area, self._center, self._edge_list = surface, geom_type, area, center, []
+        self._points = points
         self.is_planar = geom_type == GeomType.PLANE
 
     @property
@@ -368,7 +377,51 @@ class BodyFace(Known):
     def center(self, center_of=None):
         if center_of is not None:
             raise Unsupported('Face.center(center_of)')
-        return self._center
+        if self.is_planar:
+            return self._center
+        middle, radius, out = self._turned()
+        if out is None and self.surface.x is None:
+            raise Unsupported('the center of a round face')
+        return middle + (-self.surface.x if out is None else out) * radius
+
+    def _turned(self):
+        """build123d has the center of a cylinder or cone on the surface, halfway up and around: the point on the axis, the
+        radius there, and the way out to it, None if the face goes all around"""
+        if self.geom_type not in (GeomType.CYLINDER, GeomType.CONE):
+            raise Unsupported('the center of a round face')
+        if self._way is None:
+            axis, points = self.axis_of_rotation, self._points()
+            way = np.array([*axis.direction])
+            away = points - np.array([*axis.position])
+            along = away @ way
+            x = np.cross(way, np.eye(3)[np.abs(way).argmin()])
+            x /= np.linalg.norm(x)
+            y = np.cross(way, x)
+            u, v = away @ x, away @ y
+            off = np.hypot(u, v) > 1e-6  # not the tip of a cone
+            angles = np.sort(np.arctan2(v[off], u[off]))
+            gaps = np.diff(angles, append=angles[0] + 2 * pi)
+            widest = gaps.argmax()
+            half = angles[widest] + gaps[widest] / 2 + pi
+            middle = float(along.min() + along.max()) / 2
+            radius = self.surface.radius if self.geom_type == GeomType.CYLINDER else abs(self.surface.radius * middle)
+            self._way = (axis.position + axis.direction * middle, radius,
+                         Vector(x * cos(half) + y * sin(half)) if gaps[widest] > 0.15 else None)
+        return self._way
+
+    def span(self, axis):
+        if self.geom_type in (GeomType.PLANE, GeomType.CYLINDER, GeomType.CONE):
+            if self.is_planar or self._turned()[2] is not None:
+                at = axis.along(self.center())
+                return at, at
+            middle, radius, _ = self._turned()
+            at, way = axis.along(middle), self.surface.way
+            reach = radius * axis.direction.cross(way).length
+            return (at - reach, at + reach) if reach > 1e-9 else (at, at)
+        along = (self._points() - np.array([*axis.position])) @ np.array([*axis.direction])
+        low, high = float(along.min()), float(along.max())
+        inside = (high - low) / 20  # it is somewhere in the middle, never on the border
+        return low + inside, high - inside
 
     def normal_at(self, *place):
         if not self.is_planar:
@@ -425,10 +478,10 @@ class BodyFace(Known):
         left = list(self._edges)
         while left:
             ring = [left.pop()]
-            start, end = ring[0].position_at(0), ring[0].position_at(1)
+            start, end = ring[0].spot(0), ring[0].spot(1)
             while (start - end).length > 1e-5:
                 for index, edge in enumerate(left):
-                    a, b = edge.position_at(0), edge.position_at(1)
+                    a, b = edge.spot(0), edge.spot(1)
                     if (a - end).length < 1e-5 or (b - end).length < 1e-5:
                         end = b if (a - end).length < 1e-5 else a
                         ring.append(left.pop(index))
@@ -465,10 +518,15 @@ class BodyFace(Known):
     def position_at(self, u, v):
         if self.geom_type != GeomType.CYLINDER or self.surface.x is None or (u, v) != (0.5, 0.5) or len(self._edges) != 2:
             raise Unsupported('a place on a face')
-        # halfway around from where the cylinder starts
-        axis = self.axis_of_rotation
-        middle = axis.position + axis.direction * axis.along(self._center)
-        return middle - self.surface.x * self.surface.radius
+        return self.center()
+
+    def label(self):
+        """a point to hang a label or dimension on: the center, or another one like it if that is not certain"""
+        if self.geom_type not in (GeomType.CYLINDER, GeomType.CONE):
+            return self._center
+        middle, radius, out = self._turned()
+        out = out or self.surface.x and -self.surface.x or Plane(middle, z_dir=self.surface.way).x_dir
+        return middle + out * radius
 
     def flat(self):
         """the same face on its own, to extrude"""
@@ -490,7 +548,7 @@ def ring_loop(ring, back):
         if end is None:
             following = ring[(index + 1) % len(ring)]
             if len(ring) > 1:
-                ends = [following.position_at(0), following.position_at(1)]
+                ends = [following.spot(0), following.spot(1)]
                 if min((Vector(points[-1]) - other).length for other in ends) > 1e-5 or (
                         len(ring) == 2 and (Vector(points[-1]) - ends[0]).length > 1e-5):
                     points = points[::-1]
@@ -503,7 +561,7 @@ def ring_loop(ring, back):
             middle = back.point(edge.arc_center)
             source = 'arc', middle.X, middle.Y, edge.radius
         elif not edge.is_line:
-            source = ('curve', id(edge))
+            source = 'curve', edge
         parts.append((source, flat[:, :2]))
     return Loop.join(parts)
 
@@ -568,6 +626,8 @@ def topology_of(solid):
         if surfaces[one].same(surfaces[two]):
             one, two = sorted((root(one), root(two)))
             parent[two] = one
+            if None in (surfaces[one].x, surfaces[two].x) or (surfaces[one].x - surfaces[two].x).length > 1e-6:
+                surfaces[one].x = None  # there is no telling which one it starts from
     label = np.array([root(i) for i in range(len(surfaces))])[label]
     # pieces that hang together: the lowest number spreads to the neighbours
     inside = label[owner] == label[other]
@@ -584,10 +644,22 @@ def topology_of(solid):
     face = face.reshape(-1)
     double = np.linalg.norm(across, axis=1)
     area = np.bincount(face, double) / 2
+    small = area < 1e-4
+    if small.any() and not small.all():
+        # surfaces that lay on each other leave slivers without a width: they go to the largest face next to them
+        near = np.unique(np.stack([face[owner], face[other]], 1), axis=0)
+        into = np.arange(len(area))
+        for own in np.argsort(-area).tolist():  # from large to small, so that slivers behind slivers find it too
+            for next_to in near[near[:, 0] == own, 1].tolist():
+                if small[next_to] and into[next_to] == next_to and not small[into[own]]:
+                    into[next_to] = into[own]
+        kept, face = np.unique(into[face], return_inverse=True)
+        first, area = first[kept], np.bincount(face, double) / 2
     middle = np.stack([np.bincount(face, double * corners[:, :, axis].mean(1)) for axis in range(3)], 1) / (2 * np.maximum(area, 1e-300))[:, None]
     faces = []
     for at, size, center in zip(label[first].tolist(), area.tolist(), middle.tolist()):
-        faces.append(BodyFace(lambda own=surfaces[at]: own, surfaces[at].kind, size, Vector(*center)))
+        faces.append(BodyFace(lambda own=surfaces[at]: own, surfaces[at].kind, size, Vector(*center),
+                              lambda which=len(faces): corners[face == which].reshape(-1, 3)))
     # edges: runs of triangle sides between the same two faces
     border = np.flatnonzero((face[owner] != face[other]) & (a < b))
     between = np.sort(np.stack([face[owner[border]], face[other[border]]], 1), 1)
@@ -653,10 +725,12 @@ def _edge_between(one, two, points, closed):
     if circle is None:
         edge = Traced(GeomType.OTHER, None)
         edge.points = points
+        edge.loose = closed
         return edge
     middle, way, radius = circle
     start = Vector(a) - middle
-    x = (start - way * start.dot(way)).normalized() * radius
+    seams = [face.surface.x for face in (one, two) if face.surface.x and not face.is_planar] if closed else []
+    x = (seams[0] if seams else (start - way * start.dot(way)).normalized()) * radius
     y = way.cross(x)
     step = Vector(points[1]) - middle
     if step.dot(y) < 0:
@@ -668,6 +742,7 @@ def _edge_between(one, two, points, closed):
         end = atan2(last.dot(y), last.dot(x)) % (2 * pi)
     edge = Edge(GeomType.CIRCLE, (middle, x, y, 0.0, end))
     edge.points = points
+    edge.loose = closed and not seams
     return edge
 
 
@@ -957,7 +1032,9 @@ def _bodies(thing):
 
 
 def write_stl(path, points, triangles):
-    corners = points.astype('f4')[triangles]
+    # in single precision some corners fall together. their triangles are only a line then, and closing them up leaves no gap
+    corners = (points.round(6) + 0.0).astype('f4')[triangles]
+    corners = corners[~(corners == np.roll(corners, 1, 1)).all(2).any(1)]
     a, b, c = corners.transpose(1, 0, 2)
     across = np.cross(b - a, c - a)
     size = np.sqrt((across * across).sum(1))[:, None]
@@ -1071,6 +1148,18 @@ def joined(prisms):
     return Part(prisms=prisms)
 
 
+def _disc(count):
+    """triangles that fill a ring of points, going back and forth"""
+    out, low, high = [], 0, count - 1
+    while high - low > 1:
+        out.append((low, low + 1, high))
+        low += 1
+        if high - low > 1:
+            out.append((low, high - 1, high))
+            high -= 1
+    return np.array(out)
+
+
 def revolved(groups, place, angle=360.0, around=None):
     """loops with x as the distance from the axis, which is z of `place`, and y as the height along it"""
     bodies = []
@@ -1102,6 +1191,14 @@ def revolved(groups, place, angle=360.0, around=None):
             on = np.repeat(np.tile(start + run, len(index) - 1), 2)
             a, b, c = squares.T
             keep = (a != b) & (b != c) & (c != a)
+            for own, (source, first, last) in enumerate(loop.runs, start):
+                last %= len(ring)
+                if whole and source is LINE and ring[first][1] == ring[last][1] and 0 in (ring[first][0], ring[last][0]):
+                    down = ring[first][0] == 0
+                    disc = index[:-1, last if down else first][_disc(len(turn))]  # without a point in the middle
+                    keep &= on != own
+                    squares, on = np.concatenate([squares, disc[:, ::-1] if down else disc]), np.append(on, np.full(len(disc), own))
+                    keep = np.append(keep, np.ones(len(disc), bool))
             starts.append(index[[0, -1], :-1])
             points.append(rows.reshape(-1, 3))
             triangles.append(squares[keep])
@@ -1135,13 +1232,13 @@ def _turned(loop, i, place):
         if abs(a[0] - b[0]) < 1e-9:
             return GeomType.CYLINDER, place.position, up, float(a[0]), x
         opens = (b[0] - a[0]) / (b[1] - a[1])
-        return GeomType.CONE, place.point((0, 0, a[1] - a[0] / opens)), up, float(opens)
+        return GeomType.CONE, place.point((0, 0, a[1] - a[0] / opens)), up, float(opens), x
     if is_arc(source):
         _, away, height, radius = source
         if abs(away) < 1e-9:
             return GeomType.SPHERE, place.point((0, 0, height)), None, radius
         return GeomType.TORUS, place.point((0, 0, height)), up, radius
-    return (GeomType.OTHER,)
+    return GeomType.OTHER, place.position, up, source
 
 
 def revolve_faces(faces, axis, angle):
@@ -1580,7 +1677,7 @@ def _edge_cutter(body, edge, end):
     ends = []
     for point, out in ((a, -along), (b, along)):
         others = {id(face): face for own in body.edges() for face in own.on
-                  if any((end - point).length < 1e-6 for end in (own.position_at(0), own.position_at(1)))
+                  if any((end - point).length < 1e-6 for end in (own.spot(0), own.spot(1)))
                   and face not in edge.on}
         if len(others) != 1:
             raise Unsupported('a fillet or chamfer of an edge with a complicated end')

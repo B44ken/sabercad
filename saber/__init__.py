@@ -35,8 +35,9 @@ def show(part, title, place=None):
 
 
 def _say(kind, problem):
-    print('saber: falling back to build123d,', problem if kind.__name__ == 'Unsupported' else f'{kind.__name__}: {problem}',
-          file=sys.stderr, flush=True)
+    why = f'not supported: {problem}' if kind.__name__ == 'Unsupported' else (
+        f'after an error, in the model or in saber: {kind.__name__}: {problem}')
+    print(f'saber: falling back to build123d, {why}', file=sys.stderr, flush=True)
 
 
 def _again(kind, problem, trace):

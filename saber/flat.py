@@ -65,6 +65,8 @@ class Loop:
             if is_arc(source):
                 x, y = np.asarray(turn) @ source[1:3] + move
                 source = 'arc', float(x), float(y), source[3] * scale
+            elif source is not LINE and (np.abs(turn - np.eye(2)).max() > 1e-9 or np.abs(move).max() > 1e-9):
+                source = 'curve', source, (np.round([*turn, move], 6) + 0.0).tolist()  # not where it was, so not the same
             runs.append((source, first, last))
         return Loop(points, runs)
 
@@ -117,7 +119,7 @@ class Loop:
                     raise Unsupported('a chamfer, fillet or offset larger than an arc')
                 source = *source[:3], radius
             elif source is not LINE:
-                source = ('curve',)
+                source = 'curve', object()
             runs.append((source, first, last))
         return Loop(self.points + inward * by, runs)
 
@@ -341,12 +343,21 @@ class Face(Known):
         return Sketch([self]) & other
 
 
+def loose_ring(loop, run):
+    """a whole circle that doesn't start at its x, which can be how it was turned, or just what a 2D boolean gave"""
+    source, first, last = run
+    if not is_arc(source) or last - first < len(loop.points):
+        return False
+    return abs(loop.points[first][1] - source[2]) > 1e-9 or loop.points[first][0] < source[1]
+
+
 def loop_edges(loop, place, owner):
     """the exact edges of a loop, in space"""
     return [loop_edge(loop, run, place, owner) for run in loop.runs]
 
 
 def loop_edge(loop, run, place, owner=None):
+    """the exact edge of one run"""
     source, first, last = run
     if source is LINE:
         a, b = loop.points[first], loop.points[last % len(loop.points)]
@@ -362,6 +373,7 @@ def loop_edge(loop, run, place, owner=None):
         across = place.turn((cos(start), sin(start), 0)) * radius
         along = place.turn((-sin(start), cos(start), 0)) * (radius if left else -radius)
         edge = Edge(GeomType.CIRCLE, (place.point((x, y, 0)), across, along, 0.0, size))
+        edge.loose = loose_ring(loop, run)
     else:
         edge = Edge(GeomType.OTHER, None)
         edge.points = np.array([[*place.point((*point, 0))] for point in loop.piece(first, last)])
@@ -592,7 +604,7 @@ def ellipse(x_radius, y_radius, rotation=0, align=CENTERED):
         raise ValueError('an ellipse needs radii above 0')
     angle = np.linspace(0, 2 * pi, steps(max(x_radius, y_radius), 2 * pi) + 1)
     points = np.stack([x_radius * np.cos(angle), y_radius * np.sin(angle)], 1)
-    return aligned([Loop.join([(('curve',), points)])], None if align == CENTERED else align, rotation)
+    return aligned([Loop.join([(('curve', object()), points)])], None if align == CENTERED else align, rotation)
 
 
 def _rectangle(width, height):
@@ -702,7 +714,7 @@ def slot_curve(curve, height, rotation=0):
     half, size, radius = height / 2, end - start, across.length
     if half >= radius or size > 2 * pi - 2 * half / radius - 1e-3:
         raise Unsupported('a slot along an arc that closes on itself')
-    a = edge.position_at(0) - middle
+    a = edge.spot(0) - middle
     first = atan2(a.Y, a.X)
     if edge.normal().Z < 0:
         first -= size
@@ -854,7 +866,7 @@ def face_from(edges):
             middle = back.point(edge.arc_center)
             source = 'arc', middle.X, middle.Y, edge.radius
         elif not edge.is_line:
-            source = ('curve', id(edge))
+            source = 'curve', edge
         parts.append((source, flat[:, :2]))
     loop = Loop.join(parts)
     if loop.area() < 0:

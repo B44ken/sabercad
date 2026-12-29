@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 
 from . import ON_BUILD123D, _say, dims, params, shown
-from .geometry import matrix, measure, meshed, numbers, topology, write_glb, write_stl
+from .geometry import matrix, measure, meshed, numbers, topology, write_glb
+from .kernel import write_stl
 from .pictures import closed, sheet, thumb
 from .space import Unsupported
 
@@ -46,7 +47,7 @@ def build(part, folder, quick):
         version['place'] = matrix(place)
 
     write_glb(folder / 'mesh.glb', mesh)
-    write_stl(folder / 'part.stl', mesh)
+    write_stl(folder / 'part.stl', mesh.vertices, mesh.faces)
     (folder / 'topo.json').write_text(json.dumps(topology(shape, face_of)))
     shutil.copy(source, folder / 'part.py')
     thumb(mesh, face_of).save(folder / 'thumb.png', compress_level=3)

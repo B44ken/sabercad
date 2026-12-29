@@ -24,8 +24,16 @@ def flatten(things):
     return [point for thing in things for point in flatten(thing)]
 
 
+def span(item, axis):
+    """the lowest and highest place along the axis where build123d could see the center of something. mostly they are one"""
+    if hasattr(type(item), 'span'):
+        return item.span(axis)
+    at = axis.along(item.center())
+    return at, at
+
+
 class ShapeList(Known, list):
-    """`keys` are what the list was sorted by. the order in which build123d finds faces and edges is not known here, so
+    """`keys` are what the list was sorted by, each from lowest to highest that it could be. the order in which build123d finds faces and edges is not known here, so
     picking one of several that could each come first is not supported. `known`: the order was given by the model"""
 
     def __init__(self, items=(), keys=None, known=False):
@@ -36,7 +44,10 @@ class ShapeList(Known, list):
         """is what comes before `index` apart from what comes after it"""
         if self.known or index <= 0 or index >= len(self):
             return
-        if self.keys is None or abs(self.keys[index] - self.keys[index - 1]) < TIE:
+        lower, higher = (self.keys[:index], self.keys[index:]) if self.keys else ([(0, 0)], [(0, 0)])
+        if lower[0] > higher[-1]:
+            lower, higher = higher, lower
+        if max(high for _, high in lower) > min(low for low, _ in higher) - TIE:
             raise Unsupported('picking one of several equal faces, edges or corners by its place in a list')
 
     def __getitem__(self, key):
@@ -94,9 +105,9 @@ class ShapeList(Known, list):
 
     def filter_by_position(self, axis, minimum, maximum, inclusive=(True, True)):
         def inside(item):
-            at = axis.along(item.center())
+            low, at = span(item, axis)
             for limit in (minimum, maximum):
-                if 0 < abs(at - limit) < TIE:
+                if 0 < abs(at - limit) < TIE or low != at and low < limit + TIE and at > limit - TIE:
                     raise Unsupported('filter_by_position right on its limit')
             return (minimum <= at if inclusive[0] else minimum < at) and (at <= maximum if inclusive[1] else at < maximum)
         return ShapeList(item for item in self if inside(item)).sort_by(axis)
@@ -104,7 +115,7 @@ class ShapeList(Known, list):
     @staticmethod
     def _key(by):
         if isinstance(by, Axis):
-            return lambda item: by.along(item.center())
+            return lambda item: span(item, by)
         if isinstance(by, SortBy):
             return {SortBy.LENGTH: lambda item: item.length, SortBy.RADIUS: lambda item: item.radius,
                     SortBy.AREA: lambda item: item.area, SortBy.VOLUME: lambda item: item.volume,
@@ -117,11 +128,13 @@ class ShapeList(Known, list):
 
     def sort_by(self, by=Axis.Z, reverse=False):
         key = self._key(by)
-        pairs = sorted(((key(item), index) for index, item in enumerate(self)), key=lambda pair: pair[0], reverse=reverse)
-        keys = [pair[0] for pair in pairs]
-        if any(not isinstance(key, (int, float, np.number)) for key in keys):
-            raise Unsupported('sorting by something that is not a number')
-        return ShapeList((list.__getitem__(self, index) for _, index in pairs), keys)
+        keys = [key(item) for item in self]
+        if not isinstance(by, Axis):
+            if any(not isinstance(value, (int, float, np.number)) for value in keys):
+                raise Unsupported('sorting by something that is not a number')
+            keys = [(value, value) for value in keys]
+        order = sorted(range(len(keys)), key=lambda index: keys[index][0] + keys[index][1], reverse=reverse)
+        return ShapeList((list.__getitem__(self, index) for index in order), [keys[index] for index in order])
 
     def sort_by_distance(self, other, reverse=False):
         point = other if isinstance(other, Vector) else Vector(other) if isinstance(other, tuple) else None
@@ -130,14 +143,19 @@ class ShapeList(Known, list):
         return self.sort_by(lambda item: (item - point).length, reverse)
 
     def group_by(self, by=Axis.Z, reverse=False, tol_digits=6):
-        key, groups = self._key(by), {}
+        key, groups, loose = self._key(by), {}, []
         for item in self:
             value = key(item)
+            if isinstance(by, Axis):
+                if value[0] != value[1]:
+                    loose.append(value)
+                    continue
+                value = value[0]
             groups.setdefault(round(value, tol_digits) + 0.0 if isinstance(value, (float, np.floating)) else value, []).append(item)
         keys = sorted(groups, reverse=reverse)
         if any(isinstance(a, float) and abs(a - b) < 3 * 10 ** -tol_digits for a, b in zip(keys, keys[1:])):
             raise Unsupported('group_by with groups that nearly touch')
-        return Groups([ShapeList(groups[key]) for key in keys], keys)
+        return Groups([ShapeList(groups[key]) for key in keys], keys, loose)
 
     def __gt__(self, by):
         return self.sort_by(by)
@@ -179,9 +197,31 @@ class ShapeList(Known, list):
 
 
 class Groups(Known, list):
-    def __init__(self, groups, keys):
+    """`loose`: from where to where things could be whose group is not certain. they are in none of them"""
+
+    def __init__(self, groups, keys, loose):
         super().__init__(groups)
-        self.keys = keys
+        self.keys, self.loose = keys, loose
+
+    def __getitem__(self, index):
+        if self.loose:
+            if isinstance(index, slice) or not -len(self.keys) <= index < len(self.keys):
+                self._unclear()
+            at = self.keys[index]
+            # nothing loose may lie in it, nor on the side that is counted from
+            from_top = (index < 0) == (self.keys[0] <= self.keys[-1])
+            if any(high > at - TIE if from_top else low < at + TIE for low, high in self.loose):
+                self._unclear()
+        return super().__getitem__(index)
+
+    def _unclear(self):
+        raise Unsupported('groups of round faces')
+
+    def __iter__(self):
+        return self._unclear() if self.loose else super().__iter__()
+
+    def __len__(self):
+        return self._unclear() if self.loose else super().__len__()
 
     def group(self, key):
         for own, items in zip(self.keys, self):
@@ -210,9 +250,10 @@ class Vertex(Vector):
 
 class Edge(Known):
     """a line from a to b, an arc `middle + x cos + y sin` between two angles (x and y hold the radii), or a run of cubic
-    bezier pieces. `on`: the faces it lies between"""
+    bezier pieces. `on`: the faces it lies between. `loose`: it is a ring, and where it starts is not known"""
     owner = role = points = None
     on = ()
+    loose = False
 
     def __init__(self, geom_type, data):
         self.geom_type, self.data = geom_type, data
@@ -322,7 +363,7 @@ class Edge(Known):
 
     @property
     def is_closed(self):
-        return not self.is_line and (self.position_at(0) - self.position_at(1)).length < TOLERANCE
+        return not self.is_line and (self.spot(0) - self.spot(1)).length < TOLERANCE
 
     @property
     def radius(self):
@@ -386,19 +427,29 @@ class Edge(Known):
         t, length = self._lengths()
         return float(np.interp(where * length[-1], length, t))
 
-    def position_at(self, where):
+    def spot(self, where):
         if self.is_line:
             a, b = self.data
             return a + (b - a) * where
         return Vector(self.at([self._param(where)])[0][0])
 
+    def position_at(self, where):
+        self._check(where)
+        return self.spot(where)
+
+    def _check(self, where):
+        if self.loose or self.on and where != 0.5 and not (self.is_closed and where in (0, 1)):
+            raise Unsupported('a place on the edge of a solid, which could go either way')
+
     def tangent_at(self, where=0.5):
         if isinstance(where, (tuple, Vector)):
             raise Unsupported('tangent_at(a point)')
+        if self.on:
+            raise Unsupported('the direction of the edge of a solid')
         return Vector(self.at([self._param(where)])[1][0]).normalized()
 
     def positions(self, places):
-        return [self.position_at(where) for where in places]
+        return [self.spot(where) for where in places]
 
     __matmul__ = position_at
     __mod__ = tangent_at
@@ -415,6 +466,13 @@ class Edge(Known):
         if self.is_line:
             return (self.data[0] + self.data[1]) / 2
         return self.position_at(0.5)
+
+    def span(self, axis):
+        if not self.loose:
+            at = axis.along(self.center())
+            return at, at
+        box = [axis.along(Vector(point)) for point in self.at(np.linspace(0, 1, 129))[0]]
+        return min(box), max(box)
 
     def polyline(self):
         """points fine enough to print, both ends included"""
@@ -454,9 +512,11 @@ class Edge(Known):
         return along.cross(way).length <= max(tolerance, 1e-9)
 
     def vertices(self):
-        ends = [Vertex(self.position_at(0), owner=self.owner)]
+        if self.loose:
+            raise Unsupported('the corner of a ring')
+        ends = [Vertex(self.spot(0), owner=self.owner)]
         if not self.is_closed:
-            ends.append(Vertex(self.position_at(1), owner=self.owner))
+            ends.append(Vertex(self.spot(1), owner=self.owner))
         return ShapeList(ends, known=True)
 
     edges = lambda self: ShapeList([self], known=True)
@@ -529,18 +589,18 @@ def chain(edges):
     left, runs = list(edges), []
     while left:
         run = [left.pop(0)]
-        start, end = run[0].position_at(0), run[0].position_at(1)
+        start, end = run[0].spot(0), run[0].spot(1)
         grown = True
         while grown and left and (start - end).length > 1e-5:
             grown = False
             for index, edge in enumerate(left):
-                a, b = edge.position_at(0), edge.position_at(1)
+                a, b = edge.spot(0), edge.spot(1)
                 for near, far, at_end, turn in ((a, end, True, False), (b, end, True, True), (b, start, False, False),
                                                 (a, start, False, True)):
                     if (near - far).length < 1e-5:
                         edge = edge.reversed() if turn else edge
                         run.insert(len(run) if at_end else 0, edge)
-                        start, end = run[0].position_at(0), run[-1].position_at(1)
+                        start, end = run[0].spot(0), run[-1].spot(1)
                         left.pop(index)
                         grown = True
                         break
