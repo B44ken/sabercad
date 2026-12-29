@@ -421,7 +421,7 @@ class Sweep:
             raise Unsupported('a fillet or chamfer of an edge that ends where many others meet')
         same = [other for other in others if (_bend(other) > 0) == self.convex]
         picked = [other for other in others if other in chosen]
-        if len(same) == 1 and not (picked == same and edge.is_line):
+        if len(same) == 1 and picked and not (picked == same and edge.is_line):
             raise Unsupported('a fillet or chamfer of an edge that ends where another one goes around the corner')
         if picked and not same:
             raise Unsupported('a fillet that meets another one in an inside corner')
@@ -444,7 +444,7 @@ class Sweep:
         exact = up_to(0.0)
         if flat and not picked:  # where the new surface comes out must be on the outline of what is left
             self.witness += [[*self.place.point((*exact[own], y[own]))] for own, sure in zip((0, self.slope - 1), self.exact) if sure]
-        if len(same) == 1:  # the material goes on behind this corner, up to where the next one is as deep
+        if picked and len(same) == 1:  # the material goes on behind this corner, up to where the next one is as deep
             # it begins a little inside of the sweep: two that only touch can leave a gap without a width
             ends = [exact - along * BEYOND, exact + along * 10 * self.size][::1 if at else -1]
             rows = self.place.points(np.concatenate([np.column_stack([end, y]) for end in ends])).reshape(2, -1, 3)

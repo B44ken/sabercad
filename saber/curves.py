@@ -1,9 +1,10 @@
 """lists of shapes with build123d's selectors, and edges and wires that know exactly what they are"""
-from math import atan2, ceil, cos, hypot, pi, radians, sin
+from math import acos, atan2, ceil, copysign, cos, hypot, pi, radians, sin, sqrt, tan
 
 import numpy as np
 
-from .space import Known, TOLERANCE, Axis, GeomType, Plane, SortBy, Unsupported, Vector
+from .space import (Known, TOLERANCE, AngularDirection, Axis, GeomType, LengthMode, Location, Plane, SortBy, Unsupported, Vector,
+                    any_x)
 
 TIE = 1e-6
 
@@ -205,9 +206,9 @@ class Vertex(Vector):
 
 
 class Edge(Known):
-    """a line from a to b, an arc `middle + x cos + y sin` between two angles (x and y hold the radii), or a run of cubic
-    bezier pieces. `on`: the faces it lies between. `loose`: it is a ring, and where it starts is not known"""
-    owner = role = points = _keys = None
+    """a line from a to b, an arc of a circle or ellipse `middle + x cos + y sin` between two angles (x and y hold the radii), or
+    a run of bezier pieces and where each starts, from 0 to 1. `on`: the faces it lies between. `loose`: it is a ring, and where it starts is not known"""
+    owner = role = points = _keys = _table = None
     on = ()
     loose = False
     bend = None  # above 0 if the edge sticks out of its solid, below in an inside corner, see rounds.py
@@ -218,16 +219,35 @@ class Edge(Known):
     # making them
 
     @classmethod
-    def make_circle(cls, radius, plane=Plane.XY, start_angle=0.0, end_angle=360.0):
-        if radius <= 0:
-            raise ValueError('a circle needs a radius above 0')
-        start, size = radians(start_angle % 360), radians((end_angle - start_angle) % 360) or 2 * pi
-        return Edge(GeomType.CIRCLE, (plane.origin, plane.x_dir * radius, plane.y_dir * radius, start, start + size))
+    def make_circle(cls, radius, plane=Plane.XY, start_angle=360.0, end_angle=360.0, angular_direction=AngularDirection.COUNTER_CLOCKWISE):
+        return Edge._arc(GeomType.CIRCLE, plane, radius, radius, start_angle, end_angle, angular_direction)
 
     @classmethod
-    def make_spline(cls, points, tangents=None):
+    def make_ellipse(cls, x_radius, y_radius, plane=Plane.XY, start_angle=360.0, end_angle=360.0,
+                     angular_direction=AngularDirection.COUNTER_CLOCKWISE):
+        if start_angle == end_angle and y_radius > x_radius:
+            start_angle = end_angle = 90.0  # a whole one starts at its longer radius
+        return Edge._arc(GeomType.ELLIPSE, plane, x_radius, y_radius, start_angle, end_angle, angular_direction)
+
+    @classmethod
+    def _arc(cls, kind, plane, x_radius, y_radius, first, last, direction):
+        if min(x_radius, y_radius) <= 0:
+            raise ValueError('an arc needs a radius above 0')
+        size = radians((last - first) % 360 or 360)
+        if direction == AngularDirection.CLOCKWISE and first != last:
+            size -= 2 * pi
+        if size == 0:
+            raise ValueError('an arc needs a size')
+        return Edge(kind, (plane.origin, plane.x_dir * x_radius, plane.y_dir * y_radius, radians(first), radians(first) + size))
+
+    @classmethod
+    def make_spline(cls, points, tangents=None, periodic=False, scale=True):
+        """the cubic curve through the points whose second derivative is the same on both sides of each, like OCC's"""
         points = np.array([[*Vector(point)] for point in points])
-        count = len(points)
+        if periodic:
+            if tangents or len(points) < 3:
+                raise Unsupported('a periodic spline with tangents or of two points')
+            points = np.concatenate([points, points[:1]])
         at = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
         if np.diff(at).min() < 1e-6:
             raise ValueError('a spline needs points that are apart')
@@ -235,27 +255,27 @@ class Edge(Known):
         def slope(which, where):
             """the derivative of the one polynomial through some of the points"""
             return np.polyfit(at[which] - where, points[which], len(at[which]) - 1)[-2]
-        if tangents:
+        count, gap = len(points), np.diff(at)
+        rise = np.diff(points, axis=0) / gap[:, None]
+        matrix, wanted = np.eye(count), np.zeros_like(points)  # for the slopes at the points
+        for i in range(1, count - 1):
+            matrix[i, i - 1:i + 2] = gap[i], 2 * (gap[i - 1] + gap[i]), gap[i - 1]
+            wanted[i] = 3 * (gap[i] * rise[i - 1] + gap[i - 1] * rise[i])
+        if periodic:  # OCC doesn't make it smoother than that where it closes
+            wanted[0] = wanted[-1] = slope(slice(min(4, count - 1)), at[0])
+        elif tangents:
             if len(tangents) != 2:
                 raise Unsupported('a spline with a tangent at every point')
-            # as long as those of the curve through the first three points, that is how OCC does it
-            ends = [np.array([*Vector(tangent).normalized()]) for tangent in tangents]
-            ends = [end * np.abs(slope(slice(3), where)).sum() / np.abs(end).sum() for end, where in zip(ends, (at[0], at[-1]))]
+            wanted[0], wanted[-1] = ([*Vector(tangent)] for tangent in tangents)
+            if scale:  # like OCC as long as those of the curve through the first three points, also at the other end
+                for end in (0, -1):
+                    wanted[end] *= np.abs(slope(slice(3), at[end])).sum() / np.abs(wanted[end]).sum()
         else:
-            ends = slope(slice(4), at[0]), slope(slice(-4, None), at[-1])
-        # the slopes at the points in between, from the second derivative being the same on both sides
-        gap = np.diff(at)
-        slopes = np.zeros_like(points)
-        slopes[0], slopes[-1] = ends
-        if count > 2:
-            rise = np.diff(points, axis=0) / gap[:, None]
-            left, right = gap[:-1], gap[1:]
-            matrix = np.diag(2 * (left + right)) + np.diag(right[1:], -1) + np.diag(left[:-1], 1)
-            wanted = 3 * (right[:, None] * rise[:-1] + left[:, None] * rise[1:])
-            wanted[0] -= right[0] * slopes[0]
-            wanted[-1] -= left[-1] * slopes[-1]
-            slopes[1:-1] = np.linalg.solve(matrix, wanted)
-        third = gap[:, None] / 3
+            wanted[0], wanted[-1] = slope(slice(4), at[0]), slope(slice(-4, None), at[-1])
+        if count == 3 and not tangents:  # one parabola
+            ends = points[0] + slope(slice(3), at[0]) * at[-1] / 2
+            return Edge(GeomType.BSPLINE, (np.stack([points[0], ends, points[-1]])[None], np.array([0.0, 1.0])))
+        slopes, third = np.linalg.solve(matrix, wanted), gap[:, None] / 3
         pieces = np.stack([points[:-1], points[:-1] + slopes[:-1] * third, points[1:] - slopes[1:] * third, points[1:]], 1)
         return Edge(GeomType.BSPLINE, (pieces, at / at[-1]))
 
@@ -263,6 +283,7 @@ class Edge(Known):
 
     is_line = property(lambda self: self.geom_type == GeomType.LINE)
     is_arc = property(lambda self: self.geom_type == GeomType.CIRCLE)
+    is_conic = property(lambda self: self.geom_type in (GeomType.CIRCLE, GeomType.ELLIPSE))
 
     @property
     def is_closed(self):
@@ -276,35 +297,58 @@ class Edge(Known):
 
     @property
     def arc_center(self):
-        if not self.is_arc:
+        if not self.is_conic:
             raise ValueError('only an arc has a center')
         return self.data[0]
 
     def normal(self):
-        if not self.is_arc:
-            raise Unsupported('the normal of an edge that is not an arc')
-        return self.data[1].cross(self.data[2]).normalized()
+        if self.is_conic:
+            return self.data[1].cross(self.data[2]).normalized()
+        raise Unsupported('the normal of an edge that is not an arc')
 
-    def at(self, t):
-        """points and derivatives at an array of parameters from 0 to 1"""
+    def _derivative(self, t, order):
+        """points at an array of parameters from 0 to 1, or how they change with the parameter"""
         t = np.asarray(t, float)[:, None]
         if self.is_line:
             a, b = (np.array([*point]) for point in self.data)
-            return a + (b - a) * t, np.repeat((b - a)[None], len(t), 0)
-        if self.is_arc:
+            return a + (b - a) * t if order == 0 else np.repeat((b - a)[None], len(t), 0) * (order == 1)
+        if self.is_conic:
             middle, x, y = (np.array([*vector]) for vector in self.data[:3])
             start, end = self.data[3:]
-            angle = start + (end - start) * t
-            c, s = np.cos(angle), np.sin(angle)
-            return middle + x * c + y * s, (y * c - x * s) * (end - start)
+            angle = start + (end - start) * t + order * pi / 2
+            return middle * (order == 0) + (x * np.cos(angle) + y * np.sin(angle)) * (end - start) ** order
         pieces, knots = self.data
         which = np.clip(np.searchsorted(knots, t[:, 0], 'right') - 1, 0, len(pieces) - 1)
-        width = (knots[which + 1] - knots[which])[:, None]
-        t = (t - knots[which][:, None]) / width
-        a, b, c, d = np.moveaxis(pieces[which], 1, 0)
-        s = 1 - t
-        return (s ** 3 * a + 3 * s * s * t * b + 3 * s * t * t * c + t ** 3 * d,
-                3 * (s * s * (b - a) + 2 * s * t * (c - b) + t * t * (d - c)) / width)
+        width, own = (knots[which + 1] - knots[which])[:, None], pieces[which]
+        t = ((t - knots[which][:, None]) / width)[:, None]
+        for _ in range(order):
+            own = np.diff(own, axis=1) * (own.shape[1] - 1) / width[:, None]
+        while own.shape[1] > 1:
+            own = own[:, :-1] * (1 - t) + own[:, 1:] * t
+        return own[:, 0] if own.shape[1] else np.zeros((len(t), 3))
+
+    def at(self, t):
+        return self._derivative(t, 0), self._derivative(t, 1)
+
+    def _measured(self, a, b, count=5):
+        """how long it is from parameters `a` to `b`, by Gauss with a number of places"""
+        places, weights = np.polynomial.legendre.leggauss(count)
+        half, middle = (b - a) / 2, (a + b) / 2
+        return half * sum(weight * np.linalg.norm(self._derivative(middle + place * half, 1), axis=1) for place, weight in zip(places, weights))
+
+    def _lengths(self):
+        """parameters along a free curve or an ellipse, how long it is up to each, and how long all of it is for OCC, which
+        measures with so few places that it can be 1 % off"""
+        if self._table is None:
+            spans, count = np.array([0.0, 1.0]), 10
+            if not self.is_conic:
+                pieces, spans = self.data
+                closed = np.abs(pieces[0, 0] - pieces[-1, -1]).max() < 1e-9
+                count = 2 * (len(pieces) + pieces.shape[1] - 1 - 2 * (closed and len(pieces) > 1)) - 1
+            fine = np.interp(np.linspace(0, len(spans) - 1, 32 * (len(spans) - 1) + 1), np.arange(len(spans)), spans)
+            self._table = (fine, np.concatenate([[0], np.cumsum(self._measured(fine[:-1], fine[1:]))]),
+                           float(self._measured(spans[:-1], spans[1:], count).sum()))
+        return self._table
 
     @property
     def length(self):
@@ -312,7 +356,22 @@ class Edge(Known):
             return (self.data[1] - self.data[0]).length
         if self.is_arc:
             return self.radius * abs(self.data[4] - self.data[3])
-        raise Unsupported('the length of a free curve')
+        return self._lengths()[2]
+
+    def _param(self, where):
+        """the parameter where a part of its length is behind"""
+        if self.is_line or self.is_arc or where in (0, 1):
+            return where
+        if not 0 < where < 1:
+            raise Unsupported('a place beyond the ends of a curve')
+        table, lengths, length = self._lengths()
+        want = where * length
+        index = min(int(np.searchsorted(lengths, want)), len(table) - 1) - 1
+        start = table[index:index + 1]
+        t = np.interp([want], lengths, table)
+        for _ in range(3):
+            t = t + (want - lengths[index] - self._measured(start, t)) / np.linalg.norm(self._derivative(t, 1))
+        return float(t[0])
 
     def spot(self, where):
         if self.is_line:
@@ -322,9 +381,7 @@ class Edge(Known):
             middle, x, y, start, end = self.data
             angle = start + (end - start) * where
             return middle + x * cos(angle) + y * sin(angle)
-        if where not in (0, 1):
-            raise Unsupported('a place halfway along a free curve')
-        return Vector(self.at([where])[0][0])
+        return Vector(*self._derivative([self._param(where)], 0)[0])
 
     def ends(self):
         """where it starts and stops"""
@@ -349,15 +406,30 @@ class Edge(Known):
             raise Unsupported('a place on the edge of a solid, which could go either way')
 
     def tangent_at(self, where=0.5):
-        if self.on or not (self.is_line or self.is_arc) and where not in (0, 1):
-            raise Unsupported('the direction of the edge of a solid, or halfway along a free curve')
-        return Vector(self.at([where])[1][0]).normalized()
+        if self.on:
+            raise Unsupported('the direction of the edge of a solid')
+        if isinstance(where, (tuple, list, Vector)):
+            raise Unsupported('the direction of an edge at a point')
+        return Vector(*self._derivative([self._param(where)], 1)[0]).normalized()
+
+    def location_at(self, where, *, x_dir=None):
+        """z goes along it, and x to where it bends"""
+        z = self.tangent_at(where)
+        if x_dir is None and self.is_line:
+            x_dir = any_x(z)
+        elif x_dir is None:
+            bend = Vector(*self._derivative([self._param(where)], 2)[0])
+            x_dir = bend - z * bend.dot(z)
+            if x_dir.length < 1e-6 * self.length:
+                raise Unsupported('the way a curve bends where it is straight')
+        return Plane(self.position_at(where), x_dir, z).location
 
     def positions(self, places):
         return [self.spot(where) for where in places]
 
     __matmul__ = position_at
     __mod__ = tangent_at
+    __xor__ = location_at
 
     def center(self, center_of=None):
         """the middle of its length"""
@@ -371,7 +443,7 @@ class Edge(Known):
         if not self.loose:
             at = axis.along(self.center())
             return at, at
-        if self.is_arc:
+        if self.is_conic:
             _, x, y, *_ = self.data
             at, reach = axis.along(self.arc_center), hypot(x.dot(axis.direction), y.dot(axis.direction))
             return (at - reach, at + reach) if reach > 1e-9 else (at, at)
@@ -386,8 +458,10 @@ class Edge(Known):
 
     def cuts(self):
         """where it is cut into straight pieces: a free curve by how much it turns, and never very long ones"""
-        if self.is_line or self.is_arc:
-            return np.linspace(0, 1, 2 if self.is_line else steps(self.radius, self.data[4] - self.data[3]) + 1)
+        if self.is_line:
+            return np.array([0.0, 1.0])
+        if self.is_conic:
+            return np.linspace(0, 1, steps(max(self.data[1].length, self.data[2].length), self.data[4] - self.data[3]) + 1)
         fine = np.linspace(0, 1, 64 * len(self.data[0]) + 1)
         points, along = self.at(fine)
         along /= np.linalg.norm(along, axis=1)[:, None]
@@ -420,11 +494,24 @@ class Edge(Known):
     def reversed(self):
         if self.is_line:
             return Edge(self.geom_type, self.data[::-1])
-        if self.is_arc:
+        if self.is_conic:
             middle, x, y, start, end = self.data
-            return Edge(self.geom_type, (middle, x, -y, -end, -start))
+            return Edge(self.geom_type, (middle, x, y, end, start))
         pieces, knots = self.data
         return Edge(self.geom_type, (pieces[::-1, ::-1], 1 - knots[::-1]))
+
+    def moved(self, location):
+        """where a Location puts it, which can also be a mirror"""
+        place = Location(location)
+        if self.data is None:
+            raise Unsupported('moving an edge that is only known by its points')
+        if self.is_line:
+            return Edge(self.geom_type, tuple(map(place.point, self.data)))
+        if self.is_conic:
+            middle, x, y, start, end = self.data
+            return Edge(self.geom_type, (place.point(middle), place.turn(x), place.turn(y), start, end))
+        pieces, knots = self.data
+        return Edge(self.geom_type, (place.points(pieces), knots))
 
 
 class Traced(Edge):
@@ -509,11 +596,15 @@ class Wire(Known):
         return (self._edges[0].position_at(0) - self._edges[-1].position_at(1)).length < 1e-5
 
     def _place(self, where):
-        """which edge, and where on it"""
+        """which edge, and where on it. measured along all of them"""
         runs = chain(self._edges)
-        if len(runs) != 1 or len(runs[0]) > 1 and where not in (0, 1):
-            raise Unsupported('a place along edges that do not connect, or between their ends')
-        return _turned(runs[0])[-1 if where else 0], where
+        if len(runs) != 1:
+            raise Unsupported('a place along edges that do not connect')
+        edges, left = _turned(runs[0]), min(max(where, 0), 1) * self.length
+        for edge in edges:
+            if left <= edge.length * (1 + 1e-9) or edge is edges[-1]:
+                return edge, min(left / edge.length, 1)
+            left -= edge.length
 
     def position_at(self, where):
         edge, where = self._place(where)
@@ -523,8 +614,18 @@ class Wire(Known):
         edge, where = self._place(where)
         return edge.tangent_at(where)
 
+    def location_at(self, where, **how):
+        if self.is_closed:
+            raise Unsupported('the way a closed wire goes')
+        edge, where = self._place(where)
+        return edge.location_at(where, **how)
+
     __matmul__ = position_at
     __mod__ = tangent_at
+    __xor__ = location_at
+
+    def moved(self, location):
+        return self._of([edge.moved(location) for edge in self._edges])
 
     @classmethod
     def _of(cls, edges):
@@ -564,14 +665,18 @@ def polyline(*points, close=False):
     return Wire._of([line(a, b) for a, b in zip(points, points[1:])])
 
 
-def spline(*points, tangents=None):
-    return Edge.make_spline(flatten(points), tangents)
+def spline(*points, tangents=None, tangent_scalars=None, periodic=False):
+    if tangents and tangent_scalars:
+        tangents = [Vector(tangent).normalized() * by for tangent, by in zip(tangents, tangent_scalars)]
+    return Edge.make_spline(flatten(points), tangents, periodic, tangent_scalars is None)
 
 
-def bezier(*points):
+def bezier(*points, weights=None):
+    if weights is not None:
+        raise Unsupported('a bezier with weights')
     points = flatten(points)
-    if len(points) != 4:
-        raise Unsupported('a bezier with more or less than 4 points')
+    if len(points) < 2:
+        raise ValueError('a bezier needs two points or more')
     return Edge(GeomType.BEZIER, (np.array([[[*point] for point in points]]), np.array([0.0, 1.0])))
 
 
@@ -585,3 +690,101 @@ def three_point_arc(*points):
     x = a - middle
     y = w.normalized().cross(x)
     return Edge(GeomType.CIRCLE, (middle, x, y, 0.0, atan2((c - middle).dot(y), (c - middle).dot(x)) % (2 * pi)))
+
+
+def _signed(kind, center, x_radius, y_radius, start, size, x=(1, 0, 0)):
+    """an arc that goes the other way for a size below 0"""
+    if not isinstance(size, (int, float)):
+        raise Unsupported('an arc up to something')
+    size = copysign(abs(size) % 360 or 360, size)
+    way = AngularDirection.COUNTER_CLOCKWISE if size > 0 else AngularDirection.CLOCKWISE
+    return Edge._arc(kind, Plane(center, x), x_radius, y_radius, start, start + size, way)
+
+
+def center_arc(center, radius, start_angle, arc_size):
+    if isinstance(arc_size, (int, float)) and arc_size % 360 == 0:
+        return Edge.make_circle(radius, Plane(center))
+    return _signed(GeomType.CIRCLE, center, radius, radius, start_angle, arc_size)
+
+
+def elliptical_center_arc(center, x_radius, y_radius, start_angle=0.0, *, arc_size=90.0, rotation=0.0):
+    return _signed(GeomType.ELLIPSE, center, x_radius, y_radius, start_angle, arc_size, Vector(1, 0, 0).rotate(Axis.Z, rotation))
+
+
+def jern_arc(start, tangent, radius, arc_size):
+    """from a point in a direction, bending to the left for a size above 0"""
+    if not isinstance(arc_size, (int, float)):
+        raise Unsupported('an arc up to something')
+    start, along, up = Vector(start), Vector(tangent).normalized(), Vector(0, 0, 1)
+    if abs(along.Z) > TOLERANCE:
+        up = along.cross(up)
+        up = (up if up.length > TOLERANCE else along.cross(Vector(1, 0, 0))).normalized()
+    out = along.cross(up) * copysign(abs(radius), arc_size)
+    size = copysign(min(abs(arc_size), 360), arc_size)
+    return Edge(GeomType.CIRCLE, (start - out, out, up.cross(out), 0.0, radians(size)))
+
+
+def tangent_arc(*points, tangent, tangent_from_first=True):
+    start, end = flatten(points)[::1 if tangent_from_first else -1]
+    along, chord = Vector(tangent).normalized(), end - start
+    up = along.cross(chord)
+    if up.length < 1e-9 * chord.length:
+        raise ValueError('a tangent arc needs an end that is not straight ahead')
+    up = up.normalized()
+    out = along.cross(up) * (chord.dot(chord) / (2 * chord.dot(up.cross(along))))
+    return Edge(GeomType.CIRCLE, (start - out, out, up.cross(out), 0.0, 2 * acos(max(-1, min(1, along.dot(chord.normalized()))))))
+
+
+def sagitta_arc(start_point, end_point, sagitta):
+    start, end = Vector(start_point), Vector(end_point)
+    out = (end - start).normalized().rotate(Axis.Z, 90) * sagitta
+    return three_point_arc(start, (start + end) / 2 + out, end)
+
+
+def radius_arc(start_point, end_point, radius, short_sagitta=True):
+    half = (Vector(end_point) - Vector(start_point)).length / 2
+    if abs(radius) < half:
+        raise ValueError('Arc radius is not large enough to reach the end point.')
+    rest = sqrt(radius ** 2 - half ** 2)
+    return sagitta_arc(start_point, end_point, copysign(1, radius) * ((abs(radius) if short_sagitta else -abs(radius)) - rest))
+
+
+def polar_line(start, length, angle=None, direction=None, length_mode=LengthMode.DIAGONAL):
+    if not isinstance(length, (int, float)):
+        raise Unsupported('a line up to something')
+    if direction is None and angle is None:
+        raise ValueError('Either angle or direction must be provided')
+    way = Vector(direction).normalized() if direction is not None else Vector(1, 0, 0).rotate(Axis.Z, angle)
+    if length_mode != LengthMode.DIAGONAL:
+        length = abs(length / (way.X if length_mode == LengthMode.HORIZONTAL else sin(acos(way.X))))
+    return line(start, Vector(start) + way * length)
+
+
+def fillet_polyline(*points, radius, close=False):
+    """lines with round corners"""
+    points = flatten(points)
+    if (points[0] - points[-1]).length < TOLERANCE:
+        close, points = True, points[:-1]
+    corners = len(points) if close else len(points) - 2
+    if corners < 1:
+        raise ValueError('a line with round corners needs three points')
+    sizes = [radius] * corners if isinstance(radius, (int, float)) else list(radius)
+    if len(sizes) != corners or min(sizes) < 0:
+        raise ValueError('a radius for each corner is needed, none below 0')
+    cuts, arcs = [(points[0], points[0])], []  # where each corner starts and ends
+    for index, size in enumerate(sizes, 0 if close else 1):
+        before, corner, after = points[index - 1], points[index], points[(index + 1) % len(points)]
+        one, two = (before - corner).normalized(), (after - corner).normalized()
+        half = acos(max(-1, min(1, one.dot(two)))) / 2
+        if size == 0 or pi / 2 - half < 1e-7:
+            size = 0
+        cuts.append((corner + one * (size / tan(half)), corner + two * (size / tan(half))))
+        arcs.append([tangent_arc(*cuts[-1], tangent=-one)] if size else [])
+    cuts = [cuts[-1], *cuts[1:]] if close else [*cuts, (points[-1], points[-1])]
+    edges = []
+    for index, ((_, start), (end, _), arc) in enumerate(zip(cuts, cuts[1:], [*arcs, []])):
+        first = index - 1 if close else index
+        if (end - start).dot(points[first + 1] - points[first]) <= 0:
+            raise ValueError('a radius that is too large for its corner')
+        edges += [line(start, end), *arc]
+    return Wire._of(edges)
