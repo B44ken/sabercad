@@ -51,6 +51,9 @@ class Loop:
         self.drawn = [way if way is None or way[0] + way[1] > 0 else -way for way in self.drawn]
         return self
 
+    def sizes(self):
+        return [last - first for _, first, last in self.runs]
+
     def area(self):
         x, y = self.points.T
         return float(x @ np.roll(y, -1) - y @ np.roll(x, -1)) / 2
@@ -72,25 +75,27 @@ def prism(loops, x):
     points = np.concatenate([loop.points for loop in loops])
     levels = [np.column_stack([points, np.full(len(points), z)]) for z in (-1.0, 0.0)]
     cap = number(2, lambda i: (GeomType.PLANE, (0, 0, i - 1), (0, 0, 2 * i - 1), None, True, x))
-    return layered(levels, loops, [number(len(loop.runs), lambda i, loop=loop: wall(loop, i)) for loop in loops], cap)
+    return layered(levels, [loop.sizes() for loop in loops], [number(len(loop.runs), lambda i, loop=loop: wall(loop, i)) for loop in loops], cap)
 
 
 def layered(levels, loops, sides, cap):
-    """a solid from the same loops at different levels, from the lowest up, each as the points of all loops. `sides`: for each loop
-    the number of the surface of its first run, `cap` the one of the lower end, the upper one is next"""
+    """a solid from the same loops at different levels, from the lowest up, each as the points of all loops. `loops`: for each how
+    many points its runs have, `sides`: the number of the surface of its first run, or one for each level, `cap`: the one of the
+    lower end, the upper one is next"""
     count, points = len(levels[0]), np.concatenate(levels)
-    triangles, faces, base = [], [], 0
-    for loop, start in zip(loops, sides):
-        ring = np.array([*range(base, base + len(loop.points)), base])
+    ends = np.cumsum([0, *(sum(loop) for loop in loops)])
+    triangles, faces = [], []
+    for base, end, loop, start in zip(ends, ends[1:], loops, sides):
+        ring = np.array([*range(base, end), base])
         triangles.append(grid(ring + count * np.arange(len(levels))[:, None]))
-        faces.append(np.tile(np.repeat(np.arange(start, start + len(loop.runs)), [2 * (last - first) for _, first, last in loop.runs]), len(levels) - 1))
-        base += len(loop.points)
+        run = np.repeat(np.arange(len(loop)), 2 * np.array(loop))
+        faces.append((np.broadcast_to(start, len(levels) - 1)[:, None] + run).reshape(-1))
     for end, level in enumerate((levels[0], levels[-1])):
-        ring = level[:len(loops[0].points)]
+        ring = level[:ends[1]]
         across = np.cross(ring, np.roll(ring, -1, 0)).sum(0)
         axis = np.abs(across).argmax()  # looked at along the axis that it faces most
         x, y = ((axis + 1) % 3, (axis + 2) % 3)[::1 if across[axis] > 0 else -1]
-        flat = np.asarray(triangulate(np.split(level[:, [x, y]], np.cumsum([len(loop.points) for loop in loops])[:-1])), 'i8')
+        flat = np.asarray(triangulate(np.split(level[:, [x, y]], ends[1:-1])), 'i8')
         triangles.append(flat + count * (len(levels) - 1) if end else flat[:, ::-1])
         faces.append(np.full(len(flat), cap + end))
     return solid_of(points, np.concatenate(triangles), np.concatenate(faces))
@@ -110,7 +115,7 @@ def wall(loop, run):
         x = loop.drawn[run]  # of a box it is up
         return GeomType.PLANE, (*a, 0), Vector(b[1] - a[1], a[0] - b[0], 0).normalized(), None, True, x, None, x is not None and len(x) == 2
     if is_arc(source):
-        return GeomType.CYLINDER, (*source[1:3], 0), (0, 0, 1), source[3]
+        return GeomType.CYLINDER, (*source[1:3], 0), (0, 0, 1), source[3], True, loop.drawn[run]
     return GeomType.OTHER, (0, 0, 0), (0, 0, 1), source, True, (1, 2, 0)  # x tells it from its mirror image
 
 
@@ -139,6 +144,8 @@ def ring_parts(ring, back):
         if edge.geom_type == GeomType.CIRCLE:
             middle = back.point(edge.arc_center)
             source = 'arc', middle.X, middle.Y, edge.radius
+            if len(ring) == 1 and isinstance(edge.owner, Sketch):  # x of its wall is where it starts
+                way = next((face.surface.x for face in edge.on if face.kind == GeomType.CYLINDER), None)
         elif not edge.is_line:
             source = 'curve', edge
             if wall and wall.kind == GeomType.OTHER:  # the same curve in the same place is still the same
@@ -251,7 +258,7 @@ def strips(parts, by, closed, sharp=False):
     pairs = [(i, (i + 1) % len(parts)) for i in range(len(parts) if closed else len(parts) - 1)]
     turn = lambda a, b: a[0] * b[1] - a[1] * b[0]
     for i, j in pairs:
-        smooth = 1e-6 if all(parts[k][0] is LINE or is_arc(parts[k][0]) for k in (i, j)) else 0.02  # of a curve it is a guess
+        smooth = 5e-4 if all(parts[k][0] is LINE or is_arc(parts[k][0]) for k in (i, j)) else 0.02  # of a curve it is a guess
         if abs(turn(ways[i][1], ways[j][0])) < smooth and ways[i][1] @ ways[j][0] > 0:
             ways[j][0] = ways[i][1]  # exactly the same point then
     out = [loop for part, way in zip(parts, ways) for loop in _strip(*part, by, *way)]
@@ -434,7 +441,7 @@ def _arc(x, y, radius, start, size):
 
 def circle(radius, align=CENTERED):
     positive(radius)
-    return aligned([Loop.join([_arc(0, 0, radius, 0, 2 * pi)])], align)
+    return aligned([Loop.join([_arc(0, 0, radius, 0, 2 * pi)], [np.array([1, 0])])], align)
 
 
 def ellipse(x_radius, y_radius, rotation=0):

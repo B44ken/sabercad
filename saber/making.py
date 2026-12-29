@@ -5,8 +5,9 @@ import numpy as np
 from manifold3d import CrossSection, FillRule, triangulate
 
 from .curves import steps
-from .flat import LINE, Loop, Sketch, circle, drafted, grid, is_arc, layered, outlines, positive, rectangle_loop
+from .flat import LINE, Loop, Sketch, circle, drafted, face_from, grid, is_arc, layered, outlines, positive, rectangle_loop
 from .kernel import Part, number, solid_of
+from .lofts import lofted
 from .space import GeomType, Location, Plane, Unsupported, Vector
 
 
@@ -80,7 +81,7 @@ def tapered(sketch, face, amount, taper):
         return GeomType.CONE, place.point((*source[1:3], -source[3] / opens)), up, opens
     cap = number(2, lambda i: (GeomType.PLANE, place.point((0, 0, amount * (i == (amount > 0)))), up if i else -up, None, True, place.x_axis.direction))
     sides = [number(len(loop.runs), lambda i, own=own: side(i, *own)) for loop, *own in ((loop, loop, end) for loop, end in zip(loops, ends))]
-    return Part(solid=layered([place.points(level) for level in levels][::1 if amount > 0 else -1], loops, sides, cap))
+    return Part(solid=layered([place.points(level) for level in levels][::1 if amount > 0 else -1], [loop.sizes() for loop in loops], sides, cap))
 
 
 def revolved(loops, place, angle=360.0, around=None):
@@ -158,6 +159,12 @@ class Solid(Part):
     @classmethod
     def make_cylinder(cls, radius, height, plane=Plane.XY):
         return cylinder(radius, height).moved(plane.location)
+
+    @classmethod
+    def loft(cls, objs, ruled=False):
+        return lofted([face_from([wire]) for wire in objs], ruled)
+
+    make_loft = loft
 
     @classmethod
     def make_cone(cls, base_radius, top_radius, height, plane=Plane.XY):

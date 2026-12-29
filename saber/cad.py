@@ -6,13 +6,13 @@ from math import radians, tan
 
 import numpy as np
 
-from . import curves, flat, kernel, making, rounds, sweeps
+from . import curves, flat, kernel, lofts, making, rounds, sweeps
 from .curves import Curve, Edge, ShapeList, Vertex, Wire
 from .flat import CENTERED, Sketch
 from .kernel import Compound, Face, Part, Singles
 from .making import Solid
-from .space import (Align, Axis, BoundBox, CenterOf, GeomType, Keep, Kind, Known, Location, Mode, Plane, Pos, Rot, Rotation, Select,
-                    SortBy, Unsupported, Vector)
+from .space import (Align, AngularDirection, Axis, BoundBox, CenterOf, GeomType, Keep, Kind, Known, LengthMode, Location, Mode, Plane, Pos, Rot, Rotation, Select,
+                    SortBy, Transition, Unsupported, Vector)
 
 MM, CM, M, IN, FT, THOU = 1, 10, 1000, 25.4, 304.8, 0.0254
 MIDDLE = Align.CENTER, Align.CENTER, Align.CENTER
@@ -287,8 +287,10 @@ Circle, Ellipse, Rectangle, RectangleRounded, Polygon, RegularPolygon, SlotOvera
     flat.slot_center_to_center, flat.slot_arc))
 
 
-Line, Polyline, Spline, Bezier, ThreePointArc = map(_object, (
-    curves.line, curves.polyline, curves.spline, curves.bezier, curves.three_point_arc))
+(Line, Polyline, Spline, Bezier, ThreePointArc, CenterArc, EllipticalCenterArc, JernArc, TangentArc, SagittaArc, RadiusArc, PolarLine,
+ FilletPolyline) = map(_object, (
+    curves.line, curves.polyline, curves.spline, curves.bezier, curves.three_point_arc, curves.center_arc, curves.elliptical_center_arc,
+    curves.jern_arc, curves.tangent_arc, curves.sagitta_arc, curves.radius_arc, curves.polar_line, curves.fillet_polyline))
 
 
 # operations
@@ -338,6 +340,10 @@ def sweep(sections=None, path=None, *, clean=True, mode=Mode.ADD):
     parts = [sweeps.swept(sketch.place, flat.outlines(face, sketch.place), path)
              for sketch in _sketches(sections, 'sweep') for face in sketch.faces()]
     return _give(_together(parts), mode)
+
+
+def loft(sections=None, ruled=False, clean=True, mode=Mode.ADD):
+    return _give(lofts.lofted(_sketches(sections, 'loft'), ruled), mode)
 
 
 def make_face(edges=None, mode=Mode.ADD):
@@ -438,8 +444,10 @@ def mirror(objects=None, about=Plane.XZ, mode=Mode.ADD):
     if objects is None and (builder is None or not builder._obj._some()):
         raise ValueError('objects must be provided')
     things = [flat.sketches([thing])[0] if isinstance(thing, Face) else thing for thing in _things(objects if objects is not None else builder._obj)]
+    if things and all(isinstance(thing, (Edge, Wire)) for thing in things):
+        return _give(Curve([edge.moved(kernel.reflection(about)) for thing in things for edge in thing.edges()]), mode)
     if not all(isinstance(thing, Compound) for thing in things) and not all(isinstance(thing, Sketch) for thing in things):
-        raise Unsupported('mirror of anything but solids or sketches')
+        raise Unsupported('mirror of different things at once')
     return _give(_together([thing.mirror(about) for thing in things]), mode)
 
 
@@ -465,9 +473,10 @@ def export_stl(to_export, file_path, tolerance=0.001, angular_tolerance=0.1, asc
 
 
 __all__ = """
-Align Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterOf Circle Compound Cone CounterBoreHole
-CounterSinkHole Curve Cylinder Edge Ellipse FT Face GeomType GridLocations Hole IN Keep Kind Line Location Locations M MM Mode
-Part Plane PolarLocations Polygon Polyline Pos Rectangle RectangleRounded RegularPolygon Rot Rotation Select ShapeList
-Sketch SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU ThreePointArc Vector Vertex Wire add chamfer
-edges export_stl extrude faces fillet make_face mirror offset revolve solids sweep trace vertices wires
+    Align AngularDirection Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterArc CenterOf Circle Compound
+    Cone CounterBoreHole CounterSinkHole Curve Cylinder Edge Ellipse EllipticalCenterArc FT Face FilletPolyline GeomType
+    GridLocations Hole IN JernArc Keep Kind LengthMode Line Location Locations M MM Mode Part Plane PolarLine PolarLocations
+    Polygon Polyline Pos RadiusArc Rectangle RectangleRounded RegularPolygon Rot Rotation SagittaArc Select ShapeList Sketch
+    SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU TangentArc ThreePointArc Transition Vector Vertex
+    Wire add chamfer edges export_stl extrude faces fillet loft make_face mirror offset revolve solids sweep trace vertices wires
 """.split()
