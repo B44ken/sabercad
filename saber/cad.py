@@ -311,10 +311,9 @@ def Helix(*args, mode=Mode.ADD, **kwargs):
     return _publish(Helix(*args, **kwargs), mode)
 
 
-(Line, Polyline, Spline, Bezier, ThreePointArc, CenterArc, EllipticalCenterArc, JernArc, TangentArc, SagittaArc, RadiusArc, PolarLine,
- FilletPolyline) = map(_object, (
-    curves.line, curves.polyline, curves.spline, curves.bezier, curves.three_point_arc, curves.center_arc, curves.elliptical_center_arc,
-    curves.jern_arc, curves.tangent_arc, curves.sagitta_arc, curves.radius_arc, curves.polar_line, curves.fillet_polyline))
+Line, Polyline, Spline, Bezier, ThreePointArc, CenterArc, TangentArc, FilletPolyline = map(_object, (
+    curves.line, curves.polyline, curves.spline, curves.bezier, curves.three_point_arc, curves.center_arc, curves.tangent_arc,
+    curves.fillet_polyline))
 
 
 # operations
@@ -510,9 +509,9 @@ def export_stl(to_export, file_path, tolerance=0.001, angular_tolerance=0.1, asc
 
 __all__ = """
     Align Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterArc CenterOf Circle Compound
-    Cone CounterBoreHole CounterSinkHole Curve Cylinder Edge Ellipse EllipticalCenterArc FT Face FilletPolyline FontStyle
-    GeomType GridLocations Helix Hole IN JernArc Keep Kind Line Location Locations M MM Mode Part Plane PolarLine
-    PolarLocations Polygon Polyline Pos RadiusArc Rectangle RectangleRounded RegularPolygon Rot Rotation SagittaArc Select
+    Cone CounterBoreHole CounterSinkHole Curve Cylinder Edge Ellipse FT Face FilletPolyline FontStyle
+    GeomType GridLocations Helix Hole IN Keep Kind Line Location Locations M MM Mode Part Plane
+    PolarLocations Polygon Polyline Pos Rectangle RectangleRounded RegularPolygon Rot Rotation Select
     ShapeList Sketch SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU TangentArc Text TextAlign
     ThreePointArc Transition Vector Vertex Wire add chamfer edges export_stl extrude faces fillet loft make_face mirror
     offset revolve solids sweep trace vertices wires
