@@ -1,5 +1,5 @@
 """lists of shapes with build123d's selectors, and edges and wires that know exactly what they are"""
-from math import atan2, ceil, pi, radians, sqrt
+from math import atan2, ceil, cos, pi, radians, sin, sqrt
 
 import numpy as np
 
@@ -431,6 +431,10 @@ class Edge(Known):
         if self.is_line:
             a, b = self.data
             return a + (b - a) * where
+        if self.is_arc:
+            middle, x, y, start, end = self.data
+            angle = start + (end - start) * self._param(where)
+            return middle + x * cos(angle) + y * sin(angle)
         return Vector(self.at([self._param(where)])[0][0])
 
     def position_at(self, where):
@@ -481,16 +485,17 @@ class Edge(Known):
         if self.is_arc:
             count = steps(max(self.data[1].length, self.data[2].length), self.data[4] - self.data[3])
             return self.at(np.linspace(0, 1, count + 1))[0]
-        # by how much it turns, and never very long pieces
+        return self.at(self._cuts())[0]
+
+    def _cuts(self):
+        """where a curve is cut into straight pieces: by how much it turns, and never very long ones"""
         fine = np.linspace(0, 1, 64 * len(self.data[0]) + 1)
         points, along = self.at(fine)
         along /= np.linalg.norm(along, axis=1)[:, None]
         turn = 2 * np.arcsin(np.clip(np.linalg.norm(np.diff(along, axis=0), axis=1) / 2, 0, 1))
         size = np.linalg.norm(np.diff(points, axis=0), axis=1)
         cost = np.concatenate([[0], np.cumsum(turn / 0.05 + size / size.sum() * 8)])
-        count = ceil(cost[-1])
-        t = np.interp(np.linspace(0, cost[-1], count + 1), cost, fine)
-        return self.at(t)[0]
+        return np.interp(np.linspace(0, cost[-1], ceil(cost[-1]) + 1), cost, fine)
 
     def bounding_box(self):
         if self.is_line:

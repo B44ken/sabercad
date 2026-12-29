@@ -22,10 +22,10 @@ def same_source(a, b):
 class Loop:
     """`points`: n rows, the last one joins the first. `runs`: (source, first, last) with last > first, the first run
     starts at point 0 and the last one ends at n, which is point 0 again"""
-    __slots__ = 'points', 'runs'
+    __slots__ = 'points', 'runs', '_along'
 
     def __init__(self, points, runs):
-        self.points, self.runs = points, runs
+        self.points, self.runs, self._along = points, runs, None
 
     @classmethod
     def polygon(cls, points):
@@ -72,6 +72,11 @@ class Loop:
 
     def along(self):
         """for every point the direction in which the edge before it arrives, and in which the one after it leaves"""
+        if self._along is None:
+            self._along = self._ways()
+        return self._along
+
+    def _ways(self):
         ahead = np.roll(self.points, -1, 0) - self.points
         ahead /= np.hypot(*ahead.T)[:, None]
         leave, arrive = ahead.copy(), np.roll(ahead, 1, 0)

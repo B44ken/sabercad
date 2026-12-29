@@ -78,11 +78,11 @@ class Vector(Known):
         return sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z)
 
     def cross(self, other):
-        x, y, z = _three((other,))
+        x, y, z = (other.X, other.Y, other.Z) if isinstance(other, Vector) else _three((other,))
         return Vector(self.Y * z - self.Z * y, self.Z * x - self.X * z, self.X * y - self.Y * x)
 
     def dot(self, other):
-        x, y, z = _three((other,))
+        x, y, z = (other.X, other.Y, other.Z) if isinstance(other, Vector) else _three((other,))
         return self.X * x + self.Y * y + self.Z * z
 
     def __add__(self, other):

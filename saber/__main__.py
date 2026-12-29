@@ -39,7 +39,7 @@ def files(sources):
             print(f'{source}: {problem}', file=sys.stderr, flush=True)
         else:
             print(f'{out}  {(time.perf_counter() - start) * 1000:.0f} ms', flush=True)
-    sys.exit(failed)
+    os._exit(failed)  # nothing is left to tidy up
 
 
 if sys.argv[1:]:
