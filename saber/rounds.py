@@ -297,11 +297,13 @@ def _meet(one, two, near):
     return one.at * np.asarray(one.far)[..., None] + along * np.asarray(by)[..., None]
 
 
-def _section(sides, convex, how, size):
-    """the corners of what is taken away or added: first those of the new surface, from the first to the second side. how many of the corners that are, and the middle of the fillet. a side is (curve, the way along the face)"""
+def _section(sides, convex, how, size, pieces):
+    """the corners of what is taken away or added: first those of the new surface, from the first to the second side. how many of the corners that are, and the middle of the fillet. a side is (curve, the way along the face).
+    `pieces`: how many a chamfer is cut into"""
     sign, middle, (one, two) = 1 if convex else -1, None, (curve for curve, _ in sides)
     if how == 'chamfer':  # as far from the edge as `size` in a straight line
-        slope = np.array([_meet(curve, Curve((0, 0), None, size), into) for curve, into in sides])
+        first, last = (_meet(curve, Curve((0, 0), None, size), into) for curve, into in sides)
+        slope = np.linspace(first, last, pieces + 1)
     else:
         middle = _meet(one.moved(-size * sign), two.moved(-size * sign), np.zeros(2))
         first, last = (curve.nearest(middle) - middle for curve in (one, two))
@@ -355,27 +357,34 @@ class Sweep:
                 raise Unsupported('a fillet or chamfer of this kind of edge')
             sides.append((curve, flat(out.cross(along) * sign)))
         self.exact = [curve.radius is None for curve, _ in sides]
-        self.section, self.slope, self.middle = _section(sides, self.convex, how, size)
         self.closed = chain[-1][0].keys()[not chain[-1][1]] == edge.keys()[turned]
         self.paths = [_path(edge, turned, self.back) for edge, turned in chain]
+        self._route()
+        # where a chamfer that goes around meets a flat one or an end, the line between them is a curve
+        arcs = np.array([path.radius is not None for path in self.paths])
+        bent = (self.size_at < 2 - STRAIGHT) & (arcs | np.roll(arcs, 1))
+        curved = bent.any() if self.closed else bent[1:].any() or arcs[0] or arcs[-1]
+        self.section, self.slope, self.middle = _section(sides, self.convex, how, size, 4 if curved else 1)
         self.witness, self.around = [], {}
         self.rows = self._rows()
+
+    def _route(self):
+        """where the chain goes: the points of each edge, and the way to its left before and after each corner"""
+        points = [edge.polyline()[::-1 if turned else 1] for edge, turned in self.chain]
+        after = np.cumsum([len(own) for own in points])
+        self.spots = np.split(self.back.points(np.concatenate(points))[:, :2], after[:-1])
+        before = np.array([path.left(spots[-1]) for path, spots in zip(self.paths, self.spots)])
+        self.before, self.after = np.roll(before, 1, 0), np.array([path.left(spots[0]) for path, spots in zip(self.paths, self.spots)])
+        self.size_at = 1 + (self.before * self.after).sum(1)  # 2 where it goes straight on
 
     def _rows(self):
         """the section at every point of the edges"""
         x, y = self.section.T
-        points = [edge.polyline()[::-1 if turned else 1] for edge, turned in self.chain]
-        after = np.cumsum([len(own) for own in points])
-        spots = np.split(self.back.points(np.concatenate(points))[:, :2], after[:-1])
-        # the corners between edges, going inwards along a straight line
+        spots, one, two, size = self.spots, self.before, self.after, self.size_at
         starts, stops = np.array([own[0] for own in spots]), np.array([own[-1] for own in spots])
-        one = np.array([path.left(spot) for path, spot in zip(self.paths, stops)])
-        two = np.array([path.left(spot) for path, spot in zip(self.paths, starts)])
-        one, inward = np.roll(one, 1, 0), np.empty_like(two)
-        size = 1 + (one * two).sum(1)
         sharp = size < 0.02
         inward = np.where(sharp[:, None], two, (one + two) / np.where(sharp, 1, size)[:, None])
-        corners = starts[:, None] + x[:, None] * inward[:, None]
+        corners = starts[:, None] + x[:, None] * inward[:, None]  # going inwards along a straight line
         for index, path in enumerate(self.paths):
             before = self.paths[index - 1]
             if index == 0 and not self.closed:
@@ -526,7 +535,9 @@ def _corner_cut(corners, key, size):
     """where three chamfers meet there is one more flat face, through the three points where they cross on the old faces"""
     corner, (edges, faces) = Vector(*key), corners._stars[key]
     convex = {_bend(edge) > 0 for edge in edges}
-    if len(edges) > 3 or len(convex) > 1:
+    outs = [face.out_at(corner) for face in faces]
+    # OCC does that up to 20 degrees off square, and then makes other patches
+    if len(edges) > 3 or len(convex) > 1 or any(abs(one.dot(two)) > 0.35 for one, two in zip(outs, outs[1:] + outs[:1])):
         raise Unsupported('a chamfer of all edges that meet in a corner')
     spots = []
     for face in faces:
