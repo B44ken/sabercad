@@ -542,6 +542,13 @@ def topology_of(solid):
         columns = places[which]
         place = Location.of(tuple(map(tuple, columns[:3].T.tolist())), tuple(columns[3].tolist()))
         surfaces.append(surface(own).moved(place))
+    # what was cut out left its faces behind, which now look the other way
+    corners = points[triangles]
+    across = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    facing = np.stack([np.bincount(label, across[:, axis], len(surfaces)) for axis in range(3)], 1)
+    for own, way in zip(surfaces, facing.tolist()):
+        if own.kind == GeomType.PLANE and own.way.dot(Vector(*way)) < 0:
+            own.way = -own.way
     # which triangle is on the other side of each edge
     count = len(points)
     a, b = triangles.reshape(-1), triangles[:, [1, 2, 0]].reshape(-1)
@@ -575,8 +582,7 @@ def topology_of(solid):
         piece = low
     _, first, face = np.unique(piece, return_index=True, return_inverse=True)
     face = face.reshape(-1)
-    corners = points[triangles]
-    double = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1)
+    double = np.linalg.norm(across, axis=1)
     area = np.bincount(face, double) / 2
     middle = np.stack([np.bincount(face, double * corners[:, :, axis].mean(1)) for axis in range(3)], 1) / (2 * np.maximum(area, 1e-300))[:, None]
     faces = []

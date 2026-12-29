@@ -41,7 +41,7 @@ def _say(kind, problem):
 
 def _again(kind, problem, trace):
     """what the small layer can't do starts over on build123d. so does what fails, which then fails for real or doesn't"""
-    if kind is KeyboardInterrupt or sys.argv[0] in ('', '-'):  # nothing to start over, it was typed or piped in
+    if issubclass(kind, (KeyboardInterrupt, SyntaxError)) or sys.argv[0] in ('', '-'):  # typed or piped in, it can't start over
         return sys.__excepthook__(kind, problem, trace)
     _say(kind, problem)
     os.chdir(_folder)
