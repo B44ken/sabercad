@@ -599,6 +599,8 @@ class Sweep:
     def _rows(self):
         """the section at every point of the edges"""
         x, y = self.section.T
+        if len(self.paths) > 1 and any(type(path) is Curve and path.radius and path.radius < (x * path.turn).max() - 1e-3 for path in self.paths):
+            raise Unsupported('a fillet or chamfer where the arc of a corner disappears')  # it fits, the sides then meet in a line
         spots, one, two, size = self.spots, self.before, self.after, self.size_at
         starts, stops = np.array([own[0] for own in spots]), np.array([own[-1] for own in spots])
         sharp = size < 0.02
