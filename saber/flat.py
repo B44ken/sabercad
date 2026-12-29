@@ -7,7 +7,7 @@ import numpy as np
 from manifold3d import CrossSection, FillRule, Manifold, OpType, triangulate
 
 from .curves import ShapeList, Wire, chain, flatten, steps
-from .kernel import Body, Face, number, reflection, solid_of
+from .kernel import joined, Body, Face, number, reflection, solid_of
 from .space import Align, BoundBox, GeomType, Location, Plane, Unsupported, Vector
 
 LINE = 'line'  # what a straight run came from. an arc is ('arc', x, y, radius), anything else a tuple of its own
@@ -227,7 +227,7 @@ class Sketch(Body):
                 other = -other
                 to = self.place.inverse() * other.place
             solids.append(other.solid.transform(to.matrix()))
-        return Sketch(Manifold.batch_boolean(solids, how), self.place, self.up)
+        return Sketch(joined(solids, how), self.place, self.up)
 
     def __add__(self, other):
         return self._with(other, OpType.Add)
@@ -399,7 +399,7 @@ def wide(runs, by, back, sharp=False, round_ends=False):
             (start, _), (_, end) = _ends_of(*parts[0]), _ends_of(*parts[-1])
             for corner, way in zip(ends, (-start, end)):
                 loops.append(_pie(corner, corner + _right(way) * by, corner - _right(way) * by, by))
-    return Sketch(Manifold.batch_boolean([prism([loop], None) for loop in loops], OpType.Add))
+    return Sketch(joined([prism([loop], None) for loop in loops], OpType.Add))
 
 
 def grown(sketch, by, sharp=False):
@@ -412,14 +412,14 @@ def grown(sketch, by, sharp=False):
             parts = [(source, loop.points[np.arange(first, last + 1) % len(loop.points)]) for source, first, last in loop.runs]
             pieces = [prism([strip], (1, 0, 0)) for strip in strips(parts, by, True, sharp)]
             if loop is loops[0]:
-                made = Manifold.batch_boolean([made, *pieces], OpType.Add if by > 0 else OpType.Subtract)
+                made = joined([made, *pieces], OpType.Add if by > 0 else OpType.Subtract)
                 if sum(piece.volume() > 1e-6 for piece in made.decompose()) != 1:
                     raise Unsupported('an offset that leaves nothing, or more than one piece')
             else:
-                hole = Manifold.batch_boolean([prism([loop.reversed()], (1, 0, 0)), *pieces], OpType.Subtract if by > 0 else OpType.Add)
+                hole = joined([prism([loop.reversed()], (1, 0, 0)), *pieces], OpType.Subtract if by > 0 else OpType.Add)
                 made = made - hole
         out.append(made)
-    return Sketch(Manifold.batch_boolean(out, OpType.Add), sketch.place, sketch.up)
+    return Sketch(joined(out, OpType.Add), sketch.place, sketch.up)
 
 
 # the shapes there are

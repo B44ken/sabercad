@@ -73,6 +73,13 @@ def solid_of(points, triangles, faces):
     return made
 
 
+def joined(solids, how):
+    """1.8 + 2.2 is not quite 4, which would leave a gap or a sheet between two shapes that touch. so all of them go on a very
+    fine grid first"""
+    fine = 2.0 ** 38
+    return Manifold.batch_boolean([solid.warp_batch(lambda points: np.round(points * fine) / fine) for solid in solids], how)
+
+
 # faces and edges of solids
 
 class Mistake(ValueError):
@@ -584,7 +591,7 @@ class Compound(Body):
 
     def fused(self):
         """as one solid, which it must be for a boolean"""
-        return self.solid if self.parts is None else Manifold.batch_boolean([part.solid for part in self.parts], OpType.Add)
+        return self.solid if self.parts is None else joined([part.solid for part in self.parts], OpType.Add)
 
     def moved(self, location):
         if self.parts is not None:
@@ -599,7 +606,7 @@ class Compound(Body):
             return self
         elif not solids:
             return Part()
-        return Part(solid=Manifold.batch_boolean(solids, how) if len(solids) > 1 else solids[0])
+        return Part(solid=joined(solids, how) if len(solids) > 1 else solids[0])
 
     def __add__(self, other):
         return self._with(other, OpType.Add)
