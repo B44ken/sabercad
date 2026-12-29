@@ -218,6 +218,7 @@ class Edge(Known):
     owner = role = points = None
     on = ()
     loose = False
+    bend = None  # above 0 if the edge sticks out of its solid, below in an inside corner, see rounds.py
 
     def __init__(self, geom_type, data):
         self.geom_type, self.data = geom_type, data
@@ -474,10 +475,8 @@ class Edge(Known):
     def vertices(self):
         if self.loose:
             raise Unsupported('the corner of a ring')
-        ends = [Vertex(self.spot(0), owner=self.owner)]
-        if not self.is_closed:
-            ends.append(Vertex(self.spot(1), owner=self.owner))
-        return ShapeList(ends, known=True)
+        ends = self.ends()[:1 if self.is_closed else 2]
+        return ShapeList([Vertex(end, owner=self.owner) for end in ends], known=True)
 
     edges = lambda self: ShapeList([self], known=True)
     faces = solids = lambda self: ShapeList()

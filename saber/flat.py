@@ -202,7 +202,7 @@ def side(loop, band, place, run, x=None):
         if len(band) > 2:
             if abs(radius - size * inwards) < 1e-9:
                 return GeomType.SPHERE, place.point((x, y, middle)), None, size, False
-            return GeomType.TORUS, place.point((x, y, middle)), up, size
+            return GeomType.TORUS, place.point((x, y, middle)), up, size, True, None, abs(radius - size * inwards)
         low, high = radius - by * inwards, radius - next_by * inwards
         if abs(high - low) < 1e-9:
             return GeomType.CYLINDER, place.point((x, y, 0)), up, low

@@ -158,7 +158,7 @@ def _turned(loop, i, place):
         _, away, height, radius = source
         if abs(away) < 1e-9:
             return GeomType.SPHERE, place.point((0, 0, height)), None, radius
-        return GeomType.TORUS, place.point((0, 0, height)), up, radius
+        return GeomType.TORUS, place.point((0, 0, height)), up, radius, True, None, abs(away)
     return GeomType.OTHER, place.position, up, source
 
 

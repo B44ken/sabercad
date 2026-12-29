@@ -24,17 +24,18 @@ def number(count, maker):
 
 class Surface:
     """`goes_around`: it can meet itself, unlike what a fillet makes in a corner. `x`: what x of a plane made from a flat face is
-    in build123d, if that is certain"""
-    __slots__ = 'kind', 'point', 'way', 'radius', 'goes_around', 'x'
+    in build123d, if that is certain. `wide`: how far the middle of a ring is from its axis"""
+    __slots__ = 'kind', 'point', 'way', 'radius', 'goes_around', 'x', 'wide'
 
-    def __init__(self, kind, point=None, way=None, radius=None, goes_around=True, x=None):
+    def __init__(self, kind, point=None, way=None, radius=None, goes_around=True, x=None, wide=None):
+        self.wide = wide
         self.kind, self.radius, self.goes_around = kind, radius, goes_around and point is not None
         self.point, self.way, self.x = (v if v is None or isinstance(v, Vector) else Vector(v) for v in (point, way, x))
 
     def moved(self, place):
         """a sketch that was extruded is stretched along its normal, so `place` can change lengths"""
         return Surface(self.kind, self.point and place.point(self.point), self.way and place.turn(self.way).normalized(),
-                       self.radius, self.goes_around, self.x and place.turn(self.x))
+                       self.radius, self.goes_around, self.x and place.turn(self.x), self.wide)
 
     def same(self, other):
         if self is other:
@@ -94,7 +95,7 @@ def _weld(triangles, faces, points):
 
 class Face(Known):
     """a face of a solid or a sketch. its surface and edges are worked out when they are asked for"""
-    owner = fill = _way = _rings = None
+    owner = fill = _way = _rings = _side = None
 
     def __init__(self, surface, area, center, points):
         self.surface, self.kind, self.area, self._center, self._points = surface, surface.kind, area, center, points
@@ -161,6 +162,27 @@ class Face(Known):
         low, high = self._reach(axis)
         inside = (high - low) / 20  # it is somewhere in the middle, never on the border
         return low + inside, high - inside
+
+    def out_at(self, point):
+        """the way out of the material"""
+        own = self.surface
+        if self.is_planar:
+            return own.way
+        if self.kind == GeomType.OTHER:
+            raise Unsupported('a fillet or chamfer next to a free face')
+        if self._side is None:
+            a, b, c = (Vector(corner) for corner in self._points()[:3])
+            self._side = 1 if self._from_middle(a).dot((b - a).cross(c - a)) > 0 else -1
+        return self._from_middle(point) * self._side
+
+    def _from_middle(self, point):
+        own, away = self.surface, point - self.surface.point
+        if self.kind == GeomType.SPHERE:
+            return away.normalized()
+        out = (away - own.way * away.dot(own.way)).normalized()
+        if self.kind == GeomType.CONE:
+            return (out - own.way * own.radius).normalized()
+        return out if self.kind == GeomType.CYLINDER else (away - out * own.wide).normalized()
 
     def normal_at(self, *place):
         if not self.is_planar:
@@ -349,7 +371,8 @@ def topology_of(solid):
     # edges: runs of triangle sides between the same two faces
     border = np.flatnonzero((face[owner] != face[other]) & (a < b))
     between = np.sort(np.stack([face[owner[border]], face[other[border]]], 1), 1)
-    ends = np.stack([a[border], b[border]], 1)
+    turned = face[owner[border]] != between[:, 0]  # so that the first of the two faces is on the left
+    ends = np.stack([np.where(turned, b[border], a[border]), np.where(turned, a[border], b[border])], 1)
     pair = between[:, 0] * len(faces) + between[:, 1]
     # a corner is where not just two of these sides meet, or not between the same faces
     at = ends.reshape(-1)
@@ -386,8 +409,8 @@ def topology_of(solid):
 
 
 def _lines_of(sides, stop):
-    """sides put end to end, up to the corners"""
-    next_to = {}
+    """sides put end to end, up to the corners, in the direction that they have"""
+    next_to, ahead = {}, set(map(tuple, sides))
     for p, q in sides:
         next_to.setdefault(p, []).append(q)
         next_to.setdefault(q, []).append(p)
@@ -402,7 +425,7 @@ def _lines_of(sides, stop):
                 line.append(near[0] if near[0] != line[-2] else near[1])
             done.update(zip(line, line[1:]))
             done.update(zip(line[1:], line))
-            lines.append(line)
+            lines.append(line if (line[0], line[1]) in ahead else line[::-1])
     return lines
 
 
