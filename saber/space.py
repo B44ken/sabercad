@@ -135,65 +135,6 @@ class Vector(Known):
         return f'Vector({self.X:.6g}, {self.Y:.6g}, {self.Z:.6g})'
 
 
-class Between:
-    """a number that is somewhere from `low` to `high`. comparing it works as long as that is enough to know the answer"""
-    __slots__ = 'low', 'high'
-
-    def __init__(self, low, high):
-        self.low, self.high = low, high
-
-    def __add__(self, by):
-        return Between(self.low + by, self.high + by)
-
-    def __neg__(self):
-        return Between(-self.high, -self.low)
-
-    def __sub__(self, by):
-        return self + -by
-
-    def __rsub__(self, by):
-        return -self + by
-
-    def __abs__(self):
-        ends = abs(self.low), abs(self.high)
-        return Between(0.0 if self.low < 0 < self.high else min(ends), max(ends))
-
-    def __gt__(self, other):
-        if self.low > other + TOLERANCE:
-            return True
-        if self.high < other - TOLERANCE:
-            return False
-        return float(self)
-
-    def __lt__(self, other):
-        return -self > -other
-
-    def __float__(self):
-        raise Unsupported('a place on a ring, whose start is not certain')
-
-    __radd__, __ge__, __le__ = __add__, __gt__, __lt__
-    __eq__ = __round__ = lambda self, *_: float(self)
-
-
-class Partly(Vector):
-    """a point of which some coordinates are not certain, like the middle of a ring whose start is not known"""
-    __slots__ = 'low', 'high'
-
-    def __init__(self, low, high):
-        self.low, self.high = low, high
-
-    def _sure(self, index):
-        low, high = self.low[index], self.high[index]
-        return Between(low, high) if high - low > 1e-9 else (low + high) / 2
-
-    X, Y, Z = (property(lambda self, index=index: self._sure(index)) for index in range(3))
-
-    @classmethod
-    def of(cls, thing):
-        """the center of something, from between where it can be along each axis"""
-        return cls(*zip(*(thing.span(axis) for axis in (Axis.X, Axis.Y, Axis.Z))))
-
-
 class Location(Known):
     """a turn, as the three rows of a matrix, and then a move"""
     __slots__ = 'rows', 'at'

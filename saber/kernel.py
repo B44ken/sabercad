@@ -5,7 +5,7 @@ from math import atan2, cos, pi, sin
 import numpy as np
 from manifold3d import Error, Manifold, Mesh64, OpType
 
-from .curves import Edge, ShapeList, Traced, Vertex, Wire, chain
+from .curves import Edge, ShapeList, Traced, Vertex, Wire, chain, in_order
 from .space import Axis, BoundBox, GeomType, Known, Location, Plane, Unsupported, Vector
 
 # every surface has a number, which the triangles carry through all booleans. they are described only when asked for
@@ -97,18 +97,18 @@ class Face(Known):
     def center(self, center_of=None):
         if center_of is not None:
             raise Unsupported('Face.center(center_of)')
-        if self.is_planar:
+        if self.kind not in (GeomType.CYLINDER, GeomType.CONE):
             return self._center
         middle, radius, out = self._around()
-        if out is None or self.kind not in (GeomType.CYLINDER, GeomType.CONE):
-            raise Unsupported('the center of a round face')
-        return middle + out * radius
+        return middle + (out or -Plane(middle, z_dir=self.surface.way).x_dir) * radius
+
+    def bounding_box(self):
+        points = self._points()
+        return BoundBox(points.min(0), points.max(0))
 
     def _around(self):
-        """build123d has the center of a cylinder or cone on the surface, halfway up and around: the point on the axis, the
-        radius there, and the way out to it, None if the face goes all around"""
-        if self.surface.way is None:
-            raise Unsupported('the center of a round face')
+        """the center of a cylinder or cone is on the surface, halfway up and around: the point on the axis, the radius there, and
+        the way out to it, None if the face goes all around"""
         if self._way is None:
             way = np.array([*self.surface.way])
             away = self._points() - np.array([*self.surface.point])
@@ -131,18 +131,6 @@ class Face(Known):
     def _reach(self, axis):
         along = (self._points() - np.array([*axis.position])) @ np.array([*axis.direction])
         return float(along.min()), float(along.max())
-
-    def span(self, axis):
-        if self.is_planar or self.kind in (GeomType.CYLINDER, GeomType.CONE):
-            if self.is_planar or self._around()[2] is not None:
-                at = axis.along(self.center())
-                return at, at
-            middle, radius, _ = self._around()
-            at, reach = axis.along(middle), radius * axis.direction.cross(self.surface.way).length
-            return (at - reach, at + reach) if reach > 1e-9 else (at, at)
-        low, high = self._reach(axis)
-        inside = (high - low) / 20  # it is somewhere in the middle, never on the border
-        return low + inside, high - inside
 
     def out_at(self, point):
         """the way out of the material"""
@@ -171,8 +159,8 @@ class Face(Known):
         return self.surface.way
 
     def workplane(self):
-        if not self.is_planar or self.surface.x is None:
-            raise Unsupported('a plane on a face whose x direction is not certain')
+        if not self.is_planar:
+            raise Unsupported('a plane on a round face')
         return self._center, self.surface.x, self.surface.way
 
     @property
@@ -190,20 +178,19 @@ class Face(Known):
         if not self.is_planar:
             if flat:
                 return False
-            if self.kind in (GeomType.OTHER, GeomType.SPHERE):
-                raise Unsupported('filtering balls and free faces by an axis')
+            if self.surface.way is None or self.kind == GeomType.OTHER:
+                return False
         return self.surface.way.cross(way).length <= max(tolerance, 1e-9)
 
     def edges(self):
-        """build123d has an edge where a face that goes all around meets itself, which here is nothing special"""
-        goes_around = not self.is_planar and self.surface.goes_around and (self.surface.way is None or self._around()[2] is None)
-        return ShapeList([*self._edges, *([Seam(self)] if goes_around else [])])
+        around = self.kind in (GeomType.CYLINDER, GeomType.CONE) and self.surface.goes_around and self._around()[2] is None
+        return in_order([*self._edges, *([Seam(self)] if around else [])])
 
     def vertices(self):
         return corners_of(self.edges(), self.owner)
 
     def faces(self):
-        return ShapeList([self], known=True)
+        return ShapeList([self])
 
     face = lambda self: self
     solids = lambda self: ShapeList()
@@ -242,26 +229,18 @@ class Face(Known):
 
 
 class Seam(Edge):
-    """the line on a face that goes all around where it starts. it is not known here where that is"""
-    data = None
+    """the line on a cylinder or cone where the face that goes all around meets itself, on the side of x"""
 
     def __init__(self, face):
-        kind = {GeomType.CYLINDER: GeomType.LINE, GeomType.CONE: GeomType.LINE, GeomType.OTHER: GeomType.OTHER}
-        self.geom_type, self.face, self.owner = kind.get(face.kind, GeomType.CIRCLE), face, face.owner
-
-    def span(self, axis):
-        return self.face.span(axis) if self.geom_type == GeomType.LINE else self.face._reach(axis)
-
-    def _runs_along(self, way, flat, tolerance):
-        if flat or self.face.kind == GeomType.CONE:
-            raise Unsupported('the seam of a round face')
-        return self.face.kind == GeomType.CYLINDER and self.face.surface.way.cross(way).length <= max(tolerance, 1e-9)
-
-    def ends(self):
-        raise Unsupported('the seam of a round face')
-
-    center = spot = position_at = tangent_at = vertices = ends
-    length = radius = property(ends)
+        own, points = face.surface, face._points()
+        away = points - [*own.point]
+        along = away @ [*own.way]
+        size = np.linalg.norm(away - along[:, None] * [*own.way], axis=1)
+        side = away @ [*Plane(own.point, z_dir=own.way).x_dir] / np.maximum(size, 1e-9)
+        there = np.flatnonzero((side > side.max() - 1e-6) | (size < 1e-6))
+        ends = (Vector(points[there[pick(along[there])]]) for pick in (np.argmin, np.argmax))
+        super().__init__(GeomType.LINE, tuple(ends))
+        self.owner = face.owner
 
 
 def corners_of(edges, owner):
@@ -269,7 +248,7 @@ def corners_of(edges, owner):
     for edge in edges:
         for vertex in edge.vertices():
             seen.setdefault(vertex._key(), Vertex(vertex, owner=owner))
-    return ShapeList(seen.values())
+    return in_order(seen.values())
 
 
 def topology_of(solid):
@@ -411,12 +390,16 @@ def _lines_of(sides, stop):
 
 
 def _edge_between(one, two, points, closed):
-    a, b = points[0], points[-1]
     circle = _round_edge(one, two, points)
+    if closed:  # a ring starts on the side of x
+        x = Plane(circle[0], z_dir=circle[1]).x_dir if circle else Vector(1, 0, 0)
+        points = np.roll(points[:-1], -np.argmax((points[:-1] @ [*x]).round(6)), 0)
+        points = np.concatenate([points, points[:1]])
+    a, b = points[0], points[-1]
     if circle is None:
         if not closed and (len(points) == 2 or np.linalg.norm(np.cross(points - a, b - a), axis=1).max() < 1e-6 * np.linalg.norm(b - a)):
             return Edge(GeomType.LINE, (Vector(a), Vector(b)))
-        return Traced(points, closed)
+        return Traced(points)
     middle, way, radius = circle
     start = Vector(a) - middle
     x = (start - way * start.dot(way)).normalized() * radius
@@ -426,7 +409,7 @@ def _edge_between(one, two, points, closed):
     last = Vector(b) - middle
     end = 2 * pi if closed else atan2(last.dot(y), last.dot(x)) % (2 * pi)
     edge = Edge(GeomType.CIRCLE, (middle, x, y, 0.0, end))
-    edge.points, edge.loose = points, closed
+    edge.points = points
     return edge
 
 
@@ -503,10 +486,10 @@ class Body(Singles):
         return self.moved(reflection(plane))
 
     def faces(self):
-        return ShapeList(face for body in self.bodies() if body for face in body._known()[0])
+        return in_order(face for body in self.bodies() if body for face in body._known()[0])
 
     def edges(self):
-        return ShapeList({id(edge): edge for face in self.faces() for edge in face.edges()}.values())
+        return in_order({id(edge): edge for face in self.faces() for edge in face.edges()}.values())
 
     def vertices(self):
         return corners_of(self.edges(), self)
