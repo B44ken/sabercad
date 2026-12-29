@@ -5,7 +5,7 @@ from math import atan2, cos, pi, sin
 import numpy as np
 from manifold3d import Error, Manifold, Mesh64, OpType
 
-from .curves import Edge, ShapeList, Traced, Vertex, Wire, chain, in_order
+from .curves import Edge, ShapeList, Traced, Vertex, Wire, chain
 from .space import Axis, BoundBox, GeomType, Known, Location, Plane, Unsupported, Vector
 
 # every surface has a number, which the triangles carry through all booleans. they are described only when asked for
@@ -184,7 +184,7 @@ class Face(Known):
 
     def edges(self):
         around = self.kind in (GeomType.CYLINDER, GeomType.CONE) and self.surface.goes_around and self._around()[2] is None
-        return in_order([*self._edges, *([Seam(self)] if around else [])])
+        return ShapeList([*self._edges, *([Seam(self)] if around else [])])
 
     def vertices(self):
         return corners_of(self.edges(), self.owner)
@@ -248,7 +248,7 @@ def corners_of(edges, owner):
     for edge in edges:
         for vertex in edge.vertices():
             seen.setdefault(vertex._key(), Vertex(vertex, owner=owner))
-    return in_order(seen.values())
+    return ShapeList(seen.values())
 
 
 def topology_of(solid):
@@ -486,10 +486,10 @@ class Body(Singles):
         return self.moved(reflection(plane))
 
     def faces(self):
-        return in_order(face for body in self.bodies() if body for face in body._known()[0])
+        return ShapeList(face for body in self.bodies() if body for face in body._known()[0])
 
     def edges(self):
-        return in_order({id(edge): edge for face in self.faces() for edge in face.edges()}.values())
+        return ShapeList({id(edge): edge for face in self.faces() for edge in face.edges()}.values())
 
     def vertices(self):
         return corners_of(self.edges(), self)

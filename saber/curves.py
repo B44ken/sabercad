@@ -43,22 +43,6 @@ def distance(point, triangles):
     return float(best)
 
 
-def in_order(things):
-    """the order of faces, edges and corners that were not sorted, and of those that are equal when they are: by the x of their
-    center, then y, then z"""
-    return ShapeList(sorted(things, key=lambda thing: tuple(round(at, 5) for at in thing.center())))
-
-
-def ranks(values):
-    """the place of each value among all. numbers that are the same but for a rounding error share one"""
-    order, found = sorted(range(len(values)), key=values.__getitem__), [0] * len(values)
-    for one, two in zip(order, order[1:]):
-        a, b = values[one], values[two]
-        same = abs(b - a) < TIE if isinstance(a, (int, float, np.number)) else a == b
-        found[two] = found[one] + (not same)
-    return found
-
-
 class ShapeList(Known, list):
     """faces, edges or corners"""
 
@@ -115,8 +99,7 @@ class ShapeList(Known, list):
         raise Unsupported(f'sorting by {type(by).__name__}')
 
     def sort_by(self, by=Axis.Z, reverse=False):
-        places = ranks([*map(self._key(by), self)])
-        return ShapeList(self[index] for index in sorted(range(len(self)), key=places.__getitem__, reverse=reverse))
+        return ShapeList(sorted(self, key=self._key(by), reverse=reverse))
 
     def sort_by_distance(self, other, reverse=False):
         if not isinstance(other, (tuple, list, Vector)):
@@ -133,12 +116,12 @@ class ShapeList(Known, list):
         return self.sort_by(away, reverse)
 
     def group_by(self, by=Axis.Z, reverse=False, tol_digits=6):
-        values = [*map(self._key(by), self)]
-        places, groups = ranks(values), {}
-        for index in sorted(range(len(self)), key=places.__getitem__, reverse=reverse):
-            groups.setdefault(places[index], []).append(index)
-        return Groups([ShapeList(self[index] for index in group) for group in groups.values()],
-                      [values[group[0]] for group in groups.values()])
+        key, groups = self._key(by), {}
+        for item in self:
+            value = key(item)
+            groups.setdefault(round(value, tol_digits) + 0.0 if isinstance(value, (float, np.floating)) else value, []).append(item)
+        keys = sorted(groups, reverse=reverse)
+        return Groups([ShapeList(groups[key]) for key in keys], keys)
 
     def _all(self, what):
         return ShapeList(part for item in self for part in getattr(item, what)())
