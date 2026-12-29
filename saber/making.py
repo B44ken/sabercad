@@ -70,6 +70,9 @@ def revolved(loops, place, angle=360.0, around=None):
         index[-1] = index[0]
     triangles, faces, base = [], [], 0
     for loop in loops:
+        for at, near in ((at, base + (at - base + step) % len(loop.points)) for at in range(base, base + len(loop.points)) for step in (-1, 1)):
+            if whole and rings[at, 0] == 0 < rings[near, 0] and abs(rings[at, 1] - rings[near, 1]) < 1e-9:
+                index[:, at] = index[0, near]  # a disc has no point in its middle, where another solid may have one too
         own = index[:, [*range(base, base + len(loop.points)), base]]
         start = number(len(loop.runs), lambda i, loop=loop: turned_surface(loop, i, place))
         run = np.repeat(np.arange(len(loop.runs)), [last - first for _, first, last in loop.runs])
