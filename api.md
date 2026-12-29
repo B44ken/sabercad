@@ -11,7 +11,7 @@ dim(label, a, b): From one point, edge or face to another.
 show(part, title, place=None): Last line of a model. Takes a solid, a builder or a list. place: where this part sits on the first one.
 
 ## Placing
-Pos(x=0, y=0, z=0): A move. Also Pos(X=5), Pos(Z=5), and tuples: Pos((0, 0, 5)).
+Pos(x=0, y=0, z=0): A move. Also Pos(X=5), Pos(Z=5), Pos(10) for x = 10, and tuples: Pos((0, 0, 5)).
 Rot(x=0, y=0, z=0): A turn about x, then y, then z.
 Location(position, rotation=(0, 0, 0)): A move and a turn in one. Chain them with *: the right one happens inside the left one.
 Plane.XY, .XZ, .YZ: Where a sketch lies. XY looks up, XZ to the front (−y), YZ to the right (+x). Also .front .back .left .right .top .bottom.
@@ -84,6 +84,9 @@ GeomType.PLANE, .CYLINDER, .CIRCLE, .LINE, …: For filter_by; also CONE, SPHERE
 
 ## Good to know
 A fillet or chamfer that doesn't fit: Keeps the size wherever it fits, takes the largest that fits on the rest, and prints one line: fillet: 4 corners got 1.25 mm instead of 1.3. Under a tenth of the size is an error.
+Which edges are reduced: Edges that touch share one reduced size; the others keep theirs.
+A fillet around a hole near the edge of its face: Reduced, so that it ends at the outer edge.
+Sharp corners in a sweep: Mitred.
 
 ## A whole model
 ```python
