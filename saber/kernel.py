@@ -84,9 +84,7 @@ class Face(Known):
 
     @property
     def geom_type(self):
-        if self.kind == GeomType.OTHER and self.surface.radius is None:
-            raise Unsupported('the kind of a face made by a sweep')
-        return self.kind
+        return GeomType.BSPLINE if self.kind == GeomType.OTHER and self.surface.radius is None else self.kind
 
     @property
     def _edges(self):
