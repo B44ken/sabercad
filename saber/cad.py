@@ -1,6 +1,7 @@
 """what `from saber import *` gives a model in place of build123d: the same names, on the small layer in this folder.
 a name that is missing is a NameError, anything not certain raises Unsupported, and the model runs on build123d instead"""
 import sys
+from enum import Enum
 from itertools import product
 from math import radians, tan
 
@@ -287,6 +288,20 @@ Circle, Ellipse, Rectangle, RectangleRounded, Polygon, RegularPolygon, SlotOvera
     flat.slot_center_to_center, flat.slot_arc))
 
 
+FontStyle = Enum('FontStyle', 'REGULAR BOLD ITALIC BOLDITALIC')
+TextAlign = Enum('TextAlign', 'BOTTOM CENTER LEFT RIGHT TOP TOPFIRSTLINE')
+
+
+def Text(*args, mode=Mode.ADD, **kwargs):
+    from .text import text
+    return _publish(text(*args, **kwargs), mode)
+
+
+def Helix(*args, mode=Mode.ADD, **kwargs):
+    from .threads import Helix
+    return _publish(Helix(*args, **kwargs), mode)
+
+
 (Line, Polyline, Spline, Bezier, ThreePointArc, CenterArc, EllipticalCenterArc, JernArc, TangentArc, SagittaArc, RadiusArc, PolarLine,
  FilletPolyline) = map(_object, (
     curves.line, curves.polyline, curves.spline, curves.bezier, curves.three_point_arc, curves.center_arc, curves.elliptical_center_arc,
@@ -330,13 +345,18 @@ def revolve(profiles=None, axis=Axis.Z, revolution_arc=360.0, clean=True, mode=M
     return _give(_together([making.revolve(sketch, axis, angle) for sketch in _sketches(profiles, 'revolve')]), mode)
 
 
-def sweep(sections=None, path=None, *, clean=True, mode=Mode.ADD):
+def sweep(sections=None, path=None, *, is_frenet=False, clean=True, mode=Mode.ADD):
     builder = _builder()
     if path is None:
         if builder is None or not builder.pending_edges:
             raise ValueError('path must be provided')
         path, builder.pending_edges = Curve(builder.pending_edges), []
     path = Wire(Curve(_things(path)))
+    if is_frenet:
+        if len(path._edges) != 1 or not hasattr(path._edges[0], 'screw'):
+            raise Unsupported('a frenet sweep along anything but a helix')
+        from .threads import swept
+        return _give(_together([part for sketch in _sketches(sections, 'sweep') for part in swept(sketch, path._edges[0])]), mode)
     parts = [sweeps.swept(sketch.place, flat.outlines(face, sketch.place), path)
              for sketch in _sketches(sections, 'sweep') for face in sketch.faces()]
     return _give(_together(parts), mode)
@@ -474,9 +494,10 @@ def export_stl(to_export, file_path, tolerance=0.001, angular_tolerance=0.1, asc
 
 __all__ = """
     Align AngularDirection Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterArc CenterOf Circle Compound
-    Cone CounterBoreHole CounterSinkHole Curve Cylinder Edge Ellipse EllipticalCenterArc FT Face FilletPolyline GeomType
-    GridLocations Hole IN JernArc Keep Kind LengthMode Line Location Locations M MM Mode Part Plane PolarLine PolarLocations
-    Polygon Polyline Pos RadiusArc Rectangle RectangleRounded RegularPolygon Rot Rotation SagittaArc Select ShapeList Sketch
-    SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU TangentArc ThreePointArc Transition Vector Vertex
-    Wire add chamfer edges export_stl extrude faces fillet loft make_face mirror offset revolve solids sweep trace vertices wires
+    Cone CounterBoreHole CounterSinkHole Curve Cylinder Edge Ellipse EllipticalCenterArc FT Face FilletPolyline FontStyle
+    GeomType GridLocations Helix Hole IN JernArc Keep Kind LengthMode Line Location Locations M MM Mode Part Plane PolarLine
+    PolarLocations Polygon Polyline Pos RadiusArc Rectangle RectangleRounded RegularPolygon Rot Rotation SagittaArc Select
+    ShapeList Sketch SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU TangentArc Text TextAlign
+    ThreePointArc Transition Vector Vertex Wire add chamfer edges export_stl extrude faces fillet loft make_face mirror
+    offset revolve solids sweep trace vertices wires
 """.split()
