@@ -416,6 +416,12 @@ def offset(objects=None, amount=0, openings=None, kind=Kind.ARC, mode=Mode.REPLA
         if not all(edge.is_line or edge.is_arc for edge in edges):
             raise Unsupported('an offset of a free curve')
         made = Curve([Edge(edge.geom_type, edge.data) for edge in edges])
+    elif all(isinstance(thing, Compound) for thing in things):
+        from .hollow import hollowed
+        if amount > 0:
+            raise Unsupported('faces of a solid moved out')
+        made = Compound([hollowed(solid, -amount, _things(openings or []), kind) for thing in things for solid in thing.solids()])
+        made = Part(solid=made.fused())
     else:
         made = _together([flat.grown(sketch, amount, kind != Kind.ARC) for sketch in flat.sketches(things)])
     return _give(made, mode)
