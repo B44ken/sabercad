@@ -232,7 +232,7 @@ class Pos(Location):
     __slots__ = ()
 
     def __init__(self, *args, **kwargs):
-        super().__init__(_three(args, kwargs))
+        super().__init__(_three([*args, 0] if len(args) == 1 and isinstance(args[0], (int, float)) else args, kwargs))
 
 
 class Rotation(Location):

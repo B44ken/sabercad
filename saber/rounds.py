@@ -9,7 +9,7 @@ from manifold3d import Manifold, OpType, triangulate
 
 from .curves import steps
 from .flat import LINE, Loop, Sketch, grid
-from .kernel import Part, Seam, number, solid_of
+from .kernel import Part, number, solid_of
 from .making import turned_surface
 from .space import GeomType, Location, Plane, Unsupported, Vector
 
@@ -31,8 +31,8 @@ def edges_changed(body, edges, how, size):
     """the manifold of `body` with a fillet or chamfer along its edges"""
     if size <= 0:
         raise ValueError('a fillet or chamfer needs a size above 0')
-    # like OCC, which skips seams, and edges where there is nothing to round
-    asked, edges = edges, [edge for edge in dict.fromkeys(edges) if not isinstance(edge, Seam) and not _smooth(edge)]
+    # like OCC, which skips edges where there is nothing to round
+    asked, edges = edges, [edge for edge in dict.fromkeys(edges) if not _smooth(edge)]
     others = [edge for edge in edges if edge.owner is not body]
     if others:  # like those of something that was added to it since
         edges = [*(edge for edge in edges if edge.owner is body), *_again(body, others)]
@@ -188,10 +188,9 @@ def _again(body, edges):
     """what is left of the edges after others were rounded"""
     found = []
     for own in body.edges():
-        if not isinstance(own, Seam):
-            middle = own.spot(0.5)
-            if any(edge.geom_type == own.geom_type and edge.holds(middle) for edge in edges):
-                found.append(own)
+        middle = own.spot(0.5)
+        if any(edge.geom_type == own.geom_type and edge.holds(middle) for edge in edges):
+            found.append(own)
     return found
 
 
