@@ -132,7 +132,6 @@ class Vector(Known):
             return NotImplemented
         return max(abs(self.X - other.X), abs(self.Y - other.Y), abs(self.Z - other.Z)) < TOLERANCE
 
-
     def __repr__(self):
         return f'Vector({self.X:.6g}, {self.Y:.6g}, {self.Z:.6g})'
 
@@ -216,12 +215,6 @@ class Location(Known):
         return all(abs(a - b) < TOLERANCE for a, b in zip(mine, theirs))
 
 
-
-    @property
-    def still(self):
-        return self.rows == self.ONE
-
-
 def _euler(x, y, z):
     """turned about x, then about the new y, then about the new z"""
     # quarter turns come out exact, so that flat stays flat
@@ -282,10 +275,6 @@ class Axis(Known, metaclass=_Axes):
         return (Vector(point) - self.position).dot(self.direction)
 
 
-
-
-
-
 def _any_x(z):
     """the x direction OCC picks for a plane that was only given its normal"""
     x, y, z = z
@@ -342,17 +331,11 @@ class Plane(Known, metaclass=_Planes):
     def moved(self, location):
         return Plane(self.location * Location(location))  # in the plane's own frame, as in build123d
 
-
-
     def __mul__(self, other):
         return self.location * other
 
-
-
-
     def __eq__(self, other):
         return self.location == other.location if isinstance(other, Plane) else NotImplemented
-
 
 
 class BoundBox(Known):
