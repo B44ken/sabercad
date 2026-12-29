@@ -126,7 +126,7 @@ def _changed(body, edges, how, size):
         # where three edges meet, one goes first, and the others then go around it: that makes the ball in the corner
         first = corners.first(chains, full)
         rest = [edge for edge in corners.chosen if edge not in first]
-        if len(Corners(first).full()) >= len(full):
+        if not first or len(Corners(first).full()) >= len(full):
             raise Unsupported('the order in which to fillet edges')
         done = Part(solid=edges_changed(body, first, how, size))
         return edges_changed(done, _again(done, rest), how, size)
@@ -287,7 +287,7 @@ class Corners:
         return found
 
     def first(self, chains, full):
-        """edges, so that there is one at every corner where three meet"""
+        """edges, so that there is one at the corners where three meet. where that isn't possible in one go, not at all of them"""
         choice, order, first, done = {}, {}, [], set()
         for key in full:
             edges = self._chosen_at(key)
@@ -299,10 +299,11 @@ class Corners:
             choice[key] = odd
             for edge in odd:
                 one, two = (other for other in edges if other is not edge)
-                # the others can go around it in a flat face, best if it is square to that
-                square = any(face in two.on and face.is_planar and face.surface.way.cross(_tangent(edge)).length < 1e-6 for face in one.on)
+                # the others can go around it in a flat face, best if it is square to that and has many edges to round
+                around = [sum(other in self.chosen for other in face._edges) for face in one.on if face in two.on
+                          and face.is_planar and face.surface.way.cross(_tangent(edge)).length < 1e-6]
                 way = _tangent(edge)._key()
-                order[edge] = len(odd) > 1, not square, max(way, tuple(-by + 0.0 for by in way))
+                order[edge] = len(odd) > 1, -max(around, default=0), max(way, tuple(-by + 0.0 for by in way))
         ways = list(order.values())
         needed = {way for free, _, way in ways if not free}  # best all in the same direction
         for chain, _ in sorted(chains, key=lambda chain: min((free, way not in needed, slanted, -ways.count((free, slanted, way)), way)
@@ -311,8 +312,6 @@ class Corners:
             if ends and all(key not in done and edge in choice[key] for key, edge in ends):
                 first += [edge for edge, _ in chain]
                 done |= {key for key, _ in ends}
-        if set(choice) - done:
-            raise Unsupported('the order in which to fillet edges')
         return first
 
     def chains(self, apart):
@@ -496,7 +495,7 @@ def _section(sides, convex, how, size, pieces):
         raise Unsupported('a chamfer between round faces that is on both sides of them')
     by = sign * (BEYOND + 4e-4 * max(curve.radius or 0 for curve in (one, two)))
     out = one.left(np.zeros(2)) + two.left(np.zeros(2))
-    outside = [[curve.moved(by).nearest(spot * share) for share in ((1, 0.75, 0.5, 0.25) if curve.radius else (1,))]
+    outside = [[curve.moved(by).nearest(spot * share) for share in ((1, 0.75, 0.5, 0.25) if curve.radius or pieces > 1 else (1,))]
                for curve, spot in ((one, slope[0]), (two, slope[-1]))]
     around = [*outside[1], 2 * by * out / np.linalg.norm(out), *outside[0][::-1]]
     return np.concatenate([slope, around]), len(slope), middle
@@ -552,7 +551,8 @@ class Sweep:
         # where a chamfer that goes around meets a flat one or an end, the line between them is a curve
         arcs = np.array([path.radius is not None for path in self.paths])
         bent = (self.size_at < 2 - STRAIGHT) & (arcs | np.roll(arcs, 1))
-        curved = bent.any() if self.closed else bent[1:].any() or arcs[0] or arcs[-1]
+        curved = bent.any() if self.closed else bent[1:].any() or arcs[0] or arcs[-1] or any(
+            face.kind == GeomType.CYLINDER for edge, _ in chain for key in edge.keys() for face in corners.star(key, edge)[1] if face not in edge.on)
         self.section, self.slope, self.middle = _section(sides, self.convex, how, size, 4 if curved else 1)
         for side, far, spots in profiles:  # is the free face there where the circle is that was taken for it
             end = self.section[side and self.slope - 1]
@@ -672,9 +672,10 @@ class Sweep:
             raise Unsupported('a fillet that meets another one in an inside corner')
         walls = [face for face in self.corners.star(key)[1] if face not in edge.on]
         flat = len(walls) == 1 and walls[0].is_planar
-        if not flat and len(same) < 2:
-            raise Unsupported('a fillet or chamfer that ends at a round face')
         out, path = self.back.turn(walls[0].out_at(point)), self.paths[at].through(spot)
+        around = len(walls) == 1 and walls[0].kind == GeomType.CYLINDER and path.radius is None
+        if not (flat or around) and len(same) < 2:
+            raise Unsupported('a fillet or chamfer that ends at a round face')
         x, y = self.section.T
         left = path.left(spot)
         along = np.array([left[1], -left[0]]) * (1 if at else -1)
@@ -686,7 +687,7 @@ class Sweep:
             """where the section is in the plane of the wall, or as far as `more` outside of it"""
             wall = Curve(np.array([out.X, out.Y]) / size, (more - out.Z * y) / size + spot @ [out.X, out.Y] / size)
             return _meet(path.moved(x), wall, spot + np.outer(x, left))
-        exact = up_to(0.0)
+        exact = self._up_to_round(walls[0].surface, spot + np.outer(x, left), along) if around else up_to(0.0)
         if flat and not picked:  # where the new surface comes out must be on the outline of what is left
             self.witness += [[*self.place.point((*exact[own], y[own]))] for own, sure in zip((0, self.slope - 1), self.exact) if sure]
         if picked and len(same) == 1:  # the material goes on behind this corner, up to where the next one is as deep
@@ -696,7 +697,20 @@ class Sweep:
             self.around[key] = swept_mesh(rows, False, np.full((1, len(x)), number(1, lambda _: self._surface(0))), self.convex)
         if len(same) < 2:
             return exact
-        return up_to((BEYOND if flat else self.size) * (1 if slant > 0 else -1))
+        return exact + along * self.size if around else up_to((BEYOND if flat else self.size) * (1 if slant > 0 else -1))
+
+    def _up_to_round(self, wall, spots, along):
+        """where the section comes to a cylinder when it goes straight on from some spots"""
+        way = np.array([*wall.way])
+        across = np.eye(3) - np.outer(way, way)
+        away = (self.place.points(np.column_stack([spots, self.section[:, 1]])) - [*wall.point]) @ across
+        going = across @ [*self.place.turn((*along, 0))]
+        half, square = away @ going, going @ going
+        root = half ** 2 - square * ((away ** 2).sum(1) - wall.radius ** 2)
+        if square < 1e-3 or root.min() < 0:
+            raise Unsupported('a fillet or chamfer that ends beside a round face')
+        root = np.sqrt(root) * np.where(half > 0, 1, -1)
+        return spots + ((root - half) / square)[:, None] * along
 
     def solid(self):
         around = len(self.section)
