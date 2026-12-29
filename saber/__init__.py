@@ -1,4 +1,3 @@
-import gc
 import math
 import os
 import sys
@@ -52,4 +51,3 @@ def _again(kind, problem, trace):
 
 if not ON_BUILD123D:
     sys.excepthook = _again
-    gc.freeze()  # what was imported stays, so python need not look through it at the end, which takes a few ms
