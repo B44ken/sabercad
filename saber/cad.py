@@ -1,12 +1,12 @@
 """what `from saber import *` gives a model in place of build123d: the same names, on the small layer in this folder.
-anything that is missing or not certain raises Unsupported, and the model runs on build123d instead"""
+a name that is missing is a NameError, anything not certain raises Unsupported, and the model runs on build123d instead"""
 import sys
 from itertools import product
-from math import cos, pi, radians, sin, sqrt, tan
+from math import radians, tan
 
 import numpy as np
 
-from . import curves, flat, hollow, kernel, making, rounds, sweeps
+from . import curves, flat, kernel, making, rounds, sweeps
 from .curves import Curve, Edge, ShapeList, Vertex, Wire
 from .flat import CENTERED, Face, Sketch
 from .kernel import BodyFace, Compound, Part
@@ -46,13 +46,6 @@ class LocationList(Known, list):
 
     locations = local_locations = property(lambda self: self)
 
-    def __mul__(self, other):
-        if isinstance(other, LocationList):
-            raise Unsupported('locations * locations')
-        return [location * other for location in self]
-
-    def __rmul__(self, other):
-        return [Location(other) * location for location in self]
 
 
 def _flat(things):
@@ -96,18 +89,6 @@ class PolarLocations(LocationList):
         step = 0.0 if count == 1 else angular_range / (count - int(endpoint))
         angles = [start_angle + step * i for i in range(count)]
         super().__init__([Location(Vector(radius, 0).rotate(Axis.Z, angle), angle if rotate else 0.0) for angle in angles])
-
-
-class HexLocations(LocationList):
-    def __init__(self, radius, x_count, y_count, major_radius=False, align=CENTERED):
-        wide = 2 * radius if major_radius else 4 * radius / sqrt(3)
-        dx, dy = 3 * wide / 4, wide * sqrt(3) / 2
-        if dx <= 0 or x_count < 1 or y_count < 1:
-            raise ValueError('Spacing and count must be > 0 ')
-        points = [(dx * x, dy * y + (dy if x % 2 else dy / 2)) for odd in (0, 1) for x in range(odd, x_count, 2) for y in range(y_count)]
-        low, high = np.min(points, 0), np.max(points, 0)
-        move = _offset(high - low, align) - low
-        super().__init__(Location(point + move) for point in np.array(points))
 
 
 # builders
@@ -317,13 +298,6 @@ def Sphere(radius, arc_size1=-90, arc_size2=90, arc_size3=360, rotation=(0, 0, 0
     return _solid_object(making.sphere(radius), rotation, align, mode)
 
 
-def Torus(major_radius, minor_radius, minor_start_angle=0, minor_end_angle=360, major_angle=360, rotation=(0, 0, 0),
-          align=MIDDLE, mode=Mode.ADD):
-    if (minor_start_angle, minor_end_angle, major_angle) != (0, 360, 360):
-        raise Unsupported('a piece of a torus')
-    return _solid_object(making.torus(major_radius, minor_radius), rotation, align, mode)
-
-
 def _through():
     builder = _builder()
     if builder is None or not builder._obj:
@@ -340,12 +314,6 @@ def _no_point(point_angle):
 def _drill(radius, low, high):
     # build123d's starts on the other side, which is where the center of its face comes from
     return making.cylinder(radius, high - low).moved(Location((0, 0, low), 180))
-
-
-def Hole(radius, depth=None, point_angle=None, mode=Mode.SUBTRACT):
-    _no_point(point_angle)
-    depth = _through() if depth is None else depth
-    return _publish(_drill(radius, -depth, depth), mode)
 
 
 def CounterBoreHole(radius, counter_bore_radius, counter_bore_depth, depth=None, point_angle=None, mode=Mode.SUBTRACT):
@@ -377,15 +345,9 @@ def _object(make):
     return made
 
 
-Circle, Ellipse, Rectangle, RectangleRounded, Polygon, RegularPolygon, Trapezoid = map(_object, (
-    flat.circle, flat.ellipse, flat.rectangle, flat.rectangle_rounded, flat.polygon, flat.regular_polygon, flat.trapezoid))
-SlotOverall, SlotCenterToCenter, SlotCenterPoint = map(_object, (
-    flat.slot_overall, flat.slot_center_to_center, flat.slot_center_point))
-
-
-@_object
-def SlotCurve(curve, height, rotation=0):
-    return flat.slot_curve(curve, height, rotation)
+Circle, Ellipse, Rectangle, RectangleRounded, Polygon, RegularPolygon = map(_object, (
+    flat.circle, flat.ellipse, flat.rectangle, flat.rectangle_rounded, flat.polygon, flat.regular_polygon))
+SlotOverall, SlotCenterToCenter = map(_object, (flat.slot_overall, flat.slot_center_to_center))
 
 
 @_object
@@ -393,9 +355,8 @@ def SlotArc(arc, height, rotation=0):
     return flat.slot_curve(arc, height, rotation)
 
 
-Line, Polyline, Spline, Bezier, CenterArc, ThreePointArc, SagittaArc, RadiusArc, TangentArc, JernArc, PolarLine = map(_object, (
-    curves.line, curves.polyline, curves.spline, curves.bezier, curves.center_arc, curves.three_point_arc, curves.sagitta_arc,
-    curves.radius_arc, curves.tangent_arc, curves.jern_arc, curves.polar_line))
+Line, Polyline, Spline, Bezier, ThreePointArc = map(_object, (
+    curves.line, curves.polyline, curves.spline, curves.bezier, curves.three_point_arc))
 
 
 # operations
@@ -434,13 +395,6 @@ def revolve(profiles=None, axis=Axis.Z, revolution_arc=360.0, clean=True, mode=M
     if revolution_arc < 0:
         raise Unsupported('revolving backwards')
     return _give(making.revolve_faces(_faces(profiles, 'revolve'), axis, revolution_arc % 360 or 360), mode)
-
-
-def loft(sections=None, ruled=False, clean=True, mode=Mode.ADD):
-    faces = _faces(sections, 'loft')
-    if any(not isinstance(face, Face) for face in faces):
-        raise Unsupported('a loft from the face of a solid')
-    return _give(sweeps.lofted(faces, ruled), mode)
 
 
 def sweep(sections=None, path=None, *, clean=True, mode=Mode.ADD):
@@ -543,22 +497,6 @@ def _own(objects):
     return [builder._obj]
 
 
-def mirror(objects=None, about=Plane.XZ, mode=Mode.ADD):
-    out = []
-    for thing in _own(objects):
-        thing = thing._out() if isinstance(thing, Builder) else Sketch([thing]) if isinstance(thing, Face) else thing
-        out.append(thing.mirror(about))
-    if all(isinstance(thing, Compound) for thing in out):
-        made = BuildPart._together(out)
-    elif all(isinstance(thing, Sketch) for thing in out):
-        made = Sketch(out)
-    elif all(isinstance(thing, (Edge, Wire)) for thing in out):
-        made = Curve(out)
-    else:
-        raise Unsupported('mirroring different things at once')
-    return _give(made, mode)
-
-
 def offset(objects=None, amount=0, openings=None, kind=Kind.ARC, mode=Mode.REPLACE):
     things = _own(objects)
     if amount == 0 or kind == Kind.TANGENT:
@@ -569,17 +507,7 @@ def offset(objects=None, amount=0, openings=None, kind=Kind.ARC, mode=Mode.REPLA
             raise Unsupported('offset of the face of a solid')
         made = Sketch([flat.offset_face(face, amount, kind == Kind.ARC) for face in faces])
         return _give(made, mode)
-    if len(things) != 1 or not isinstance(things[0], Compound):
-        raise Unsupported('offset of this')
-    return _give(hollow.shelled(things[0], amount, _things(openings) if openings is not None else []), mode)
-
-
-def split(objects=None, bisect_by=Plane.XZ, keep=Keep.TOP, mode=Mode.REPLACE):
-    things = _own(objects)
-    if keep not in (Keep.TOP, Keep.BOTTOM) or not isinstance(bisect_by, Plane) or not all(isinstance(thing, Compound) for thing in things):
-        raise Unsupported('split like this')
-    sign = 1 if keep == Keep.TOP else -1
-    return _give(BuildPart._together([hollow.halved(thing, bisect_by, sign) for thing in things]), mode)
+    raise Unsupported('offset of this')
 
 
 def _context_pick(what):
@@ -603,47 +531,10 @@ def export_stl(to_export, file_path, tolerance=0.001, angular_tolerance=0.1, asc
     return True
 
 
-class Missing:
-    """a name of build123d that is not here"""
-
-    def __init__(self, name):
-        self.__dict__['name'] = name
-
-    def __call__(self, *_, **__):
-        raise Unsupported(self.name)
-
-    def __getattr__(self, attribute):
-        raise Unsupported(f'{self.name}.{attribute}')
-
-    def __iter__(self):
-        raise Unsupported(self.name)
-
-
-# names of build123d that are not here. using one runs the model on build123d
-_missing = """
-Airfoil AngularDirection ApproxOption Arrow ArrowHead BSpline BallJoint BaseCurveObject BaseEdgeObject BaseLineObject
-BasePartObject BaseSketchObject BendPosition BlendCurve BuildSheet Color ConstrainedArcs ConstrainedLines ContinuityLevel
-ConvexPolyhedron Convexity CylindricalJoint DimensionLine DotLength DoubleTangentArc Draft DraftAngleError Drafting
-DrawingViewOutput EllipticalCenterArc EllipticalStartArc Export2D ExportDXF ExportSVG ExtensionLine Extrinsic FaceMap
-FilletPolyline FontManager FontStyle FrameMethod G G_PER_LB GeomEncoder HeadType Helix HemType Hit HyperbolicCenterArc
-IntersectingLine Intrinsic Joint JointDict KG LB LengthFrom LengthMode LineType LinearJoint MC Matrix MeshType Mesher
-NumberDisplay OrientedBoundBox PageSize ParabolicCenterArc PositionMode PrecisionMode ReliefType RevoluteJoint RigidJoint
-RotationLike Sagitta SheetMetalParameters SheetSurface Shell Side SkipClean Superellipse SweepFrame Tangency
-TechnicalDrawing Text TextAlign Transition Triangle UNITS_PER_KILOGRAM UNITS_PER_METER UVFrame UnfoldOutput UnfoldedFace
-Unit Until VectorLike Wedge available_fonts bend bend_relief bounding_box corner_fill corner_relief delta detect_primitives
-draft edge edges_to_wires export_brep export_gltf export_obj export_step export_to_pcbway face flange full_round hem
-import_brep import_dxf import_step import_stl import_svg import_svg_as_buildline_code jog make_brake_formed make_hull
-make_solid miter new_edges pack patch_surface polar project project_to_plane project_to_shape project_workplane scale
-section sheet_shells solid thicken topo_distance_to topo_explore_common_vertex topo_explore_connected_edges trace unfold
-vertex wire
+__all__ = """
+Align Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterOf Circle Compound Cone CounterBoreHole
+CounterSinkHole Curve Cylinder Edge Ellipse FT Face GeomType GridLocations IN Keep Kind Line Location Locations M MM Mode
+Part Plane PolarLocations Polygon Polyline Pos Rectangle RectangleRounded RegularPolygon Rot Rotation Select ShapeList
+Sketch SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU ThreePointArc Vector Vertex Wire add chamfer
+edges export_stl extrude faces fillet insert make_face offset revolve solids sweep vertices wires
 """.split()
-globals().update({name: Missing(name) for name in _missing})
-
-__all__ = [*_missing, *"""
-Align Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterArc CenterOf Circle Compound Cone CounterBoreHole
-CounterSinkHole Curve Cylinder Edge Ellipse FT Face GeomType GridLocations HexLocations Hole IN JernArc Keep Kind Line
-Location Locations M MM Mode Part Plane PolarLine PolarLocations Polygon Polyline Pos RadiusArc Rectangle RectangleRounded
-RegularPolygon Rot Rotation SagittaArc Select ShapeList Sketch SlotArc SlotCenterPoint SlotCenterToCenter SlotCurve
-SlotOverall Solid SortBy Sphere Spline THOU TangentArc ThreePointArc Torus Trapezoid Vector Vertex Wire add chamfer edges
-export_stl extrude faces fillet insert loft make_face mirror offset revolve solids split sweep vertices wires
-""".split()]

@@ -1,9 +1,9 @@
 """lists of shapes with build123d's selectors, and edges and wires that know exactly what they are"""
-from math import atan2, ceil, cos, pi, radians, sin, sqrt
+from math import atan2, ceil, cos, pi, radians, sin
 
 import numpy as np
 
-from .space import Known, TOLERANCE, Axis, BoundBox, GeomType, Location, Plane, SortBy, Unsupported, Vector
+from .space import Known, TOLERANCE, Axis, GeomType, Plane, SortBy, Unsupported, Vector
 
 TIE = 1e-6
 
@@ -72,17 +72,11 @@ class ShapeList(Known, list):
     def __add__(self, other):
         return ShapeList([*self, *(other if isinstance(other, (list, tuple)) else [other])])
 
-    def __sub__(self, other):
-        return ShapeList(item for item in self if not any(item is one or item == one for one in other))
-
-    def __and__(self, other):
-        return ShapeList(item for item in self if any(item is one or item == one for one in other))
 
     def __eq__(self, other):
-        return len(self) == len(other) and not self - other
+        raise Unsupported('comparing lists of shapes')
 
-    def __ne__(self, other):
-        return not self == other
+    __ne__ = __eq__
 
     __hash__ = None
 
@@ -136,12 +130,6 @@ class ShapeList(Known, list):
         order = sorted(range(len(keys)), key=lambda index: keys[index][0] + keys[index][1], reverse=reverse)
         return ShapeList((list.__getitem__(self, index) for index in order), [keys[index] for index in order])
 
-    def sort_by_distance(self, other, reverse=False):
-        point = other if isinstance(other, Vector) else Vector(other) if isinstance(other, tuple) else None
-        if point is None or not all(isinstance(item, Vector) for item in self):
-            raise Unsupported('sort_by_distance of anything but corners to a point')
-        return self.sort_by(lambda item: (item - point).length, reverse)
-
     def group_by(self, by=Axis.Z, reverse=False, tol_digits=6):
         key, groups, loose = self._key(by), {}, []
         for item in self:
@@ -157,23 +145,10 @@ class ShapeList(Known, list):
             raise Unsupported('group_by with groups that nearly touch')
         return Groups([ShapeList(groups[key]) for key in keys], keys, loose)
 
-    def __gt__(self, by):
-        return self.sort_by(by)
 
-    def __lt__(self, by):
-        return self.sort_by(by, reverse=True)
 
-    def __or__(self, by):
-        return self.filter_by(by)
 
-    def __rshift__(self, by):
-        return self.group_by(by)[-1]
 
-    def __lshift__(self, by):
-        return self.group_by(by)[0]
-
-    def center(self):
-        return sum((item.center() for item in self), Vector()) / len(self) if self else Vector()
 
     def _all(self, what):
         return ShapeList(part for item in self for part in getattr(item, what)())
@@ -223,14 +198,6 @@ class Groups(Known, list):
     def __len__(self):
         return self._unclear() if self.loose else super().__len__()
 
-    def group(self, key):
-        for own, items in zip(self.keys, self):
-            if own == key or isinstance(own, float) and abs(own - key) < 1e-6:
-                return items
-        raise KeyError(key)
-
-    def group_for(self, item):
-        return next(items for items in self if any(item is one for one in items))
 
 
 class Vertex(Vector):
@@ -243,9 +210,6 @@ class Vertex(Vector):
 
     vertices = lambda self: ShapeList([self])
     edges = faces = lambda self: ShapeList()
-
-    def moved(self, location):
-        return Vertex(location.point(self))
 
 
 class Edge(Known):
@@ -295,18 +259,6 @@ class Edge(Known):
         y = w.normalized().cross(x)
         end = _angle(c - middle, x, y)
         return Edge(GeomType.CIRCLE, (middle, x, y, 0.0, end))
-
-    @classmethod
-    def make_tangent_arc(cls, start, tangent, end):
-        start, end, tangent = Vector(start), Vector(end), Vector(tangent).normalized()
-        chord = end - start
-        side = chord - tangent * chord.dot(tangent)
-        if side.length < 1e-9:
-            raise ValueError('a tangent arc can not go straight on')
-        x = side.normalized() * -(chord.dot(chord) / (2 * side.length))
-        y = tangent * x.length
-        middle = start - x
-        return Edge(GeomType.CIRCLE, (middle, x, y, 0.0, _angle(end - middle, x, y)))
 
     @classmethod
     def make_bezier(cls, *points, weights=None):
@@ -458,10 +410,6 @@ class Edge(Known):
     __matmul__ = position_at
     __mod__ = tangent_at
 
-    def location_at(self, where):
-        raise Unsupported('a location along a curve')
-
-    __xor__ = location_at
 
     def center(self, center_of=None):
         """the middle of its length"""
@@ -497,13 +445,6 @@ class Edge(Known):
         cost = np.concatenate([[0], np.cumsum(turn / 0.05 + size / size.sum() * 8)])
         return np.interp(np.linspace(0, cost[-1], ceil(cost[-1]) + 1), cost, fine)
 
-    def bounding_box(self):
-        if self.is_line:
-            points = np.array([[*point] for point in self.data])
-        else:
-            points = self.at(np.linspace(0, 1, 1025))[0]
-        return BoundBox(points.min(0), points.max(0))
-
     # selecting
 
     def _runs_along(self, way, flat, tolerance):
@@ -532,29 +473,8 @@ class Edge(Known):
 
     # changing
 
-    def _with(self, point, turn):
-        if self.is_line:
-            return Edge(self.geom_type, tuple(point(end) for end in self.data))
-        if self.is_arc:
-            middle, x, y, start, end = self.data
-            return Edge(self.geom_type, (point(middle), turn(x), turn(y), start, end))
-        pieces, knots = self.data
-        moved = [[[*point(Vector(corner))] for corner in piece] for piece in pieces]
-        return Edge(self.geom_type, (np.array(moved), knots))
 
-    def moved(self, location):
-        location = Location(location)
-        return self._with(location.point, location.turn)
 
-    def __rmul__(self, other):
-        if isinstance(other, Plane):
-            return self.moved(other.location)
-        return NotImplemented
-
-    def mirror(self, plane=Plane.XZ):
-        z = plane.z_dir
-        turn = lambda vector: vector - z * (2 * vector.dot(z))
-        return self._with(lambda point: turn(point - plane.origin) + plane.origin, turn)
 
     def reversed(self):
         if self.is_line:
@@ -564,9 +484,6 @@ class Edge(Known):
             return Edge(self.geom_type, (middle, x, -y, -end, -start))
         pieces, knots = self.data
         return Edge(self.geom_type, (pieces[::-1, ::-1], 1 - knots[::-1]))
-
-    def __add__(self, other):
-        return Curve([self, *other.edges()])
 
 
 def _angle(vector, x, y):
@@ -630,13 +547,6 @@ class Wire(Known):
             self._edges = runs[0]
         self.owner = owner
 
-    @classmethod
-    def make_circle(cls, radius, plane=Plane.XY):
-        return Wire([Edge.make_circle(radius, plane)])
-
-    @classmethod
-    def make_polygon(cls, points, close=True):
-        return Wire(_lines(flatten(points), close))
 
     def edges(self):
         return ShapeList(self._edges, known=self.owner is None)
@@ -681,19 +591,9 @@ class Wire(Known):
     __matmul__ = position_at
     __mod__ = tangent_at
 
-    def location_at(self, where):
-        raise Unsupported('a location along a wire')
 
-    __xor__ = location_at
 
-    def center(self, center_of=None):
-        raise Unsupported('the center of a wire')
 
-    def moved(self, location):
-        return type(self)._of(edge.moved(location) for edge in self._edges)
-
-    def mirror(self, plane=Plane.XZ):
-        return type(self)._of(edge.mirror(plane) for edge in self._edges)
 
     @classmethod
     def _of(cls, edges):
@@ -701,18 +601,8 @@ class Wire(Known):
         new._edges, new.owner = list(edges), None
         return new
 
-    def __rmul__(self, other):
-        return self.moved(other.location) if isinstance(other, Plane) else NotImplemented
 
-    def __add__(self, other):
-        return Curve([*self._edges, *other.edges()])
 
-    def bounding_box(self):
-        boxes = [edge.bounding_box() for edge in self._edges]
-        return BoundBox(np.min([[*box.min] for box in boxes], 0), np.max([[*box.max] for box in boxes], 0))
-
-    def __iter__(self):
-        return iter(self._edges)
 
     def __bool__(self):
         return bool(self._edges)
@@ -783,65 +673,8 @@ def bezier(*points, weights=None):
     return Edge.make_bezier(*flatten(points), weights=weights)
 
 
-def center_arc(center, radius, start_angle, arc_size):
-    if not isinstance(arc_size, (int, float)):
-        raise Unsupported('CenterArc up to a limit')
-    if radius <= 0:
-        raise ValueError('an arc needs a radius above 0')
-    if abs(arc_size) > 360 or arc_size == 0:
-        raise Unsupported('CenterArc of nothing or more than a whole turn')
-    # clockwise ones run from the end back to the start, like build123d's
-    if arc_size < 0 and arc_size != -360:
-        raise Unsupported('CenterArc that goes clockwise')
-    if abs(arc_size) == 360:
-        return Edge.make_circle(radius, Plane(Vector(center)))
-    start = radians(start_angle)
-    plane = Plane(Vector(center))
-    return Edge(GeomType.CIRCLE, (plane.origin, plane.x_dir * radius, plane.y_dir * radius, start, start + radians(arc_size)))
-
-
 def three_point_arc(*points):
     points = flatten(points)
     if len(points) != 3:
         raise ValueError('ThreePointArc takes three points')
     return Edge.make_three_point_arc(*points)
-
-
-def sagitta_arc(start_point, end_point, sagitta):
-    start, end = Vector(start_point), Vector(end_point)
-    across = (end - start).normalized().rotate(Axis.Z, 90 if sagitta > 0 else -90)
-    return Edge.make_three_point_arc(start, (start + end) / 2 + across * abs(sagitta), end)
-
-
-def radius_arc(start_point, end_point, radius, short_sagitta=True):
-    half = (Vector(end_point) - Vector(start_point)).length / 2
-    if abs(radius) < half:
-        raise ValueError('Arc radius is not large enough to reach the end point.')
-    root = sqrt(radius ** 2 - half ** 2)
-    sagitta = abs(radius) - root if short_sagitta else -abs(radius) - root
-    return sagitta_arc(start_point, end_point, sagitta if radius > 0 else -sagitta)
-
-
-def tangent_arc(*points, tangent, tangent_from_first=True):
-    start, end = _two(points, 'TangentArc')
-    if not tangent_from_first:
-        start, end = end, start
-    return Edge.make_tangent_arc(start, tangent, end)
-
-
-def jern_arc(start, tangent, radius, arc_size):
-    start, tangent = Vector(start), Vector(tangent).normalized()
-    if not isinstance(arc_size, (int, float)) or abs(arc_size) >= 360 or abs(tangent.Z) > 1e-9:
-        raise Unsupported('JernArc up to a limit, all around, or out of the plane')
-    middle = start + tangent.rotate(Axis.Z, 90 if arc_size > 0 else -90) * abs(radius)
-    return Edge.make_tangent_arc(start, tangent, middle + (start - middle).rotate(Axis.Z, arc_size))
-
-
-def polar_line(start, length, angle=None, direction=None):
-    if not isinstance(length, (int, float)):
-        raise Unsupported('PolarLine up to a limit')
-    if angle is None and direction is None:
-        raise ValueError('Either angle or direction must be provided')
-    start = Vector(start)
-    along = Vector(1, 0, 0).rotate(Axis.Z, angle) if direction is None else Vector(direction).normalized()
-    return Edge.make_line(start, start + along * length)

@@ -1,6 +1,6 @@
 """flat shapes. a loop is a ring of points, and the runs of points that came from one curve each, so that after cutting and
 rounding it is still known which part is a straight line and which is an arc around where"""
-from math import atan2, ceil, cos, hypot, pi, radians, sin, sqrt, tan
+from math import atan2, cos, hypot, pi, radians, sin, sqrt
 
 import numpy as np
 from manifold3d import CrossSection, FillRule
@@ -497,20 +497,6 @@ class Sketch(Known):
     def __rmul__(self, other):
         return self.moved(other.location) if isinstance(other, Plane) else NotImplemented
 
-    def mirror(self, plane=Plane.XZ):
-        out = []
-        for face in self._faces:
-            # turned over in its own x, and then put where the mirror puts it
-            z = plane.z_dir
-            turn = lambda vector: vector - z * (2 * vector.dot(z))
-            x, y, up = (turn(axis.direction) for axis in (face.place.x_axis, face.place.y_axis, face.place.z_axis))
-            at = turn(face.place.position - plane.origin) + plane.origin
-            if abs(up.dot(face.place.z_axis.direction)) < 1 - 1e-9:
-                raise Unsupported('mirroring a sketch out of its plane')
-            place = Location.of(tuple(zip(-x, y, x.cross(y) * -1)), tuple(at))
-            out.append(Face([loop.changed(((-1, 0), (0, 1)), 0).reversed() for loop in face.loops], place, face.up))
-        return Sketch(out)
-
     def _meet(self, others, how):
         faces = [face for other in (others if isinstance(others, (list, tuple)) else [others]) for face in other.faces()]
         if not self._faces:
@@ -669,17 +655,6 @@ def regular_polygon(radius, side_count, major_radius=True, rotation=0, align=CEN
     return Sketch([Face([Loop.polygon(points)])])
 
 
-def trapezoid(width, height, left_side_angle, right_side_angle=None, rotation=0, align=CENTERED):
-    right_side_angle = right_side_angle or left_side_angle
-    left, right = (0 if angle == 90 else height / tan(radians(angle)) for angle in (left_side_angle, right_side_angle))
-    half = width / 2
-    points = [(-half - min(left, 0), -height / 2), (half + min(right, 0), -height / 2),
-              (half - max(right, 0), height / 2), (-half + max(left, 0), height / 2)]
-    if points[0][0] >= points[1][0] or points[3][0] >= points[2][0]:
-        raise ValueError('Trapezoid invalid - change angles')
-    return aligned([Loop.polygon(points)], align, rotation)
-
-
 def slot(ax, ay, bx, by, radius):
     """around the line from a to b"""
     turn = atan2(by - ay, bx - ax)
@@ -700,12 +675,6 @@ def slot_center_to_center(center_separation, height, rotation=0):
     if center_separation <= 0:
         raise ValueError('Requires center_separation > 0')
     return aligned([slot(-center_separation / 2, 0, center_separation / 2, 0, height / 2)], None, rotation)
-
-
-def slot_center_point(center, point, height, rotation=0):
-    center, point = Vector(center), Vector(point)
-    other = center * 2 - point
-    return aligned([slot(other.X, other.Y, point.X, point.Y, height / 2)], None, rotation)
 
 
 def slot_curve(curve, height, rotation=0):

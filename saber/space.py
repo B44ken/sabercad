@@ -1,6 +1,6 @@
 """points, directions and places, with build123d's names and behaviour"""
 from enum import Enum, auto
-from math import acos, asin, atan2, cos, degrees, hypot, radians, sin, sqrt
+from math import cos, radians, sin, sqrt
 
 TOLERANCE = 1e-6
 
@@ -110,9 +110,6 @@ class Vector(Known):
 
     reverse = __neg__
 
-    def __abs__(self):
-        return self.length
-
     def normalized(self):
         length = self.length
         if length < 1e-12:
@@ -121,10 +118,6 @@ class Vector(Known):
 
     def center(self):
         return self
-
-    def get_angle(self, other):
-        a, b = self.normalized(), Vector(other).normalized()
-        return degrees(atan2(a.cross(b).length, a.dot(b)))
 
     def rotate(self, axis, angle):
         return axis.turned(angle).turn(self)  # only the direction of the axis counts, as in build123d
@@ -137,11 +130,6 @@ class Vector(Known):
             return NotImplemented
         return max(abs(self.X - other.X), abs(self.Y - other.Y), abs(self.Z - other.Z)) < TOLERANCE
 
-    def __hash__(self):
-        return hash(self._key())
-
-    def __round__(self, digits=None):
-        return Vector(*(round(value, digits) for value in self))
 
     def __repr__(self):
         return f'Vector({self.X:.6g}, {self.Y:.6g}, {self.Z:.6g})'
@@ -178,13 +166,6 @@ class Location(Known):
     @property
     def position(self):
         return Vector(*self.at)
-
-    @property
-    def orientation(self):
-        (a, b, c), (_, _, f), (_, _, i) = self.rows
-        if abs(c) > 1 - 1e-12:
-            raise Unsupported('orientation of a location turned 90 degrees about y')
-        return Vector(degrees(atan2(-f, i)), degrees(asin(c)), degrees(atan2(-b, a)))
 
     def axis(self, column):
         return Axis(self.at, tuple(row[column] for row in self.rows))
@@ -225,14 +206,7 @@ class Location(Known):
         mine, theirs = [*self.at, *sum(self.rows, ())], [*other.at, *sum(other.rows, ())]
         return all(abs(a - b) < TOLERANCE for a, b in zip(mine, theirs))
 
-    def __hash__(self):
-        return hash(self.position)
 
-    def center(self):
-        return self.position
-
-    def __repr__(self):
-        return f'Location({self.position}, {self.rows})'
 
     @property
     def still(self):
@@ -284,10 +258,6 @@ class Axis(Known, metaclass=_Axes):
             origin, direction = origin.position_at(0), origin.tangent_at(0)
         self.position, self.direction = Vector(origin), Vector(direction).normalized()
 
-    @property
-    def location(self):
-        return Plane(self).location
-
     def turned(self, angle):
         """the location that turns things about this axis"""
         x, y, z = self.direction
@@ -302,20 +272,9 @@ class Axis(Known, metaclass=_Axes):
     def along(self, point):
         return (Vector(point) - self.position).dot(self.direction)
 
-    def is_parallel(self, other, angular_tolerance=1e-5):
-        return self.direction.cross(other.direction).length <= radians(angular_tolerance)
 
-    def is_coaxial(self, other, angular_tolerance=1e-5, linear_tolerance=1e-5):
-        away = other.position - self.position
-        return self.is_parallel(other, angular_tolerance) and away.cross(self.direction).length <= linear_tolerance
 
-    def reverse(self):
-        return Axis(self.position, -self.direction)
 
-    __neg__ = reverse
-
-    def __repr__(self):
-        return f'Axis({self.position}, {self.direction})'
 
 
 def _any_x(z):
@@ -371,54 +330,20 @@ class Plane(Known, metaclass=_Planes):
     def offset(self, amount):
         return Plane(self.origin + self.z_dir * amount, self.x_dir, self.z_dir)
 
-    def rotated(self, rotation=(0, 0, 0), ordering=None):
-        if ordering is not None:
-            raise Unsupported('Plane.rotated(ordering)')
-        return Plane(self.location * (rotation if isinstance(rotation, Location) else Rotation(*rotation)))
-
     def moved(self, location):
         return Plane(self.location * Location(location))  # in the plane's own frame, as in build123d
 
-    def shift_origin(self, point):
-        point = Vector(point)
-        if abs((point - self.origin).dot(self.z_dir)) > TOLERANCE:
-            raise ValueError('the point is not on the plane')
-        return Plane(point, self.x_dir, self.z_dir)
 
-    def __neg__(self):
-        return Plane(self.origin, self.x_dir, -self.z_dir)
-
-    reverse = __neg__
 
     def __mul__(self, other):
         return self.location * other
 
-    def _through(self, location, thing):
-        if isinstance(thing, (Plane, Axis)):
-            raise Unsupported(f'{type(thing).__name__} to or from local coordinates')
-        if hasattr(type(thing), 'moved'):
-            return thing.moved(location)
-        return location * thing if isinstance(thing, Location) else location.point(thing)
 
-    def to_local_coords(self, thing):
-        return self._through(self.location.inverse(), thing)
 
-    def from_local_coords(self, thing):
-        return self._through(self.location, thing)
-
-    def contains(self, point, tolerance=TOLERANCE):
-        if isinstance(point, Axis):
-            raise Unsupported('Plane.contains(axis)')
-        return abs((Vector(point) - self.origin).dot(self.z_dir)) <= tolerance
 
     def __eq__(self, other):
         return self.location == other.location if isinstance(other, Plane) else NotImplemented
 
-    def __hash__(self):
-        return hash(self.location)
-
-    def __repr__(self):
-        return f'Plane({self.origin}, {self.x_dir}, {self.z_dir})'
 
 
 class BoundBox(Known):
@@ -436,6 +361,3 @@ class BoundBox(Known):
         for low, high, how in zip(self.min, self.max, align if isinstance(align, tuple) else (align,) * 3):
             out.append({Align.MIN: -low, Align.CENTER: -(low + high) / 2, Align.MAX: -high}.get(how, 0.0))
         return Vector(*out)
-
-    def __repr__(self):
-        return f'BoundBox({self.min}, {self.max})'

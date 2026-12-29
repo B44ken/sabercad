@@ -7,7 +7,7 @@ from manifold3d import triangulate
 
 from .curves import steps
 from .flat import LINE, Loop, is_arc
-from .kernel import BodyFace, Part, Prism, number, solid_of, surface
+from .kernel import BodyFace, Part, Prism, number, solid_of
 from .space import GeomType, Location, Plane, Unsupported, Vector
 
 
@@ -66,14 +66,6 @@ def sphere(radius):
     points[0, 0] = points[-1, 0] = 0.0
     loop = Loop.join([(('arc', 0.0, 0.0, float(radius)), points), (LINE, points[[-1, 0]])])
     return revolved([[loop]], Location(), around=2 * count)
-
-
-@_kept
-def torus(major, minor):
-    if minor <= 0 or major <= minor:
-        raise Unsupported('a torus that touches its own axis')
-    loop = _round(minor).changed(((1, 0), (0, 1)), np.array([major, 0.0]))
-    return revolved([[loop]], Location())
 
 
 def extruded(faces, amount, both=False, taper=0.0, way=None):
@@ -257,9 +249,3 @@ class Solid(Part):
     @classmethod
     def make_cone(cls, base_radius, top_radius, height, plane=Plane.XY, angle=360):
         return cone(base_radius, top_radius, height, angle).moved(plane.location)
-
-    @classmethod
-    def make_sphere(cls, radius, plane=Plane.XY, angle1=-90, angle2=90, angle3=360):
-        if (angle1, angle2, angle3) != (-90, 90, 360):
-            raise Unsupported('a piece of a ball')
-        return sphere(radius).moved(plane.location)

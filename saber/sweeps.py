@@ -4,9 +4,9 @@ from math import cos, hypot, radians
 import numpy as np
 from manifold3d import triangulate
 
-from .flat import LINE, Loop, is_arc
+from .flat import is_arc
 from .kernel import BodyFace, Part, Prism, _grid, number, solid_of
-from .space import GeomType, Unsupported, Vector
+from .space import GeomType, Unsupported
 
 
 def swept(face, path):
@@ -18,6 +18,8 @@ def swept(face, path):
     for edge in edges:
         if edge.points is not None:
             raise Unsupported('a sweep along the edge of a solid')
+        if edge.geom_type == GeomType.BSPLINE:
+            raise Unsupported('a sweep along a spline')  # one model came out 1.9 % too large, not yet known why
         cuts = np.linspace(0, 1, len(edge.polyline())) if edge.is_line or edge.is_arc else edge._cuts()
         line, along = edge.at(cuts)
         along = along / np.linalg.norm(along, axis=1)[:, None]
@@ -91,70 +93,3 @@ def _along(face, loop, straight, i):
     if sum(1 for _ in straight) > 1:
         return (GeomType.OTHER,)
     return Prism([loop], face.place, 0.0, 1.0)._side(loop, [[(0.0, 0.0), (0.0, 1.0)]], run)
-
-
-def lofted(sections, ruled=False):
-    """between two flat faces with the same corners in the same order"""
-    if len(sections) != 2:
-        raise Unsupported('a loft through more than two sketches')
-    low, high = sections
-    to = low.place.inverse() * high.place
-    if len(low.loops) != 1 or len(high.loops) != 1 or not to.still or abs(to.at[2]) < 1e-6:
-        raise Unsupported('a loft between sketches with holes, or turned against each other')
-    one, two = low.loops[0], high.loops[0].changed(((1, 0), (0, 1)), np.array(to.at[:2]))
-    if len(one.runs) != len(two.runs) or any(a[0] is not b[0] and a[0][0] != b[0][0] for a, b in zip(one.runs, two.runs)):
-        raise Unsupported('a loft between different shapes')
-    if any(source is not LINE and not is_arc(source) for source, _, _ in one.runs):
-        raise Unsupported('a loft between free curves')
-    middle = np.abs(_mean(one) - _mean(two)).max()
-    if middle > 1e-6:
-        raise Unsupported('a loft between sketches that are not above each other')
-    parts = [], []
-    for (a, first, last), (b, start, end) in zip(one.runs, two.runs):
-        pieces = one.piece(first, last), two.piece(start, end)
-        count = max(len(piece) for piece in pieces)
-        for out, source, piece in zip(parts, (a, b), pieces):
-            if len(piece) != count:
-                t = np.linspace(0, 1, count)
-                angles = np.unwrap(np.arctan2(piece[:, 1] - source[2], piece[:, 0] - source[1]))
-                angle = np.interp(t, np.linspace(0, 1, len(piece)), angles)
-                piece = np.stack([source[1] + source[3] * np.cos(angle), source[2] + source[3] * np.sin(angle)], 1)
-            out.append((source, piece))
-        ways = [piece[1] - piece[0] for piece in pieces]
-        if ways[0] @ ways[1] < 0.99 * hypot(*ways[0]) * hypot(*ways[1]) and a is LINE:
-            raise Unsupported('a loft that twists')
-    one, two = Loop.join(parts[0]), Loop.join(parts[1])
-    count = len(one.points)
-    height = to.at[2]
-    points = np.concatenate([np.column_stack([one.points, np.zeros(count)]), np.column_stack([two.points, np.full(count, height)])])
-    sides = _grid(0, count, 2)
-    start = number(len(one.runs) + 2, lambda i: _lofted_side(low.place, one, two, height, i))
-    on = np.repeat(np.repeat(np.arange(len(one.runs)), [last - first for _, first, last in one.runs]), 2) + start
-    bottom, top = (np.asarray(triangulate([loop.points]), 'i8') for loop in (one, two))
-    triangles = np.concatenate([sides, bottom[:, ::-1], top + count])
-    faces = np.concatenate([on, np.full(len(bottom), start + len(one.runs)), np.full(len(top), start + len(one.runs) + 1)])
-    if height < 0:
-        triangles = triangles[:, ::-1]
-    return Part(solid=solid_of(points @ np.array(low.place.rows).T + low.place.at, triangles, faces))
-
-
-def _mean(loop):
-    return (loop.points.min(0) + loop.points.max(0)) / 2
-
-
-def _lofted_side(place, one, two, height, i):
-    up = place.z_axis.direction * (1 if height > 0 else -1)
-    if i >= len(one.runs):
-        top = i > len(one.runs)
-        return GeomType.PLANE, place.point((0, 0, height if top else 0)), up if top else -up, None, place.x_axis.direction
-    (source, first, last), (other, start, _) = one.runs[i], two.runs[i]
-    a, b, c = (Vector(*one.points[first], 0), Vector(*one.points[last % len(one.points)], 0), Vector(*two.points[start], height))
-    if source is LINE:
-        d = Vector(*two.points[two.runs[i][2] % len(two.points)], height)
-        normal = (b - a).cross(c - a).normalized() * (1 if height > 0 else -1)
-        if abs((d - a).dot(normal)) < 1e-6:
-            return GeomType.PLANE, place.point(a), place.turn(normal), None, None
-    elif hypot(source[1] - other[1], source[2] - other[2]) < 1e-9 and abs(source[3] - other[3]) > 1e-9:
-        opens = (other[3] - source[3]) / height
-        return GeomType.CONE, place.point((source[1], source[2], -source[3] / opens)), place.z_axis.direction, opens
-    return (GeomType.OTHER,)

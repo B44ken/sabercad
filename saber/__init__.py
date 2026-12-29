@@ -35,7 +35,9 @@ def show(part, title, place=None):
 
 
 def _say(kind, problem):
-    why = f'not supported: {problem}' if kind.__name__ == 'Unsupported' else (
+    if kind is NameError:  # most likely a name of build123d that is not here
+        problem = problem.name
+    why = f'not supported: {problem}' if kind.__name__ in ('Unsupported', 'NameError') else (
         f'after an error, in the model or in saber: {kind.__name__}: {problem}')
     print(f'saber: falling back to build123d, {why}', file=sys.stderr, flush=True)
 

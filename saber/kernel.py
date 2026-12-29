@@ -1,14 +1,13 @@
 """solids: triangles in manifold3d, and for every triangle the number of the exact surface it lies on.
 an extruded sketch stays a recipe (Prism) until its triangles are needed, so that fillets and chamfers only change the recipe"""
 from bisect import bisect_right
-from functools import lru_cache
-from math import atan2, ceil, cos, hypot, pi, radians, sin, sqrt, tan
+from math import atan2, ceil, cos, hypot, pi, radians, sin, tan
 
 import numpy as np
 from manifold3d import Error, Manifold, Mesh64, OpType, triangulate
 
 from .curves import Edge, ShapeList, Vertex, Wire, steps
-from .flat import LINE, Face, Loop, Sketch, Traced, check_moved, is_arc, loop_edge, loose_ring, round_corners
+from .flat import LINE, Face, Loop, Sketch, Traced, check_moved, is_arc, loop_edge, loose_ring
 from .space import Axis, BoundBox, GeomType, Known, Location, Plane, Unsupported, Vector
 
 BEYOND = 0.01  # how far cutters for fillets and chamfers reach out of the material
@@ -579,15 +578,6 @@ class BodyFace(Known):
 
     wire = lambda self: self.wires().wire()
 
-    def bounding_box(self):
-        if not self.is_planar:
-            raise Unsupported('the box around a round face')
-        return Wire(self._edges, owner=self).bounding_box()
-
-    def position_at(self, u, v):
-        if self.geom_type != GeomType.CYLINDER or self.surface.x is None or (u, v) != (0.5, 0.5) or len(self._edges) != 2:
-            raise Unsupported('a place on a face')
-        return self.center()
 
     def label(self):
         """a point to hang a label or dimension on: the center, or another one like it if that is not certain"""
@@ -968,13 +958,6 @@ class Compound(Known):
         others = [body.fused().solid for body in _listed(other)]
         return Part(solid=Manifold.batch_boolean([self.fused().solid, *others], OpType.Intersect))
 
-    def mirror(self, plane=Plane.XZ):
-        z = np.array([*plane.z_dir])
-        turn = np.eye(3) - 2 * np.outer(z, z)
-        move = np.array([*plane.origin]) - turn @ [*plane.origin]
-        parts = [Part(solid=body.solid.transform(np.column_stack([turn, move]))) for body in self.bodies()]
-        return parts[0] if self.parts is None else Compound(parts)
-
     # what it is made of
 
     def _known(self):
@@ -1031,20 +1014,6 @@ class Compound(Known):
         if not len(boxes):
             raise ValueError('nothing has no box around it')
         return BoundBox(boxes[:, :3].min(0), boxes[:, 3:].max(0))
-
-    def center(self, center_of=None):
-        if center_of is not None and center_of.name == 'BOUNDING_BOX':
-            return self.bounding_box().center()
-        if center_of is not None:
-            raise Unsupported('center(center_of) of a solid')
-        whole, middle = 0.0, np.zeros(3)
-        for body in self.bodies():
-            mesh = body.solid.to_mesh64()
-            corners = mesh.vert_properties[:, :3][mesh.tri_verts.astype('i8')]
-            size = np.einsum('ij,ij->i', corners[:, 0], np.cross(corners[:, 1], corners[:, 2]))
-            whole += size.sum()
-            middle += size @ corners.sum(1) / 4
-        return Vector(middle / whole)
 
     def triangles(self):
         """corners, and three numbers of them for each triangle"""
