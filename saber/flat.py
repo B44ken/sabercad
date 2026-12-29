@@ -70,16 +70,29 @@ class Loop:
 def prism(loops, x):
     """a solid from z = -1 to 0. `x`: of its flat ends, see Surface"""
     points = np.concatenate([loop.points for loop in loops])
-    count, flat = len(points), np.asarray(triangulate([loop.points for loop in loops]), 'i8')
+    levels = [np.column_stack([points, np.full(len(points), z)]) for z in (-1.0, 0.0)]
     cap = number(2, lambda i: (GeomType.PLANE, (0, 0, i - 1), (0, 0, 2 * i - 1), None, True, x))
-    triangles, faces, base = [flat[:, ::-1], flat + count], [np.full(len(flat), cap), np.full(len(flat), cap + 1)], 0
-    for loop in loops:
+    return layered(levels, loops, [number(len(loop.runs), lambda i, loop=loop: wall(loop, i)) for loop in loops], cap)
+
+
+def layered(levels, loops, sides, cap):
+    """a solid from the same loops at different levels, from the lowest up, each as the points of all loops. `sides`: for each loop
+    the number of the surface of its first run, `cap` the one of the lower end, the upper one is next"""
+    count, points = len(levels[0]), np.concatenate(levels)
+    triangles, faces, base = [], [], 0
+    for loop, start in zip(loops, sides):
         ring = np.array([*range(base, base + len(loop.points)), base])
-        triangles.append(grid(np.stack([ring, ring + count])))
-        start = number(len(loop.runs), lambda i, loop=loop: wall(loop, i))
-        faces.append(np.repeat(np.arange(start, start + len(loop.runs)), [2 * (last - first) for _, first, last in loop.runs]))
+        triangles.append(grid(ring + count * np.arange(len(levels))[:, None]))
+        faces.append(np.tile(np.repeat(np.arange(start, start + len(loop.runs)), [2 * (last - first) for _, first, last in loop.runs]), len(levels) - 1))
         base += len(loop.points)
-    points = np.concatenate([np.column_stack([points, np.full(count, z)]) for z in (-1.0, 0.0)])
+    for end, level in enumerate((levels[0], levels[-1])):
+        ring = level[:len(loops[0].points)]
+        across = np.cross(ring, np.roll(ring, -1, 0)).sum(0)
+        axis = np.abs(across).argmax()  # looked at along the axis that it faces most
+        x, y = ((axis + 1) % 3, (axis + 2) % 3)[::1 if across[axis] > 0 else -1]
+        flat = np.asarray(triangulate(np.split(level[:, [x, y]], np.cumsum([len(loop.points) for loop in loops])[:-1])), 'i8')
+        triangles.append(flat + count * (len(levels) - 1) if end else flat[:, ::-1])
+        faces.append(np.full(len(flat), cap + end))
     return solid_of(points, np.concatenate(triangles), np.concatenate(faces))
 
 
@@ -256,6 +269,57 @@ def strips(parts, by, closed, sharp=False):
     return [loop if loop.area() > 0 else loop.reversed() for loop in out]
 
 
+def drafted(loop, by):
+    """a loop with every line and arc moved to the right by `by`, and as many points as before: arcs and lines that meet are cut
+    or go on until they meet again"""
+    parts = [(source, loop.points[np.arange(first, last + 1) % len(loop.points)]) for source, first, last in loop.runs]
+    ways, corners, runs, points = [_ends_of(*part) for part in parts], [], [], []
+    for i, (source, own) in enumerate(parts):
+        if source is not LINE and not is_arc(source):
+            raise Unsupported('a taper of a free curve')
+        one, two = ways[i - 1][1], ways[i][0]
+        corner = own[0] + _right(two) * by
+        if one @ two < 1 - 1e-9:
+            for _ in range(20):  # closer to both, by the distance and way out of each
+                off, out = zip(*(_off(part, at, way, corner, by) for part, at, way in ((parts[i - 1], -1, one), (parts[i], 0, two))))
+                if abs(np.linalg.det(out)) < 1e-3:
+                    raise Unsupported('a taper of a very sharp corner')
+                corner = corner - np.linalg.solve(out, off)
+        corners.append(corner)
+    for i, (source, own) in enumerate(parts):
+        a, b, t = corners[i], corners[(i + 1) % len(corners)], np.linspace(0, 1, len(own))[:, None]
+        if source is LINE:
+            ring = a + (b - a) * t
+            if (b - a) @ ways[i][0] <= 0:
+                raise Unsupported('a taper that swallows a side')
+        else:
+            middle = np.array(source[1:3])
+            around = np.unwrap(np.arctan2(*(own - middle).T[::-1]))
+            turn = 1 if around[-1] > around[0] else -1
+            radius = source[3] + by * turn
+            start, end = (np.arctan2(*(at - middle)[::-1]) for at in (a, b))
+            start, end = (angle + 2 * pi * round((near - angle) / (2 * pi)) for angle, near in ((start, around[0]), (end, around[-1])))
+            if radius <= 1e-6 or (end - start) * turn <= 0:
+                raise Unsupported('a taper that swallows an arc')
+            angle = start + (end - start) * t[:, 0]
+            source = *source[:3], radius
+            ring = middle + radius * np.stack([np.cos(angle), np.sin(angle)], 1)
+        points.append(ring[:-1])
+        runs.append((source, *loop.runs[i][1:]))
+    return Loop(np.concatenate(points), runs)
+
+
+def _off(part, at, way, point, by):
+    """how far a point is from a line or arc that was moved by `by`, and the way out"""
+    source, points = part
+    if source is LINE:
+        out = _right(way)
+        return (point - points[at]) @ out - by, out
+    away = point - source[1:3]
+    turn = 1 if (points[at] - source[1:3]) @ _right(way) > 0 else -1
+    return np.linalg.norm(away) - source[3] - by * turn, away / np.linalg.norm(away)
+
+
 def _right(way):
     return np.array([way[1], -way[0]])
 
@@ -337,7 +401,7 @@ def grown(sketch, by, sharp=False):
             pieces = [prism([strip], (1, 0, 0)) for strip in strips(parts, by, True, sharp)]
             if loop is loops[0]:
                 made = Manifold.batch_boolean([made, *pieces], OpType.Add if by > 0 else OpType.Subtract)
-                if len(made.decompose()) != 1:
+                if sum(piece.volume() > 1e-6 for piece in made.decompose()) != 1:
                     raise Unsupported('an offset that leaves nothing, or more than one piece')
             else:
                 hole = Manifold.batch_boolean([prism([loop.reversed()], (1, 0, 0)), *pieces], OpType.Subtract if by > 0 else OpType.Add)

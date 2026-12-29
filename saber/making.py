@@ -1,11 +1,11 @@
 """solids from scratch: boxes, balls, and sketches that are extruded or revolved"""
-from math import cos, pi, radians, sin
+from math import cos, pi, radians, sin, tan
 
 import numpy as np
-from manifold3d import triangulate
+from manifold3d import CrossSection, FillRule, triangulate
 
 from .curves import steps
-from .flat import LINE, Loop, Sketch, circle, grid, is_arc, outlines, positive, rectangle_loop
+from .flat import LINE, Loop, Sketch, circle, drafted, grid, is_arc, layered, outlines, positive, rectangle_loop
 from .kernel import Part, number, solid_of
 from .space import GeomType, Location, Plane, Unsupported, Vector
 
@@ -38,7 +38,7 @@ def sphere(radius):
     return revolved([Loop.join([(('arc', 0.0, 0.0, float(radius)), points), (LINE, points[[-1, 0]])])], Location(), around=2 * count)
 
 
-def extruded(sketch, amount, both=False, way=None):
+def extruded(sketch, amount, both=False, way=None, taper=0):
     """a sketch along its normal, or along `way`"""
     if way is None:
         sketch.normal()
@@ -49,9 +49,38 @@ def extruded(sketch, amount, both=False, way=None):
         amount = amount if along > 0 else -amount
     if abs(amount) < 1e-9:
         raise ValueError('extruding by nothing')
+    if taper:
+        parts = [tapered(sketch, face, by, taper) for face in sketch.faces() for by in ((amount, -amount) if both else (amount,))]
+        return parts[0] + parts[1:]
     low, high = (-abs(amount), abs(amount)) if both else (min(0, amount), max(0, amount))
     stretch = Location.of(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, high - low)), (0.0, 0.0, high))
     return Part(solid=sketch.solid.transform((sketch.place * stretch).matrix()))
+
+
+def tapered(sketch, face, amount, taper):
+    """flat sides stay flat and round ones become cones. all of it gets smaller, so holes get wider"""
+    place, by, up = sketch.place, -tan(radians(taper)) * abs(amount), sketch.place.z_axis.direction
+    loops = outlines(face, place)
+    ends = [drafted(loop, by) for loop in loops]
+    area = sum(loop.area() for loop in ends)
+    if abs(CrossSection([loop.points for loop in ends], FillRule.Positive).area() - area) > 1e-6 * max(1, area):
+        raise Unsupported('a taper that runs into itself')
+    # where a line meets an arc at an angle, the edge between them is a bit curved
+    count = 1 if all(source is LINE for loop in loops for source, _, _ in loop.runs) else 8
+    levels = [np.column_stack([np.concatenate([drafted(loop, by * i / count).points for loop in loops]), np.full(sum(len(loop.points) for loop in loops), amount * i / count)])
+              for i in range(count + 1)]
+
+    def side(i, loop, end):
+        (source, first, last), (then, _, _) = loop.runs[i], end.runs[i]
+        if source is LINE:
+            a, b, c = (Vector(*at, z) for at, z in ((loop.points[first], 0), (loop.points[last % len(loop.points)], 0), (end.points[first], amount)))
+            out = (b - a).cross(c - a).normalized()
+            return GeomType.PLANE, place.point(a), place.turn(out if amount > 0 else -out)
+        opens = (then[3] - source[3]) / amount
+        return GeomType.CONE, place.point((*source[1:3], -source[3] / opens)), up, opens
+    cap = number(2, lambda i: (GeomType.PLANE, place.point((0, 0, amount * (i == (amount > 0)))), up if i else -up, None, True, place.x_axis.direction))
+    sides = [number(len(loop.runs), lambda i, own=own: side(i, *own)) for loop, *own in ((loop, loop, end) for loop, end in zip(loops, ends))]
+    return Part(solid=layered([place.points(level) for level in levels][::1 if amount > 0 else -1], loops, sides, cap))
 
 
 def revolved(loops, place, angle=360.0, around=None):

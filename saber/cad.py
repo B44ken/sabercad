@@ -315,10 +315,10 @@ def _give(thing, mode):
     return thing
 
 
-def extrude(to_extrude=None, amount=None, dir=None, *, both=False, clean=True, mode=Mode.ADD):
+def extrude(to_extrude=None, amount=None, dir=None, *, both=False, taper=0.0, clean=True, mode=Mode.ADD):
     if amount is None:
         raise Unsupported('extrude without an amount')
-    return _give(_together([making.extruded(sketch, amount, both, dir) for sketch in _sketches(to_extrude, 'extrude')]), mode)
+    return _give(_together([making.extruded(sketch, amount, both, dir, taper) for sketch in _sketches(to_extrude, 'extrude')]), mode)
 
 
 def revolve(profiles=None, axis=Axis.Z, revolution_arc=360.0, clean=True, mode=Mode.ADD):
