@@ -126,14 +126,13 @@ def picture(mesh, face_of, toward, size, cut=False, solid=False):
     return fine.resize(size, Image.Resampling.BOX).convert('RGBA')
 
 
-def thumb(mesh, face_of):
-    return picture(mesh, face_of, VIEWS['front right'], (512, 384), solid=closed(mesh))
+def thumb(mesh, face_of, solid):
+    return picture(mesh, face_of, VIEWS['front right'], (512, 384), solid=solid)
 
 
-def sheet(mesh, face_of):
+def sheet(mesh, face_of, solid):
     width, height = 560, 440
     out = Image.new('RGB', (width * 2, height * 2), 'white')
-    solid = closed(mesh)
     with ThreadPoolExecutor() as pool:  # made anew each time, so that it works after a fork
         views = pool.map(lambda view: picture(mesh, face_of, view[1], (width, height), 'cut' in view[0], solid), VIEWS.items())
         for index, (name, view) in enumerate(zip(VIEWS, views)):

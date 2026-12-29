@@ -34,7 +34,8 @@ def build(part, folder, quick):
 
     mesh, face_of = meshed(shape)
     warnings = []
-    if not closed(mesh):
+    solid = closed(mesh)
+    if not solid:
         warnings.append('the surface is not closed')
     if max(box.size) > BED:
         warnings.append('too big for the printer')
@@ -50,9 +51,9 @@ def build(part, folder, quick):
     write_stl(folder / 'part.stl', mesh.vertices, mesh.faces)
     (folder / 'topo.json').write_text(json.dumps(topology(shape, face_of)))
     shutil.copy(source, folder / 'part.py')
-    thumb(mesh, face_of).save(folder / 'thumb.png', compress_level=3)
+    thumb(mesh, face_of, solid).save(folder / 'thumb.png', compress_level=3)
     if not quick:
-        sheet(mesh, face_of).save(folder / 'sheet.png', compress_level=3)
+        sheet(mesh, face_of, solid).save(folder / 'sheet.png', compress_level=3)
     built = {'version': version, 'bodies': len(shape.solids()), 'volume': round(shape.volume), 'warnings': warnings}
     (folder / 'built.json').write_text(json.dumps(built))
 
