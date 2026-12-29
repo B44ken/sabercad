@@ -22,7 +22,9 @@ def edges_changed(body, edges, how, size):
         raise ValueError('a fillet or chamfer needs a size above 0')
     # like OCC, which skips seams, and edges where there is nothing to round
     edges = {id(edge): edge for edge in edges if not isinstance(edge, Seam)}.values()
-    edges = [own for own in (edge if edge.owner is body else _found(body, edge) for edge in edges) if not _smooth(own)]
+    edges = [edge for edge in edges if not _smooth(edge)]
+    if any(edge.owner is not body for edge in edges):
+        raise Unsupported('a fillet or chamfer of an edge of another shape')
     if not edges:
         raise ValueError('no edges to fillet or chamfer')
     corners = Corners(edges)
@@ -59,15 +61,6 @@ def corners_changed(sketch, corners, how, size):
     if len(edges) != len(wanted):
         raise Unsupported('a fillet or chamfer of a corner that is no longer there')
     return edges_changed(sketch, edges, how, size).transform(sketch.place.inverse().matrix())
-
-
-def _found(body, edge):
-    """the edge of `body` in the same place"""
-    middle, length = edge.center(), edge.length
-    for own in body.edges():
-        if not isinstance(own, Seam) and (own.spot(0.5) - middle).length < 1e-4 and abs(own.length - length) < 1e-3 + 1e-3 * length:
-            return own
-    raise Unsupported('a fillet or chamfer of an edge that is no longer there')
 
 
 def _again(body, edges):
@@ -452,7 +445,7 @@ class Sweep:
         if len(same) == 1:  # the material goes on behind this corner, up to where the next one is as deep
             ends = [exact, exact + along * 10 * self.size][::1 if at else -1]
             rows = self.place.points(np.concatenate([np.column_stack([end, y]) for end in ends])).reshape(2, -1, 3)
-            self.around[key] = _swept(rows, False, np.full((1, len(x)), number(1, lambda _: self._surface(0))), self.convex)
+            self.around[key] = swept_mesh(rows, False, np.full((1, len(x)), number(1, lambda _: self._surface(0))), self.convex)
         if len(same) < 2:
             return exact
         return up_to((BEYOND if flat else self.size) * (1 if slant > 0 else -1))
@@ -463,7 +456,7 @@ class Sweep:
         part = np.repeat(np.arange(len(self.parts)), np.diff([0, *self.parts]))
         # what steps out from the ends of the new surface belongs to it, that shows a hair where round faces are flat
         new = (np.arange(around) < self.slope) | (np.arange(around) == around - 1)
-        return _swept(self.rows, self.closed, np.where(new, start + part[:, None], start + len(self.chain)), self.convex)
+        return swept_mesh(self.rows, self.closed, np.where(new, start + part[:, None], start + len(self.chain)), self.convex)
 
     def _surface(self, i):
         """what the new surface is next to each edge, then the sides that end up in the air"""
@@ -486,7 +479,7 @@ class Sweep:
         return GeomType.PLANE, spot(a), along.cross(spot(b) - spot(a)).normalized()
 
 
-def _swept(rows, closed, faces, clockwise):
+def swept_mesh(rows, closed, faces, clockwise):
     """the mesh of the same ring of points at many places, as points, triangles and the surface of each. `faces`: the surface for each side of the ring, from row to row.
     `clockwise`: is the ring, seen against the way it goes"""
     around = rows.shape[1]
@@ -543,20 +536,11 @@ def _corner_cut(corners, key, size):
     for face in faces:
         beside = [edge for edge in edges if face in edge.on]
         place = Plane(corner, z_dir=face.out_at(corner)).location
-        if face.is_planar and len(beside) == 2:
-            one, two = (_path(edge, edge.on[0] is not face, place.inverse()) for edge in beside)
-            zero = np.zeros(2)
-            spots.append(place.point((*_meet(one.moved(size), two.moved(size), (one.left(zero) + two.left(zero)) * size), 0)))
-            continue
-        straight = [edge for edge in beside if edge.is_line]
-        if face.kind != GeomType.CYLINDER or len(beside) != 2 or len(straight) != 1:
+        if not face.is_planar or len(beside) != 2:
             raise Unsupported('a chamfer of all edges that meet in a corner')
-        # along the straight edge, and around the cylinder
-        out, away = face.out_at(corner), corners._leaving(straight[0], key)
-        into = out.cross(_tangent(straight[0])) * (1 if straight[0].on[0] is face else -1)
-        curve = Curve((0, -face.surface.radius * face._side), None, face.surface.radius)
-        a, b = _meet(curve, Curve((0, 0), None, size), np.array([1.0, 0.0])).tolist()
-        spots.append(corner + into * a + out * b + away * size)
+        one, two = (_path(edge, edge.on[0] is not face, place.inverse()) for edge in beside)
+        near = (one.left(np.zeros(2)) + two.left(np.zeros(2))) * size
+        spots.append(place.point((*_meet(one.moved(size), two.moved(size), near), 0)))
     center = sum(spots, Vector()) / 3
     points = np.array([[*(corner + (corner - center) * 0.05)], *([*(center + (spot - center) * 1.5)] for spot in spots)])
     sides = np.array([[1, 2, 3], [0, 2, 1], [0, 3, 2], [0, 1, 3]])
@@ -571,7 +555,12 @@ def _check(solid, corners, sweeps, full, size):
     spots = [np.array(sweep.witness).reshape(-1, 3) for sweep in sweeps]
     for sweep in sweeps:
         rows = sweep.rows if sweep.closed else sweep.rows[1:-1]
-        spots += [rows[:, at] for sure, at in zip(sweep.exact, (0, sweep.slope - 1)) if sure]
+        borders = [rows[:, at] for sure, at in zip(sweep.exact, (0, sweep.slope - 1)) if sure]
+        spots += borders
+        if not sweep.convex:  # what was added has its border in any case, also above the end of a wall
+            triangles = np.concatenate([face._points() for edge, _ in sweep.chain for face in edge.on]).reshape(-1, 3, 3)
+            if not _covered(np.concatenate([np.reshape(sweep.witness, (-1, 3)), *borders]), triangles):
+                raise Unsupported('a fillet or chamfer that is too large here')
     for key in full:  # near these the border is cut off by the other two
         spots = [own[np.linalg.norm(own - key, axis=1) > 3 * size] for own in spots]
     met = {key for edge in corners.chosen.values() for key in edge.keys()}
@@ -587,3 +576,16 @@ def _check(solid, corners, sweeps, full, size):
         # round faces are flat between the corners of their triangles, so what is not on a corner can be a little off
         if np.abs(points - spot).max(1).min() > 1e-5 + size * 1e-3:
             raise Unsupported('a fillet or chamfer that is too large here')
+
+
+def _covered(spots, triangles):
+    """is every spot in one of the triangles"""
+    a, b, c = np.moveaxis(triangles, 1, 0)
+    normal = np.cross(b - a, c - a)
+    normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-12)[:, None]
+    inside = np.abs(((spots[:, None] - a) * normal).sum(2)) < 1e-2
+    for one, two in ((a, b), (b, c), (c, a)):
+        way = np.cross(normal, two - one)
+        way /= np.maximum(np.linalg.norm(way, axis=1), 1e-12)[:, None]
+        inside &= ((spots[:, None] - one) * way).sum(2) > -1e-3
+    return inside.any(1).all()

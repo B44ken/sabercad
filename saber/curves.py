@@ -408,14 +408,12 @@ class Edge(Known):
         """points fine enough to print, both ends included. for the edge of a solid, those of its triangles"""
         if self.points is not None:
             return self.points
-        if self.is_line:
-            return np.array([[*point] for point in self.data])
-        if self.is_arc:
-            return self.at(np.linspace(0, 1, steps(self.radius, self.data[4] - self.data[3]) + 1))[0]
-        return self.at(self._cuts())[0]
+        return self.at(self.cuts())[0]
 
-    def _cuts(self):
-        """where a curve is cut into straight pieces: by how much it turns, and never very long ones"""
+    def cuts(self):
+        """where it is cut into straight pieces: a free curve by how much it turns, and never very long ones"""
+        if self.is_line or self.is_arc:
+            return np.linspace(0, 1, 2 if self.is_line else steps(self.radius, self.data[4] - self.data[3]) + 1)
         fine = np.linspace(0, 1, 64 * len(self.data[0]) + 1)
         points, along = self.at(fine)
         along /= np.linalg.norm(along, axis=1)[:, None]
