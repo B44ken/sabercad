@@ -445,7 +445,8 @@ class Sweep:
         if flat and not picked:  # where the new surface comes out must be on the outline of what is left
             self.witness += [[*self.place.point((*exact[own], y[own]))] for own, sure in zip((0, self.slope - 1), self.exact) if sure]
         if len(same) == 1:  # the material goes on behind this corner, up to where the next one is as deep
-            ends = [exact, exact + along * 10 * self.size][::1 if at else -1]
+            # it begins a little inside of the sweep: two that only touch can leave a gap without a width
+            ends = [exact - along * BEYOND, exact + along * 10 * self.size][::1 if at else -1]
             rows = self.place.points(np.concatenate([np.column_stack([end, y]) for end in ends])).reshape(2, -1, 3)
             self.around[key] = swept_mesh(rows, False, np.full((1, len(x)), number(1, lambda _: self._surface(0))), self.convex)
         if len(same) < 2:
