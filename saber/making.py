@@ -105,7 +105,7 @@ def revolved(groups, place, angle=360.0, around=None):
             if whole:
                 index = np.concatenate([index, index[:1]])
             squares = grid(index)[:, ::-1]
-            start = number(len(loop.runs), lambda i, loop=loop: _turned(loop, i, place))
+            start = number(len(loop.runs), lambda i, loop=loop: turned_surface(loop, i, place))
             run = np.repeat(np.arange(len(loop.runs)), [last - first for _, first, last in loop.runs])
             on = np.repeat(np.tile(start + run, len(index) - 1), 2)
             a, b, c = squares.T
@@ -142,7 +142,7 @@ def revolved(groups, place, angle=360.0, around=None):
     return bodies[0] if len(bodies) == 1 else bodies[0] + bodies[1:]
 
 
-def _turned(loop, i, place):
+def turned_surface(loop, i, place):
     """the surface that a run of a loop makes when it goes around"""
     source, first, last = loop.runs[i]
     up = place.z_axis.direction
