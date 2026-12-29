@@ -12,7 +12,7 @@ from .curves import new_in, Curve, Edge, ShapeList, Vertex, Wire
 from .flat import CENTERED, Sketch
 from .kernel import Compound, Face, Mistake, Part, Singles
 from .making import Solid
-from .space import (Align, AngularDirection, Axis, BoundBox, CenterOf, GeomType, Keep, Kind, Known, LengthMode, Location, Mode, Plane, Pos, Rot, Rotation, Select,
+from .space import (Align, Axis, BoundBox, CenterOf, GeomType, Keep, Kind, Known, Location, Mode, Plane, Pos, Rot, Rotation, Select,
                     SortBy, Transition, Unsupported, Vector)
 
 MM, CM, M, IN, FT, THOU = 1, 10, 1000, 25.4, 304.8, 0.0254
@@ -503,9 +503,9 @@ def export_stl(to_export, file_path, tolerance=0.001, angular_tolerance=0.1, asc
 
 
 __all__ = """
-    Align AngularDirection Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterArc CenterOf Circle Compound
+    Align Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterArc CenterOf Circle Compound
     Cone CounterBoreHole CounterSinkHole Curve Cylinder Edge Ellipse EllipticalCenterArc FT Face FilletPolyline FontStyle
-    GeomType GridLocations Helix Hole IN JernArc Keep Kind LengthMode Line Location Locations M MM Mode Part Plane PolarLine
+    GeomType GridLocations Helix Hole IN JernArc Keep Kind Line Location Locations M MM Mode Part Plane PolarLine
     PolarLocations Polygon Polyline Pos RadiusArc Rectangle RectangleRounded RegularPolygon Rot Rotation SagittaArc Select
     ShapeList Sketch SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU TangentArc Text TextAlign
     ThreePointArc Transition Vector Vertex Wire add chamfer edges export_stl extrude faces fillet loft make_face mirror

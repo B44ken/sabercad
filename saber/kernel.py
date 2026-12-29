@@ -58,6 +58,14 @@ class Surface:
             return (other.point - self.point).cross(self.way).length < 1e-6
         return close(self.point, other.point) and abs((self.wide or 0) - (other.wide or 0)) < 1e-6  # a ball or a ring
 
+    def nearest(self, point):
+        """on a plane or a cylinder"""
+        away = point - self.point
+        if self.kind == GeomType.PLANE:
+            return point - self.way * away.dot(self.way)
+        out = away - self.way * away.dot(self.way)
+        return point + out * (self.radius / out.length - 1)
+
 
 def surface(which):
     at = bisect_right(_starts, which) - 1

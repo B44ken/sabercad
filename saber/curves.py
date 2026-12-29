@@ -336,7 +336,12 @@ class Edge(Known):
         return self._keys
 
     def position_at(self, where):
-        return self.spot(where)
+        """on the two surfaces that meet here, and not on the flat triangles, which are a hair inside of a round one"""
+        point = self.spot(where)
+        for face in () if self.is_arc else self.on * 8:
+            if face.kind in (GeomType.PLANE, GeomType.CYLINDER):
+                point = face.surface.nearest(point)
+        return point
 
     def tangent_at(self, where=0.5):
         if isinstance(where, (tuple, list, Vector)):
