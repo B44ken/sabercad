@@ -114,7 +114,7 @@ def _again(body, edges):
     """what is left of the edges after others were rounded"""
     found = []
     for own in body.edges():
-        if not isinstance(own, Seam) and (own.is_line or own.geom_type == GeomType.CIRCLE):
+        if not isinstance(own, Seam):
             middle = own.spot(0.5)
             if any(edge.geom_type == own.geom_type and edge.holds(middle) for edge in edges):
                 found.append(own)
@@ -126,7 +126,7 @@ def _tangent(edge, at_end=False):
     if edge.is_line:
         return (edge.data[1] - edge.data[0]).normalized()
     if edge.geom_type != GeomType.CIRCLE:
-        raise Unsupported('a fillet or chamfer of a free curve')
+        return Vector(ways(edge.points)[-1 if at_end else 0])
     _, x, y, start, end = edge.data
     angle = end if at_end else start
     return (y * cos(angle) - x * sin(angle)).normalized()
@@ -136,11 +136,20 @@ def _bend(edge):
     """above 0 if the material is inside of the corner, 0 if one face goes on in the other"""
     if edge.bend is None:
         point = edge.ends()[0]
-        one, two = (face.out_at(point) for face in edge.on)
+        one, two = (_out(face, point, _tangent(edge)) for face in edge.on)
         edge.bend = one.cross(two).dot(_tangent(edge))
         if one.dot(two) < -0.999:
             raise Unsupported('a fillet or chamfer of a very sharp edge')
     return edge.bend
+
+
+def _out(face, point, along):
+    """the way out of a face at an end of an edge that goes along there"""
+    out = face.out_at(point)
+    if face.kind != GeomType.OTHER:
+        return out
+    # the triangles of a free face are a little off
+    return (out - along * out.dot(along)).normalized()
 
 
 def _smooth(edge):
@@ -241,7 +250,11 @@ class Corners:
                 if face.is_planar:
                     faces.setdefault(face, []).append(edge)
         between = [face for key, odd in apart.items() for face in self.star(key)[1] if face not in odd.on]
-        for face, edges in sorted(faces.items(), key=lambda item: (-between.count(item[0]), -len(item[1]))):
+
+        def order(item):
+            ends = [key for edge in item[1] for key in edge.keys()]
+            return -between.count(item[0]), len(set(ends)) - len(ends), -len(ends)  # first where they follow each other
+        for face, edges in sorted(faces.items(), key=order):
             for edge in edges:
                 if edge not in left:
                     continue
@@ -271,8 +284,8 @@ def _alike(one, two, face):
         wall = edge.on[edge.on[0] is face]
         if edge.is_line and not wall.is_planar:
             return False
-        angles.append((_bend(edge), wall.out_at(edge.ends()[0]).dot(face.surface.way)))
-    return max(abs(a - b) for a, b in zip(*angles)) < 1e-6
+        angles.append((_bend(edge), _out(wall, edge.ends()[0], _tangent(edge)).dot(face.surface.way)))
+    return max(abs(a - b) for a, b in zip(*angles)) < 1e-4
 
 
 class Curve:
@@ -312,6 +325,55 @@ class Curve:
         if self.radius is None:
             return point + self.at * (self.far - point @ self.at)
         return self.at + (point - self.at) * (self.radius / np.linalg.norm(point - self.at))
+
+
+def ways(points):
+    """the direction of a curve at each of the points on it, that of the circle through the one before and the one after"""
+    points = np.asarray(points)
+    if len(points) < 3:
+        return np.repeat((points[1:] - points[:1]) / np.linalg.norm(points[1] - points[0]), 2, 0)
+    closed = np.abs(points[0] - points[-1]).max() < 1e-9
+    before = np.concatenate([points[-2:-1] if closed else points[2:3], points[:-1]]) - points
+    after = np.concatenate([points[1:], points[1:2] if closed else points[-3:-2]]) - points
+    way = after / (after ** 2).sum(1)[:, None] - before / (before ** 2).sum(1)[:, None]
+    return way / np.linalg.norm(way, axis=1)[:, None]
+
+
+class Free:
+    """a free curve in a plane, by points on it. close to one of its ends it is taken for a circle"""
+    radius = np.inf
+
+    def __init__(self, points):
+        self.points, self.ways = points, ways(points)
+        self.lefts = np.stack([-self.ways[:, 1], self.ways[:, 0]], 1)
+
+    def _nearest(self, point):
+        return np.linalg.norm(self.points - point, axis=1).argmin()
+
+    def left(self, point):
+        return self.lefts[self._nearest(point)]
+
+    def through(self, point):
+        at = self._nearest(point)
+        left, chord = self.lefts[at], self.points[at - 1 if at else 1] - self.points[at]
+        bend = 2 * (chord @ left) / (chord @ chord)
+        return Curve(left, point @ left) if abs(bend) < 1e-6 else Curve(point + left / bend, None, 1 / abs(bend), 1 if bend > 0 else -1)
+
+    def along(self, point, by):
+        return self.through(point).along(point, by)
+
+    def rows(self, x, low, high, size):
+        """the points moved to the left by each of `x`. those that are now behind an end stay there"""
+        inside = self.points[1:-1, None] + x[:, None] * self.lefts[1:-1, None]
+        way = self.ways[1:-1, None]
+        far = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(self.points, axis=0), axis=1))])
+        for end, sign, away in ((low, 1, far), (high, -1, far[-1] - far)):
+            behind = (((inside - end) * way).sum(2) * sign < 0) & (away[1:-1, None] < 4 * size)
+            inside = np.where(behind[..., None], end, inside)
+        moved = np.diff(np.concatenate([low[None], inside, high[None]]), axis=0)
+        if ((moved * (self.ways[:-1] + self.ways[1:])[:, None]).sum(2) < -1e-7).any():
+            raise Unsupported('a fillet or chamfer that is larger than the curve next to it')
+        return inside
 
 
 def _meet(one, two, near):
@@ -373,6 +435,8 @@ def _path(edge, turned, back):
         way = back.turn(_tangent(edge) * (-1 if turned else 1))
         at = np.array([-way.Y, way.X])
         return Curve(at, at @ [*back.point(edge.data[0])][:2])
+    if not edge.is_arc:
+        return Free(back.points(edge.points)[::-1 if turned else 1, :2])
     counterclockwise = (back.turn(edge.normal()).Z > 0) != turned
     return Curve([*back.point(edge.arc_center)][:2], None, edge.radius, 1 if counterclockwise else -1)
 
@@ -391,17 +455,23 @@ class Sweep:
         self.back = self.place.inverse()
         # across the edge, x goes to the left and y up
         flat = lambda vector: np.array([vector.dot(up.cross(along)), vector.dot(up)])
-        sides = []
+        sides, profiles = [], []
         for face, sign in zip(faces, (1, -1)):
-            own, out = face.surface, face.out_at(start)
+            own, out = face.surface, _out(face, start, along)
+            if face.kind == GeomType.OTHER and np.ptp([face.out_at(Vector(point)).dot(up) for point in edge.polyline()]) > 0.03:
+                raise Unsupported('a fillet or chamfer next to a face that turns')
             curve = Curve(flat(out), 0.0)
             if face.kind in (GeomType.SPHERE, GeomType.TORUS) or edge.is_line and face.kind == GeomType.CYLINDER:
                 # an edge can be on the flat of a triangle, a hair inside of a cylinder
                 middle = own.point - start if face.kind == GeomType.CYLINDER else out * -own.radius * face._side
                 curve = Curve(flat(middle), None, own.radius, -face._side)
-            if edge.is_line and not (face.is_planar or face.kind == GeomType.CYLINDER):
+            if edge.is_line and not (face.is_planar or face.kind in (GeomType.CYLINDER, GeomType.OTHER)):
                 raise Unsupported('a fillet or chamfer of this kind of edge')
-            sides.append((curve, flat(out.cross(along) * sign)))
+            into = flat(out.cross(along) * sign)
+            if face.kind == GeomType.OTHER and (edge.is_arc or edge.is_line):
+                curve, profile = self._across(face, edge, start, flat(out), flat, size)
+                profiles.append((len(sides), *profile))
+            sides.append((curve, into))
         self.exact = [curve.radius is None for curve, _ in sides]
         self.closed = chain[-1][0].keys()[not chain[-1][1]] == edge.keys()[turned]
         self.paths = [_path(edge, turned, self.back) for edge, turned in chain]
@@ -411,8 +481,37 @@ class Sweep:
         bent = (self.size_at < 2 - STRAIGHT) & (arcs | np.roll(arcs, 1))
         curved = bent.any() if self.closed else bent[1:].any() or arcs[0] or arcs[-1]
         self.section, self.slope, self.middle = _section(sides, self.convex, how, size, 4 if curved else 1)
+        for side, far, spots in profiles:  # is the free face there where the circle is that was taken for it
+            end = self.section[side and self.slope - 1]
+            if np.hypot(*(np.interp(np.linalg.norm(end), far, spots[:, axis]) - end[axis] for axis in (0, 1))) > 0.02:
+                raise Unsupported('a fillet or chamfer next to a face that bends too much')
         self.witness, self.around, self.patches = [], {}, []
         self.rows = self._rows()
+
+    @staticmethod
+    def _across(face, edge, start, out, flat, size):
+        """a free face that was extruded along the edge or turned with it, across the edge. as far as `size` it is taken for a circle. also
+        its points and how far they are"""
+        way = _tangent(edge) if edge.is_line else edge.normal()
+        if face.surface.way is None or face.surface.way.cross(way).length > 1e-6:
+            raise Unsupported('a fillet or chamfer next to a face that turns')
+        x, y = (np.array([flat(axis)[side] for axis in (Vector(1, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1))]) for side in (0, 1))
+        if edge.is_line:
+            away = face._points() - [*start]
+        else:
+            away = face._points() - [*edge.arc_center]
+            high = away @ [*way]
+            wide = np.sqrt(np.maximum((away ** 2).sum(1) - high ** 2, 0)) - edge.radius
+            away = np.outer(wide, [*(start - edge.arc_center).normalized()]) + np.outer(high, [*way])
+        spots = np.unique(np.stack([away @ x, away @ y], 1).round(5), axis=0)
+        far = np.linalg.norm(spots, axis=1)
+        spots, far = spots[np.argsort(far)], np.sort(far)
+        profile, half = (far, spots), max(1, np.abs(far - size / 2).argmin())
+        spots = spots[[0, half, max(half + 1, np.abs(far - size).argmin())] if len(spots) > half + 1 else [0, half]]
+        curve = Free(spots - spots[0]).through(np.zeros(2))
+        if curve.left(np.zeros(2)) @ out > 0:
+            return curve, profile
+        return (Curve(-curve.at, 0.0) if curve.radius is None else Curve(curve.at, None, curve.radius, -curve.turn)), profile
 
     def _route(self):
         """where the chain goes: the points of each edge, and the way to its left before and after each corner"""
@@ -458,6 +557,9 @@ class Sweep:
             rows.append(low[None])
             if path.radius is None:
                 short = (high - low) @ np.array([path.at[1], -path.at[0]]) < 1e-7
+            elif isinstance(path, Free):
+                short = np.zeros(1, bool)
+                rows.append(path.rows(x, low, high, self.size))
             else:
                 # points of the arc that are now behind a corner stay in the corner
                 size, middle = path.moved(x).radius, path.at
@@ -539,6 +641,8 @@ class Sweep:
         if i >= len(self.chain):
             return GeomType.OTHER, Vector(), Vector(0, 0, 1), object()
         path, (a, b) = self.paths[i], self.section[[0, self.slope - 1]]
+        if isinstance(path, Free):
+            return GeomType.OTHER, Vector(), Vector(0, 0, 1), object()
         if path.radius is not None:
             source, spots = LINE, np.array([a, b])
             if self.middle is not None:

@@ -135,8 +135,14 @@ class Face(Known):
         own = self.surface
         if self.is_planar:
             return own.way
-        if self.kind == GeomType.OTHER:
-            raise Unsupported('a fillet or chamfer next to a free face')
+        if self.kind == GeomType.OTHER:  # between those of the triangles there
+            corners, at = self._points().reshape(-1, 3, 3), np.array([*point])
+            near = corners[np.abs(corners - at).max(2).min(1) < 1e-5]
+            ways = np.cross(near[:, 1] - near[:, 0], near[:, 2] - near[:, 0])
+            if not len(ways):
+                raise Unsupported('the way out of a free face')
+            ways = np.unique((ways / np.linalg.norm(ways, axis=1)[:, None]).round(6), axis=0)
+            return Vector(ways.sum(0)).normalized()
         if self._side is None:
             a, b, c = (Vector(corner) for corner in self._points()[:3])
             self._side = 1 if self._from_middle(a).dot((b - a).cross(c - a)) > 0 else -1
@@ -414,6 +420,8 @@ def _edge_between(one, two, points, closed):
 def _round_edge(one, two, points):
     """the middle, axis and radius if two surfaces meet in a circle"""
     round_ones = [face.surface for face in (one, two) if face.kind in (GeomType.CYLINDER, GeomType.CONE, GeomType.TORUS)]
+    turned = [face.surface for face in (one, two) if face.kind == GeomType.OTHER and face.surface.point]
+    round_ones = round_ones or turned  # something free that was revolved
     balls = [face.surface for face in (one, two) if face.kind == GeomType.SPHERE]
     flats = [face.surface for face in (one, two) if face.kind == GeomType.PLANE]
     if not round_ones and not (balls and flats):
