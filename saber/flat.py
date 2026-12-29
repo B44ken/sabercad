@@ -109,8 +109,12 @@ def outlines(face, place):
 
 
 def ring_loop(ring, back):
-    """edges that go around, as chain() gives them, as a Loop in the x and y that `back` leads to. those of a sketch lie on a
-    wall, which knows how they were drawn"""
+    return Loop.join(*ring_parts(ring, back))
+
+
+def ring_parts(ring, back):
+    """edges end to end, as chain() gives them, in the x and y that `back` leads to: as (source, points), and how each was drawn.
+    those of a sketch lie on a wall, which knows that"""
     parts, drawn = [], []
     for edge, turned in ring:
         points = back.points(edge.polyline())
@@ -130,7 +134,7 @@ def ring_loop(ring, back):
             way = wall.x if wall else None if edge.on else edge.data[1] - edge.data[0]
         parts.append((source, points[::-1, :2] if turned else points[:, :2]))
         drawn.append(way and np.array([*back.turn(way)][:2]))
-    return Loop.join(parts, drawn)
+    return parts, drawn
 
 
 FLIP = Location.of(((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0)), (0.0, 0.0, 0.0))
@@ -223,6 +227,123 @@ def sketches(things):
             raise Unsupported(f'a sketch from {type(thing).__name__}')
         out.append(thing)
     return out
+
+
+# strips along lines, which make an offset or a trace
+
+def strips(parts, by, closed, sharp=False):
+    """loops that cover what is up to `by` to the right of `parts` (to the left if below 0), which are (source, points) end to end.
+    `sharp`: go on straight around a corner instead of in an arc"""
+    ways = [_ends_of(*part) for part in parts]  # the direction at the start and end of each
+    pairs = [(i, (i + 1) % len(parts)) for i in range(len(parts) if closed else len(parts) - 1)]
+    turn = lambda a, b: a[0] * b[1] - a[1] * b[0]
+    for i, j in pairs:
+        smooth = 1e-6 if all(parts[k][0] is LINE or is_arc(parts[k][0]) for k in (i, j)) else 0.02  # of a curve it is a guess
+        if abs(turn(ways[i][1], ways[j][0])) < smooth and ways[i][1] @ ways[j][0] > 0:
+            ways[j][0] = ways[i][1]  # exactly the same point then
+    out = [loop for part, way in zip(parts, ways) for loop in _strip(*part, by, *way)]
+    for i, j in pairs:
+        one, two, corner = ways[i][1], ways[j][0], np.asarray(parts[j][1][0], float)
+        if one is two or turn(one, two) * by < 0:  # straight on, or the strips overlap
+            continue
+        a, b = corner + _right(one) * by, corner + _right(two) * by
+        if not sharp:
+            out.append(_pie(corner, a, b, by))
+        elif parts[i][0] is LINE and parts[j][0] is LINE and one @ two > -0.99:
+            out.append(Loop.polygon([corner, a, corner + _right(one + two) * by / (1 + one @ two), b]))
+        else:
+            raise Unsupported('a sharp corner between arcs, or a very sharp one')
+    return [loop if loop.area() > 0 else loop.reversed() for loop in out]
+
+
+def _right(way):
+    return np.array([way[1], -way[0]])
+
+
+def _ends_of(source, points):
+    points = np.asarray(points, float)
+    ways = points[1] - points[0], points[-1] - points[-2]
+    if is_arc(source):
+        out = [points[at] - source[1:3] for at in (0, -1)]
+        ways = [np.array([-y, x]) * (1 if x * way[1] - y * way[0] > 0 else -1) for (x, y), way in zip(out, ways)]
+    elif source is not LINE and len(points) > 2:
+        ways = 2 * ways[0] - (points[2] - points[1]), 2 * ways[1] - (points[-2] - points[-3])
+    return [way / np.linalg.norm(way) for way in ways]
+
+
+def _pie(corner, a, b, by):
+    """from the corner to a, around it to b, and back"""
+    start = atan2(*(a - corner)[::-1])
+    size = (atan2(*(b - corner)[::-1]) - start) % (2 * pi)
+    source, points = _arc(*corner, abs(by), start, size if by > 0 else size - 2 * pi)
+    points[0], points[-1] = a, b
+    return Loop.join([(LINE, [corner, a]), (source, points), (LINE, [b, corner])])
+
+
+def _strip(source, points, by, start, end):
+    points = np.asarray(points, float)
+    first, last = points[0] + _right(start) * by, points[-1] + _right(end) * by
+    far = 'curve', object()
+    if source is LINE:
+        other = np.array([first, last])
+        far = LINE
+    elif is_arc(source):
+        _, x, y, radius = source
+        out = points - source[1:3]
+        angle = np.unwrap(np.arctan2(out[:, 1], out[:, 0]))
+        radius += by if angle[-1] > angle[0] else -by
+        if radius < 1e-6:  # all the way to its middle
+            return [Loop.join([(source, points), (LINE, [points[-1], source[1:3]]), (LINE, [source[1:3], points[0]])])]
+        far, other = _arc(x, y, radius, angle[0], angle[-1] - angle[0])
+        other[0], other[-1] = first, last
+    else:
+        ahead = np.diff(points, axis=0)
+        ahead /= np.linalg.norm(ahead, axis=1)[:, None]
+        ways = np.concatenate([[start], ahead[1:] + ahead[:-1], [end]])
+        ways /= np.linalg.norm(ways, axis=1)[:, None]
+        other = points + np.stack([ways[:, 1], -ways[:, 0]], 1) * by
+        if (np.sum(np.diff(other, axis=0) * ahead, 1) <= 0).any():
+            raise Unsupported('an offset of a curve by more than its radius')
+    # in two halves, since one could close on itself
+    half, there = len(points) // 2, len(other) // 2
+    halves = [(points, other)] if np.abs(points[0] - points[-1]).max() > 1e-9 else [
+        (points[:half + 1], other[:there + 1]), (points[half:], other[there:])]
+    return [Loop.join([(source, near), (LINE, [near[-1], away[-1]]), (far, away[::-1]), (LINE, [away[0], near[0]])]) for near, away in halves]
+
+
+def wide(runs, by, back, sharp=False, round_ends=False):
+    """what is up to `by` away from lines, as a sketch on the ground that `back` leads to. `runs`: as chain() gives them"""
+    loops = []
+    for run in runs:
+        parts, _ = ring_parts(run, back)
+        ends = [np.asarray(points, float)[at] for (_, points), at in ((parts[0], 0), (parts[-1], -1))]
+        closed = np.abs(ends[0] - ends[1]).max() < 1e-5
+        loops += strips(parts, by, closed, sharp) + strips(parts, -by, closed, sharp)
+        if round_ends and not closed:
+            (start, _), (_, end) = _ends_of(*parts[0]), _ends_of(*parts[-1])
+            for corner, way in zip(ends, (-start, end)):
+                loops.append(_pie(corner, corner + _right(way) * by, corner - _right(way) * by, by))
+    return Sketch(Manifold.batch_boolean([prism([loop], None) for loop in loops], OpType.Add))
+
+
+def grown(sketch, by, sharp=False):
+    """a sketch with its outlines moved out by `by`, or in"""
+    out = []
+    for face in sketch.faces():
+        loops = outlines(face, sketch.place)
+        made = prism(loops[:1], (1, 0, 0))
+        for loop in loops:
+            parts = [(source, loop.points[np.arange(first, last + 1) % len(loop.points)]) for source, first, last in loop.runs]
+            pieces = [prism([strip], (1, 0, 0)) for strip in strips(parts, by, True, sharp)]
+            if loop is loops[0]:
+                made = Manifold.batch_boolean([made, *pieces], OpType.Add if by > 0 else OpType.Subtract)
+                if len(made.decompose()) != 1:
+                    raise Unsupported('an offset that leaves nothing, or more than one piece')
+            else:
+                hole = Manifold.batch_boolean([prism([loop.reversed()], (1, 0, 0)), *pieces], OpType.Subtract if by > 0 else OpType.Add)
+                made = made - hole
+        out.append(made)
+    return Sketch(Manifold.batch_boolean(out, OpType.Add), sketch.place, sketch.up)
 
 
 # the shapes there are

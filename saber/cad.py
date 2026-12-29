@@ -47,7 +47,7 @@ class LocationList(Known, list):
 
 def _flat(things):
     for thing in things:
-        if isinstance(thing, (list, tuple)) and not all(isinstance(value, (int, float, np.number)) for value in thing) or (
+        if isinstance(thing, (list, tuple)) and (not thing or not all(isinstance(value, (int, float, np.number)) for value in thing)) or (
                 hasattr(thing, '__next__')):
             yield from _flat(thing)
         else:
@@ -196,9 +196,9 @@ class BuildLine(Builder):
     def _combine(self, thing, mode):
         if mode == Mode.PRIVATE:
             return
-        if mode != Mode.ADD:
+        if mode not in (Mode.ADD, Mode.REPLACE):
             raise Unsupported('taking lines out of lines')
-        self._obj = Curve([self._obj, thing])
+        self._obj = Curve([self._obj, thing] if mode == Mode.ADD else [thing])
 
 
 def _laid_flat(sketch):
@@ -356,6 +356,35 @@ def make_face(edges=None, mode=Mode.ADD):
     return _give(face, mode)
 
 
+def trace(lines=None, line_width=1, mode=Mode.ADD):
+    builder = _builder()
+    lines = _things(lines)
+    if not lines and builder is not None:
+        lines, builder.pending_edges = builder.pending_edges, []
+    if not lines:
+        raise ValueError('No objects to trace')
+    return _give(flat.wide(curves.chain(Curve(lines).edges()), line_width / 2, Location(), sharp=True), mode)
+
+
+def offset(objects=None, amount=0, openings=None, kind=Kind.ARC, mode=Mode.REPLACE):
+    builder = _builder()
+    things = _things(objects) if objects is not None else [builder._obj] if builder is not None and builder._obj._some() else []
+    if not things or not amount:
+        raise ValueError('objects and an amount must be provided')
+    if all(isinstance(thing, (Edge, Wire)) for thing in things):
+        runs = curves.chain(Curve(things).edges())
+        if len(runs) > 1 or amount < 0:
+            raise Unsupported('an offset of lines like this')
+        made = flat.wide(runs, amount, Location(), kind != Kind.ARC, round_ends=True)
+        edges = made.faces().face().wires().wire().edges()  # there is only one if it has no hole
+        if not all(edge.is_line or edge.is_arc for edge in edges):
+            raise Unsupported('an offset of a free curve')
+        made = Curve([Edge(edge.geom_type, edge.data) for edge in edges])
+    else:
+        made = _together([flat.grown(sketch, amount, kind != Kind.ARC) for sketch in flat.sketches(things)])
+    return _give(made, mode)
+
+
 def add(objects, rotation=None, clean=True, mode=Mode.ADD):
     builder = _builder()
     if builder is None:
@@ -377,6 +406,8 @@ def _changed(objects, how, size):
     target = builder._obj if builder is not None else objects[0].owner if objects else None
     if target is None or not target._some():
         raise ValueError('nothing to fillet or chamfer')
+    if not objects:
+        return target
     if isinstance(target, Sketch):
         if not all(isinstance(corner, Vertex) for corner in objects):
             raise ValueError('a sketch takes corners')
@@ -438,5 +469,5 @@ Align Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterOf Circl
 CounterSinkHole Curve Cylinder Edge Ellipse FT Face GeomType GridLocations Hole IN Keep Kind Line Location Locations M MM Mode
 Part Plane PolarLocations Polygon Polyline Pos Rectangle RectangleRounded RegularPolygon Rot Rotation Select ShapeList
 Sketch SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU ThreePointArc Vector Vertex Wire add chamfer
-edges export_stl extrude faces fillet make_face mirror revolve solids sweep vertices wires
+edges export_stl extrude faces fillet make_face mirror offset revolve solids sweep trace vertices wires
 """.split()
