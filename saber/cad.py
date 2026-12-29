@@ -6,10 +6,11 @@ from math import cos, pi, radians, sin, sqrt, tan
 
 import numpy as np
 
-from . import curves, flat, kernel
+from . import curves, flat, hollow, kernel, making, rounds, sweeps
 from .curves import Curve, Edge, ShapeList, Vertex, Wire
 from .flat import CENTERED, Face, Sketch
-from .kernel import BodyFace, Compound, Part, Solid
+from .kernel import BodyFace, Compound, Part
+from .making import Solid
 from .space import (Align, Axis, BoundBox, CenterOf, GeomType, Keep, Kind, Known, Location, Mode, Plane, Pos, Rot, Rotation, Select,
                     SortBy, Unsupported, Vector)
 
@@ -299,28 +300,28 @@ def _recipe_box(made):
 
 
 def Box(length, width, height, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
-    return _solid_object(kernel.box(length, width, height), rotation, align, mode)
+    return _solid_object(making.box(length, width, height), rotation, align, mode)
 
 
 def Cylinder(radius, height, arc_size=360, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
-    return _solid_object(kernel.cylinder(radius, height, arc_size), rotation, align, mode)
+    return _solid_object(making.cylinder(radius, height, arc_size), rotation, align, mode)
 
 
 def Cone(bottom_radius, top_radius, height, arc_size=360, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
-    return _solid_object(kernel.cone(bottom_radius, top_radius, height, arc_size), rotation, align, mode)
+    return _solid_object(making.cone(bottom_radius, top_radius, height, arc_size), rotation, align, mode)
 
 
 def Sphere(radius, arc_size1=-90, arc_size2=90, arc_size3=360, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
     if (arc_size1, arc_size2, arc_size3) != (-90, 90, 360):
         raise Unsupported('a piece of a ball')
-    return _solid_object(kernel.sphere(radius), rotation, align, mode)
+    return _solid_object(making.sphere(radius), rotation, align, mode)
 
 
 def Torus(major_radius, minor_radius, minor_start_angle=0, minor_end_angle=360, major_angle=360, rotation=(0, 0, 0),
           align=MIDDLE, mode=Mode.ADD):
     if (minor_start_angle, minor_end_angle, major_angle) != (0, 360, 360):
         raise Unsupported('a piece of a torus')
-    return _solid_object(kernel.torus(major_radius, minor_radius), rotation, align, mode)
+    return _solid_object(making.torus(major_radius, minor_radius), rotation, align, mode)
 
 
 def _through():
@@ -338,7 +339,7 @@ def _no_point(point_angle):
 
 def _drill(radius, low, high):
     # build123d's starts on the other side, which is where the center of its face comes from
-    return kernel.cylinder(radius, high - low).moved(Location((0, 0, low), 180))
+    return making.cylinder(radius, high - low).moved(Location((0, 0, low), 180))
 
 
 def Hole(radius, depth=None, point_angle=None, mode=Mode.SUBTRACT):
@@ -352,7 +353,7 @@ def CounterBoreHole(radius, counter_bore_radius, counter_bore_depth, depth=None,
     depth = _through() if depth is None else depth
     if not 0 < radius < counter_bore_radius or not 0 < counter_bore_depth < depth:
         raise Unsupported('a counter bore that is smaller or deeper than its hole')
-    wide = kernel.cylinder(counter_bore_radius, counter_bore_depth + depth).moved(Location((0, 0, -counter_bore_depth)))
+    wide = making.cylinder(counter_bore_radius, counter_bore_depth + depth).moved(Location((0, 0, -counter_bore_depth)))
     return _publish(_drill(radius, -depth, 0) + wide, mode)
 
 
@@ -364,7 +365,7 @@ def CounterSinkHole(radius, counter_sink_radius, depth=None, counter_sink_angle=
     if not 0 < radius < counter_sink_radius or reach >= depth:
         raise Unsupported('a counter sink that is smaller or deeper than its hole')
     outline = [(0, -depth), (radius, -depth), (radius, -reach), (counter_sink_radius, 0), (counter_sink_radius, depth), (0, depth)]
-    return _publish(kernel.revolved([[flat.Loop.polygon(outline)]], Location((0, 0, 0), 180)), mode)
+    return _publish(making.revolved([[flat.Loop.polygon(outline)]], Location((0, 0, 0), 180)), mode)
 
 
 def _object(make):
@@ -426,20 +427,20 @@ def extrude(to_extrude=None, amount=None, dir=None, until=None, target=None, bot
         raise Unsupported('extrude(until)')
     if amount is None:
         raise ValueError('Either amount or until must be provided')
-    return _give(kernel.extruded(_faces(to_extrude, 'extrude'), amount, both, taper, dir), mode)
+    return _give(making.extruded(_faces(to_extrude, 'extrude'), amount, both, taper, dir), mode)
 
 
 def revolve(profiles=None, axis=Axis.Z, revolution_arc=360.0, clean=True, mode=Mode.ADD):
     if revolution_arc < 0:
         raise Unsupported('revolving backwards')
-    return _give(kernel.revolve_faces(_faces(profiles, 'revolve'), axis, revolution_arc % 360 or 360), mode)
+    return _give(making.revolve_faces(_faces(profiles, 'revolve'), axis, revolution_arc % 360 or 360), mode)
 
 
 def loft(sections=None, ruled=False, clean=True, mode=Mode.ADD):
     faces = _faces(sections, 'loft')
     if any(not isinstance(face, Face) for face in faces):
         raise Unsupported('a loft from the face of a solid')
-    return _give(kernel.lofted(faces, ruled), mode)
+    return _give(sweeps.lofted(faces, ruled), mode)
 
 
 def sweep(sections=None, path=None, *, clean=True, mode=Mode.ADD):
@@ -453,7 +454,7 @@ def sweep(sections=None, path=None, *, clean=True, mode=Mode.ADD):
     elif isinstance(path, Curve) or not isinstance(path, Wire):
         path = Wire(Curve(path if isinstance(path, (list, tuple)) else [path])._edges)
     faces = _faces(sections, 'sweep')
-    return _give(BuildPart._together([kernel.swept(face, path) for face in faces]), mode)
+    return _give(BuildPart._together([sweeps.swept(face, path) for face in faces]), mode)
 
 
 def make_face(edges=None, mode=Mode.ADD):
@@ -510,7 +511,7 @@ def _changed(objects, end):
     if isinstance(target, Compound):
         if not all(isinstance(edge, Edge) for edge in objects):
             raise ValueError('a solid takes edges')
-        changed = kernel.edges_changed(target, objects, end)
+        changed = rounds.edges_changed(target, objects, end)
     elif isinstance(target, (Sketch, Face)):
         if not all(isinstance(corner, Vertex) for corner in objects):
             raise ValueError('a sketch takes corners')
@@ -570,7 +571,7 @@ def offset(objects=None, amount=0, openings=None, kind=Kind.ARC, mode=Mode.REPLA
         return _give(made, mode)
     if len(things) != 1 or not isinstance(things[0], Compound):
         raise Unsupported('offset of this')
-    return _give(kernel.shelled(things[0], amount, _things(openings) if openings is not None else []), mode)
+    return _give(hollow.shelled(things[0], amount, _things(openings) if openings is not None else []), mode)
 
 
 def split(objects=None, bisect_by=Plane.XZ, keep=Keep.TOP, mode=Mode.REPLACE):
@@ -578,7 +579,7 @@ def split(objects=None, bisect_by=Plane.XZ, keep=Keep.TOP, mode=Mode.REPLACE):
     if keep not in (Keep.TOP, Keep.BOTTOM) or not isinstance(bisect_by, Plane) or not all(isinstance(thing, Compound) for thing in things):
         raise Unsupported('split like this')
     sign = 1 if keep == Keep.TOP else -1
-    return _give(BuildPart._together([kernel.halved(thing, bisect_by, sign) for thing in things]), mode)
+    return _give(BuildPart._together([hollow.halved(thing, bisect_by, sign) for thing in things]), mode)
 
 
 def _context_pick(what):
