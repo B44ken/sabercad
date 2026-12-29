@@ -181,12 +181,12 @@ def Disc(radius: float | None = None, *, r: float | None = None, diameter: float
          d: float | None = None) -> Shape: ...
 
 
-def Rectangle(width: float, height: float, *, r: float = 0) -> Shape:
-    """r rounds the corners, and the size stays width by height."""
+def Rectangle(width: float, height: float) -> Shape:
+    """With round corners: soften(Rectangle(60, 40), 5)."""
     ...
 
 
-def Square(size: float, *, r: float = 0) -> Shape: ...
+def Square(size: float) -> Shape: ...
 
 
 @overload
@@ -247,8 +247,9 @@ def shrink(shape: Shape, by: float) -> Shape:
     ...
 
 
-def soften(solid: Shape, by: float) -> Shape:
-    """Rounds every sharp outward edge, and bevels those on the bed. Where by doesn't fit it takes less.
+def soften(shape: Shape, by: float) -> Shape:
+    """Rounds the outward corners of a flat, or every sharp outward edge of a solid, and bevels those on the bed.
+    The size stays. Where by doesn't fit it takes less.
     What must stay sharp is added or cut afterwards: soften(body, 2) - holes."""
     ...
 
