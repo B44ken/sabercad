@@ -19,6 +19,8 @@ SLACK = 0.01  # how far a border can be from where it should be, as round faces 
 SMOOTH = 0.1  # OCC goes on over an edge or a corner that turns less than this
 SQUARE = 0.35  # the dot product of two walls up to which OCC cuts a corner with a triangle, about 20 degrees off square
 
+_made = {}  # a model that builds the same part several times has the same work done once. gone when the model is done
+
 
 class TooLarge(Unsupported):
     """there is no place for a fillet or chamfer of that size"""
@@ -42,10 +44,16 @@ def edges_changed(body, edges, how, size):
         return edges_changed(joined, rest, how, size)
     if not edges:
         raise ValueError(f'nothing to {how}: ' + ('the faces there already go on smoothly' if asked else 'the selection is empty'))
-    try:
-        return _changed(body, edges, how, size)
-    except TooLarge:
-        return _fitted(body, edges, how, size)
+    faces, *mesh = body._known()
+    exact = lambda value: tuple(value) if isinstance(value, Vector) else value
+    key = (how, size, *((own.shape, own.tobytes()) for own in (*mesh, *(edge.polyline() for edge in edges))),
+           *(exact(getattr(face.surface, name)) for face in faces for name in face.surface.__slots__))
+    if key not in _made:
+        try:
+            _made[key] = _changed(body, edges, how, size)
+        except TooLarge:
+            _made[key] = _fitted(body, edges, how, size)
+    return _made[key]
 
 
 def _fitted(body, edges, how, size):
