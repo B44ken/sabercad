@@ -155,11 +155,19 @@ class Face(Settable):
         own = self.surface
         if self.is_planar:
             return own.way
-        if self.kind == GeomType.OTHER:
-            raise Unsupported('a fillet or chamfer next to a free face')
+        if self.kind == GeomType.OTHER:  # between those of the triangles there
+            corners, at = self._points().reshape(-1, 3, 3), np.array([*point])
+            near = corners[np.abs(corners - at).max(2).min(1) < 1e-5]
+            ways = np.cross(near[:, 1] - near[:, 0], near[:, 2] - near[:, 0])
+            if not len(ways):
+                raise Unsupported('the way out of a free face')
+            ways = np.unique((ways / np.linalg.norm(ways, axis=1)[:, None]).round(6), axis=0)
+            return Vector(ways.sum(0)).normalized()
         if self._side is None:
-            a, b, c = (Vector(corner) for corner in self._points()[:3])
-            self._side = 1 if self._from_middle(a).dot((b - a).cross(c - a)) > 0 else -1
+            corners = self._points().reshape(-1, 3, 3)
+            ways = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+            largest = (ways ** 2).sum(1).argmax()
+            self._side = 1 if self._from_middle(Vector(corners[largest].mean(0))).dot(Vector(ways[largest])) > 0 else -1
         return self._from_middle(point) * self._side
 
     def _from_middle(self, point):
@@ -422,10 +430,11 @@ def _edge_between(one, two, points, closed):
     start = Vector(a) - middle
     x = (start - way * start.dot(way)).normalized() * radius
     y = way.cross(x)
-    if (Vector(points[1]) - middle).dot(y) < 0:
+    away = points - [*middle]
+    turn = np.unwrap(np.arctan2(away @ [*y], away @ [*x]))
+    if turn[-1] < 0:
         y = -y
-    last = Vector(b) - middle
-    end = 2 * pi if closed else atan2(last.dot(y), last.dot(x)) % (2 * pi)
+    end = 2 * pi if closed else float(abs(turn[-1]))
     edge = Edge(GeomType.CIRCLE, (middle, x, y, 0.0, end))
     edge.points = points
     return edge
@@ -434,6 +443,8 @@ def _edge_between(one, two, points, closed):
 def _round_edge(one, two, points):
     """the middle, axis and radius if two surfaces meet in a circle"""
     round_ones = [face.surface for face in (one, two) if face.kind in (GeomType.CYLINDER, GeomType.CONE, GeomType.TORUS)]
+    turned = [face.surface for face in (one, two) if face.kind == GeomType.OTHER and face.surface.point]
+    round_ones = round_ones or turned  # something free that was revolved
     balls = [face.surface for face in (one, two) if face.kind == GeomType.SPHERE]
     flats = [face.surface for face in (one, two) if face.kind == GeomType.PLANE]
     if not round_ones and not (balls and flats):
@@ -443,7 +454,8 @@ def _round_edge(one, two, points):
     along = away @ np.array([*way])
     radii = np.linalg.norm(away - along[:, None] * np.array([*way]), axis=1)
     radius = float(radii.max())  # the corners of the triangles are on the circle, what was cut later is a hair inside
-    if np.ptp(along) > 2e-3 or np.ptp(radii) > 0.005 * radius + 1e-5 or flats and way.cross(flats[0].way).length > 1e-6:
+    off = 0.02 if flats and not turned else 1e-5  # it ends a little off where it meets the flat of something else
+    if np.ptp(along) > 2e-3 or np.ptp(radii) > 0.005 * radius + off or flats and way.cross(flats[0].way).length > 1e-6:
         return None
     for surface in round_ones:
         if surface.kind == GeomType.CYLINDER and abs(surface.radius - radius) < 0.01 * radius:

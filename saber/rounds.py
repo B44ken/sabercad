@@ -1,19 +1,21 @@
 """fillets and chamfers. across an edge the two faces next to it are lines or arcs that meet in a corner, and a fillet is a circle
 that touches both. that section goes along the edge, and is taken away, or added in an inside corner. sketches have these too,
 their corners are the edges that go down"""
+import sys
 from math import atan2, ceil, cos, pi, sin
 
 import numpy as np
 from manifold3d import Manifold, OpType, triangulate
 
 from .curves import steps
-from .flat import LINE, Loop, grid
+from .flat import LINE, Loop, Sketch, grid
 from .kernel import Part, Seam, number, solid_of
 from .making import turned_surface
 from .space import GeomType, Location, Plane, Unsupported, Vector
 
 BEYOND = 0.01  # how far cutters reach out of the material
 STRAIGHT = 1e-6  # how much less than 1 the dot product of two directions is that count as the same
+SLACK = 0.01  # how far a border can be from where it should be, as round faces are flat between the corners of their triangles
 SMOOTH = 0.1  # OCC goes on over an edge or a corner that turns less than this
 SQUARE = 0.35  # the dot product of two walls up to which OCC cuts a corner with a triangle, about 20 degrees off square
 
@@ -21,28 +23,98 @@ SQUARE = 0.35  # the dot product of two walls up to which OCC cuts a corner with
 _made = {}  # a model that builds the same part several times has the same work done once. gone when the model is done
 
 
+class TooLarge(Unsupported):
+    """there is no place for a fillet or chamfer of that size"""
+
+
 def edges_changed(body, edges, how, size):
     """the manifold of `body` with a fillet or chamfer along its edges"""
     if size <= 0:
         raise ValueError('a fillet or chamfer needs a size above 0')
     # like OCC, which skips seams, and edges where there is nothing to round
-    edges = [edge for edge in dict.fromkeys(edges) if not isinstance(edge, Seam) and not _smooth(edge)]
+    asked, edges = edges, [edge for edge in dict.fromkeys(edges) if not isinstance(edge, Seam) and not _smooth(edge)]
     others = [edge for edge in edges if edge.owner is not body]
     if others:  # like those of something that was added to it since
         edges = [*(edge for edge in edges if edge.owner is body), *_again(body, others)]
     short = [edge for edge in edges if edge.length < min(0.02, size / 10)]
     if short:
         joined = _without(body, short)
-        return edges_changed(joined, _again(joined, [edge for edge in edges if edge not in short]), how, size)
+        rest = _again(joined, [edge for edge in edges if edge not in short])
+        if len(rest) > len(edges) - len(short):
+            raise TooLarge('a fillet or chamfer that swallows an edge')
+        return edges_changed(joined, rest, how, size)
     if not edges:
-        raise ValueError('no edges to fillet or chamfer')
+        raise ValueError(f'nothing to {how}: ' + ('the faces there already go on smoothly' if asked else 'the selection is empty'))
     faces, *mesh = body._known()
     exact = lambda value: tuple(value) if isinstance(value, Vector) else value
     key = (how, size, *((own.shape, own.tobytes()) for own in (*mesh, *(edge.polyline() for edge in edges))),
            *(exact(getattr(face.surface, name)) for face in faces for name in face.surface.__slots__))
     if key not in _made:
-        _made[key] = _changed(body, edges, how, size)
+        try:
+            _made[key] = _changed(body, edges, how, size)
+        except TooLarge:
+            _made[key] = _fitted(body, edges, how, size)
     return _made[key]
+
+
+def _fitted(body, edges, how, size):
+    """where the size doesn't fit, the largest that does. all edges that meet have the same"""
+    last, groups = Unsupported.last, []
+    for edge in edges:
+        own, keys = [edge], set(edge.keys())
+        for group in [group for group in groups if group[1] & keys]:
+            groups.remove(group)
+            own, keys = [*group[0], *own], keys | group[1]
+        groups.append((own, keys))
+    groups = [group for group, _ in groups]
+    sizes = [size] * len(groups)
+
+    def built(indices, share=1.0):
+        """these groups one after the other, None if they don't fit"""
+        done = body
+        for index in indices:
+            own = groups[index] if done is body else _again(done, groups[index])
+            try:
+                done = Part(solid=_changed(done, own, how, sizes[index] * share))
+            except Unsupported as problem:
+                if done is body and not isinstance(problem, TooLarge):
+                    raise
+                return None
+            except ValueError:  # none of them is left
+                return None
+        return done
+
+    def shrink(indices):
+        """makes all of these smaller, as much as needed"""
+        if built(indices, 0.1) is None:
+            if built(indices, 0.001) is None:
+                raise last
+            raise ValueError(f'{how}: {size:g} mm does not fit, not even a tenth of it. use a smaller size')
+        low, high = 0.1, 1.0
+        while high - low > 1e-4:
+            middle = (low + high) / 2
+            low, high = (low, middle) if built(indices, middle) is None else (middle, high)
+        for index in indices:
+            sizes[index] = low * sizes[index] - SLACK - low * sizes[index] * 1e-3  # as far as _check lets them overlap
+    for index in range(len(groups)):
+        if built([index]) is None:
+            shrink([index])
+    clusters = []
+    for index in range(len(groups)):
+        meeting = [own for own in clusters if any(built([other, index]) is None for other in own)]
+        clusters = [own for own in clusters if own not in meeting] + [[*sum(meeting, []), index]]
+    for own in clusters:
+        if built(own) is None:
+            shrink(own)
+    done = built(range(len(groups)))
+    if done is None:
+        raise last
+    Unsupported.last = None
+    what = 'corner' if isinstance(body, Sketch) else 'edge'
+    for own in sorted({round(own, 3) for own in sizes if own < size}):
+        count = sum(len(group) for group, other in zip(groups, sizes) if round(other, 3) == own)
+        print(f'saber: {how}: {count} {what}{"s" * (count > 1)} got {own:g} mm instead of {size:g}', file=sys.stderr, flush=True)
+    return done.solid
 
 
 def _changed(body, edges, how, size):
@@ -54,6 +126,8 @@ def _changed(body, edges, how, size):
         # where three edges meet, one goes first, and the others then go around it: that makes the ball in the corner
         first = corners.first(chains, full)
         rest = [edge for edge in corners.chosen if edge not in first]
+        if len(Corners(first).full()) >= len(full):
+            raise Unsupported('the order in which to fillet edges')
         done = Part(solid=edges_changed(body, first, how, size))
         return edges_changed(done, _again(done, rest), how, size)
     sweeps = [Sweep(corners, chain, up, how, size, apart) for chain, up in chains]
@@ -114,7 +188,7 @@ def _again(body, edges):
     """what is left of the edges after others were rounded"""
     found = []
     for own in body.edges():
-        if not isinstance(own, Seam) and (own.is_line or own.geom_type == GeomType.CIRCLE):
+        if not isinstance(own, Seam):
             middle = own.spot(0.5)
             if any(edge.geom_type == own.geom_type and edge.holds(middle) for edge in edges):
                 found.append(own)
@@ -126,7 +200,7 @@ def _tangent(edge, at_end=False):
     if edge.is_line:
         return (edge.data[1] - edge.data[0]).normalized()
     if edge.geom_type != GeomType.CIRCLE:
-        raise Unsupported('a fillet or chamfer of a free curve')
+        return Vector(ways(edge.points)[-1 if at_end else 0])
     _, x, y, start, end = edge.data
     angle = end if at_end else start
     return (y * cos(angle) - x * sin(angle)).normalized()
@@ -136,11 +210,20 @@ def _bend(edge):
     """above 0 if the material is inside of the corner, 0 if one face goes on in the other"""
     if edge.bend is None:
         point = edge.ends()[0]
-        one, two = (face.out_at(point) for face in edge.on)
+        one, two = (_out(face, point, _tangent(edge)) for face in edge.on)
         edge.bend = one.cross(two).dot(_tangent(edge))
         if one.dot(two) < -0.999:
             raise Unsupported('a fillet or chamfer of a very sharp edge')
     return edge.bend
+
+
+def _out(face, point, along):
+    """the way out of a face at an end of an edge that goes along there"""
+    out = face.out_at(point)
+    if face.kind != GeomType.OTHER:
+        return out
+    # the triangles of a free face are a little off
+    return (out - along * out.dot(along)).normalized()
 
 
 def _smooth(edge):
@@ -241,7 +324,11 @@ class Corners:
                 if face.is_planar:
                     faces.setdefault(face, []).append(edge)
         between = [face for key, odd in apart.items() for face in self.star(key)[1] if face not in odd.on]
-        for face, edges in sorted(faces.items(), key=lambda item: (-between.count(item[0]), -len(item[1]))):
+
+        def order(item):
+            ends = [key for edge in item[1] for key in edge.keys()]
+            return -between.count(item[0]), len(set(ends)) - len(ends), -len(ends)  # first where they follow each other
+        for face, edges in sorted(faces.items(), key=order):
             for edge in edges:
                 if edge not in left:
                     continue
@@ -271,8 +358,8 @@ def _alike(one, two, face):
         wall = edge.on[edge.on[0] is face]
         if edge.is_line and not wall.is_planar:
             return False
-        angles.append((_bend(edge), wall.out_at(edge.ends()[0]).dot(face.surface.way)))
-    return max(abs(a - b) for a, b in zip(*angles)) < 1e-6
+        angles.append((_bend(edge), _out(wall, edge.ends()[0], _tangent(edge)).dot(face.surface.way)))
+    return max(abs(a - b) for a, b in zip(*angles)) < 1e-4
 
 
 class Curve:
@@ -288,7 +375,7 @@ class Curve:
             return Curve(self.at, self.far + by)
         radius = self.radius - by * self.turn
         if np.min(radius) < -1e-3:  # as far as an edge can be off, that is on the flat of a round face
-            raise Unsupported('a fillet or chamfer that is larger than the curve next to it')
+            raise TooLarge('a fillet or chamfer that is larger than the curve next to it')
         return Curve(self.at, None, np.where(radius < 1e-3, 0.0, radius), self.turn)
 
     def left(self, point):
@@ -314,6 +401,55 @@ class Curve:
         return self.at + (point - self.at) * (self.radius / np.linalg.norm(point - self.at))
 
 
+def ways(points):
+    """the direction of a curve at each of the points on it, that of the circle through the one before and the one after"""
+    points = np.asarray(points)
+    if len(points) < 3:
+        return np.repeat((points[1:] - points[:1]) / np.linalg.norm(points[1] - points[0]), 2, 0)
+    closed = np.abs(points[0] - points[-1]).max() < 1e-9
+    before = np.concatenate([points[-2:-1] if closed else points[2:3], points[:-1]]) - points
+    after = np.concatenate([points[1:], points[1:2] if closed else points[-3:-2]]) - points
+    way = after / (after ** 2).sum(1)[:, None] - before / (before ** 2).sum(1)[:, None]
+    return way / np.linalg.norm(way, axis=1)[:, None]
+
+
+class Free:
+    """a free curve in a plane, by points on it. close to one of its ends it is taken for a circle"""
+    radius = np.inf
+
+    def __init__(self, points):
+        self.points, self.ways = points, ways(points)
+        self.lefts = np.stack([-self.ways[:, 1], self.ways[:, 0]], 1)
+
+    def _nearest(self, point):
+        return np.linalg.norm(self.points - point, axis=1).argmin()
+
+    def left(self, point):
+        return self.lefts[self._nearest(point)]
+
+    def through(self, point):
+        at = self._nearest(point)
+        left, chord = self.lefts[at], self.points[at - 1 if at else 1] - self.points[at]
+        bend = 2 * (chord @ left) / (chord @ chord)
+        return Curve(left, point @ left) if abs(bend) < 1e-6 else Curve(point + left / bend, None, 1 / abs(bend), 1 if bend > 0 else -1)
+
+    def along(self, point, by):
+        return self.through(point).along(point, by)
+
+    def rows(self, x, low, high, size):
+        """the points moved to the left by each of `x`. those that are now behind an end stay there"""
+        inside = self.points[1:-1, None] + x[:, None] * self.lefts[1:-1, None]
+        way = self.ways[1:-1, None]
+        far = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(self.points, axis=0), axis=1))])
+        for end, sign, away in ((low, 1, far), (high, -1, far[-1] - far)):
+            behind = (((inside - end) * way).sum(2) * sign < 0) & (away[1:-1, None] < 4 * size)
+            inside = np.where(behind[..., None], end, inside)
+        moved = np.diff(np.concatenate([low[None], inside, high[None]]), axis=0)
+        if ((moved * (self.ways[:-1] + self.ways[1:])[:, None]).sum(2) < -1e-7).any():
+            raise TooLarge('a fillet or chamfer that is larger than the curve next to it')
+        return inside
+
+
 def _meet(one, two, near):
     """where two curves cross, the places closest to `near`"""
     if one.radius is not None and two.radius is not None:  # two circles cross on a line
@@ -334,7 +470,7 @@ def _meet(one, two, near):
     else:
         half = two.radius ** 2 - (one.far - one.at @ two.at) ** 2
         if np.min(half) < -1e-6:
-            raise Unsupported('a fillet or chamfer that is too large for the curve next to it')
+            raise TooLarge('a fillet or chamfer that is too large for the curve next to it')
         middle = two.at @ along
         by = middle + np.sqrt(np.maximum(half, 0)) * np.where(near @ along < middle, -1, 1)
     return one.at * np.asarray(one.far)[..., None] + along * np.asarray(by)[..., None]
@@ -355,7 +491,7 @@ def _section(sides, convex, how, size, pieces):
         angle = start + np.linspace(0, turn, max(4, ceil(steps(size, turn) / 2)) + 1)
         slope = middle + size * np.stack([np.cos(angle), np.sin(angle)], 1)
     if any(spot @ into <= 1e-9 for spot, (_, into) in zip(slope[[0, -1]], sides)):
-        raise Unsupported('a fillet or chamfer that is too large for the curve next to it')
+        raise TooLarge('a fillet or chamfer that is too large for the curve next to it')
     chord = slope[-1] - slope[0]
     if how == 'chamfer' and (sign * chord @ one.left(slope[0]) > -1e-9 or sign * chord @ two.left(slope[-1]) < 1e-9):
         raise Unsupported('a chamfer between round faces that is on both sides of them')
@@ -373,6 +509,8 @@ def _path(edge, turned, back):
         way = back.turn(_tangent(edge) * (-1 if turned else 1))
         at = np.array([-way.Y, way.X])
         return Curve(at, at @ [*back.point(edge.data[0])][:2])
+    if not edge.is_arc:
+        return Free(back.points(edge.points)[::-1 if turned else 1, :2])
     counterclockwise = (back.turn(edge.normal()).Z > 0) != turned
     return Curve([*back.point(edge.arc_center)][:2], None, edge.radius, 1 if counterclockwise else -1)
 
@@ -391,17 +529,23 @@ class Sweep:
         self.back = self.place.inverse()
         # across the edge, x goes to the left and y up
         flat = lambda vector: np.array([vector.dot(up.cross(along)), vector.dot(up)])
-        sides = []
+        sides, profiles = [], []
         for face, sign in zip(faces, (1, -1)):
-            own, out = face.surface, face.out_at(start)
+            own, out = face.surface, _out(face, start, along)
+            if face.kind == GeomType.OTHER and np.ptp([face.out_at(Vector(point)).dot(up) for point in edge.polyline()]) > 0.03:
+                raise Unsupported('a fillet or chamfer next to a face that turns')
             curve = Curve(flat(out), 0.0)
             if face.kind in (GeomType.SPHERE, GeomType.TORUS) or edge.is_line and face.kind == GeomType.CYLINDER:
                 # an edge can be on the flat of a triangle, a hair inside of a cylinder
                 middle = own.point - start if face.kind == GeomType.CYLINDER else out * -own.radius * face._side
                 curve = Curve(flat(middle), None, own.radius, -face._side)
-            if edge.is_line and not (face.is_planar or face.kind == GeomType.CYLINDER):
+            if edge.is_line and not (face.is_planar or face.kind in (GeomType.CYLINDER, GeomType.OTHER)):
                 raise Unsupported('a fillet or chamfer of this kind of edge')
-            sides.append((curve, flat(out.cross(along) * sign)))
+            into = flat(out.cross(along) * sign)
+            if face.kind == GeomType.OTHER and (edge.is_arc or edge.is_line):
+                curve, profile = self._across(face, edge, start, flat(out), flat, size)
+                profiles.append((len(sides), *profile))
+            sides.append((curve, into))
         self.exact = [curve.radius is None for curve, _ in sides]
         self.closed = chain[-1][0].keys()[not chain[-1][1]] == edge.keys()[turned]
         self.paths = [_path(edge, turned, self.back) for edge, turned in chain]
@@ -411,8 +555,37 @@ class Sweep:
         bent = (self.size_at < 2 - STRAIGHT) & (arcs | np.roll(arcs, 1))
         curved = bent.any() if self.closed else bent[1:].any() or arcs[0] or arcs[-1]
         self.section, self.slope, self.middle = _section(sides, self.convex, how, size, 4 if curved else 1)
+        for side, far, spots in profiles:  # is the free face there where the circle is that was taken for it
+            end = self.section[side and self.slope - 1]
+            if np.hypot(*(np.interp(np.linalg.norm(end), far, spots[:, axis]) - end[axis] for axis in (0, 1))) > 0.02:
+                raise Unsupported('a fillet or chamfer next to a face that bends too much')
         self.witness, self.around, self.patches = [], {}, []
         self.rows = self._rows()
+
+    @staticmethod
+    def _across(face, edge, start, out, flat, size):
+        """a free face that was extruded along the edge or turned with it, across the edge. as far as `size` it is taken for a circle. also
+        its points and how far they are"""
+        way = _tangent(edge) if edge.is_line else edge.normal()
+        if face.surface.way is None or face.surface.way.cross(way).length > 1e-6:
+            raise Unsupported('a fillet or chamfer next to a face that turns')
+        x, y = (np.array([flat(axis)[side] for axis in (Vector(1, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1))]) for side in (0, 1))
+        if edge.is_line:
+            away = face._points() - [*start]
+        else:
+            away = face._points() - [*edge.arc_center]
+            high = away @ [*way]
+            wide = np.sqrt(np.maximum((away ** 2).sum(1) - high ** 2, 0)) - edge.radius
+            away = np.outer(wide, [*(start - edge.arc_center).normalized()]) + np.outer(high, [*way])
+        spots = np.unique(np.stack([away @ x, away @ y], 1).round(5), axis=0)
+        far = np.linalg.norm(spots, axis=1)
+        spots, far = spots[np.argsort(far)], np.sort(far)
+        profile, half = (far, spots), max(1, np.abs(far - size / 2).argmin())
+        spots = spots[[0, half, max(half + 1, np.abs(far - size).argmin())] if len(spots) > half + 1 else [0, half]]
+        curve = Free(spots - spots[0]).through(np.zeros(2))
+        if curve.left(np.zeros(2)) @ out > 0:
+            return curve, profile
+        return (Curve(-curve.at, 0.0) if curve.radius is None else Curve(curve.at, None, curve.radius, -curve.turn)), profile
 
     def _route(self):
         """where the chain goes: the points of each edge, and the way to its left before and after each corner"""
@@ -447,7 +620,7 @@ class Sweep:
         highs = np.concatenate([corners[1:], corners[:1] if self.closed else self._end(-1, stops[-1])[None]])
         for index in np.flatnonzero(split):
             if min(self.chain[at][0].length for at in (index - 1, index)) < self.size:
-                raise Unsupported('a fillet or chamfer that swallows an edge')
+                raise TooLarge('a fillet or chamfer that swallows an edge')
             for path, spot, by, to in ((self.paths[index - 1], stops[index - 1], -self.size, highs[index - 1]),
                                        (self.paths[index], starts[index], self.size, corners[index])):
                 spot = path.along(spot, by)
@@ -458,6 +631,9 @@ class Sweep:
             rows.append(low[None])
             if path.radius is None:
                 short = (high - low) @ np.array([path.at[1], -path.at[0]]) < 1e-7
+            elif isinstance(path, Free):
+                short = np.zeros(1, bool)
+                rows.append(path.rows(x, low, high, self.size))
             else:
                 # points of the arc that are now behind a corner stay in the corner
                 size, middle = path.moved(x).radius, path.at
@@ -469,7 +645,7 @@ class Sweep:
                 inside[:, size == 0] = middle
                 rows.append(np.where(turn < first[:, None], low, np.where(turn > last[:, None], high, inside)))
             if short.any():
-                raise Unsupported('a fillet or chamfer that swallows an edge')
+                raise TooLarge('a fillet or chamfer that swallows an edge')
             self.parts.append((index, sum(map(len, rows[before:]))))
             if split[(index + 1) % len(split)]:
                 after = corners[(index + 1) % len(split)]
@@ -539,6 +715,8 @@ class Sweep:
         if i >= len(self.chain):
             return GeomType.OTHER, Vector(), Vector(0, 0, 1), object()
         path, (a, b) = self.paths[i], self.section[[0, self.slope - 1]]
+        if isinstance(path, Free):
+            return GeomType.OTHER, Vector(), Vector(0, 0, 1), object()
         if path.radius is not None:
             source, spots = LINE, np.array([a, b])
             if self.middle is not None:
@@ -644,7 +822,7 @@ def _check(solid, corners, sweeps, full, size):
         if not sweep.convex:  # what was added has its border in any case, also above the end of a wall
             triangles = np.concatenate([face._points() for edge, _ in sweep.chain for face in edge.on]).reshape(-1, 3, 3)
             if not _covered(np.concatenate([np.reshape(sweep.witness, (-1, 3)), *borders]), triangles):
-                raise Unsupported('a fillet or chamfer that is too large here')
+                raise TooLarge('a fillet or chamfer that is too large here')
     for key in full:  # near these the border is cut off by the other two
         spots = [own[np.linalg.norm(own - key, axis=1) > 3 * size] for own in spots]
     met = {key for edge in corners.chosen for key in edge.keys()}
@@ -657,9 +835,8 @@ def _check(solid, corners, sweeps, full, size):
     names = lambda own: map(tuple, (own.round(5) + 0.0).tolist())
     left = set(names(points))
     for spot in spots[[name not in left for name in names(spots)]]:
-        # round faces are flat between the corners of their triangles, so what is not on a corner can be a little off
-        if np.abs(points - spot).max(1).min() > 0.005 + size * 1e-3:
-            raise Unsupported('a fillet or chamfer that is too large here')
+        if np.abs(points - spot).max(1).min() > SLACK + size * 1e-3:
+            raise TooLarge('a fillet or chamfer that is too large here')
 
 
 def _covered(spots, triangles):
