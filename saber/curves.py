@@ -3,8 +3,8 @@ from math import acos, atan2, ceil, copysign, cos, hypot, pi, radians, sin, sqrt
 
 import numpy as np
 
-from .space import (Known, TOLERANCE, AngularDirection, Axis, GeomType, LengthMode, Location, Plane, SortBy, Unsupported, Vector,
-                    any_x)
+from .space import (Known, TOLERANCE, AngularDirection, Axis, BoundBox, GeomType, LengthMode, Location, Partly, Plane, SortBy,
+                    Unsupported, Vector, any_x)
 
 TIE = 1e-6
 
@@ -32,6 +32,23 @@ def span(item, axis):
         return item.span(axis)
     at = axis.along(item.center())
     return at, at
+
+
+def distance(point, triangles):
+    """from a point to the nearest place on some triangles, which can also be lines"""
+    a, b, c = np.moveaxis(np.asarray(triangles, float), 1, 0)
+    point = np.array([*point])
+    normal = np.cross(b - a, c - a)
+    size = np.linalg.norm(normal, axis=1)
+    inside, best = size > 1e-12, np.inf
+    for one, two in ((a, b), (b, c), (c, a)):
+        way = two - one
+        at = np.clip(((point - one) * way).sum(1) / np.maximum((way * way).sum(1), 1e-30), 0, 1)
+        best = min(best, np.linalg.norm(point - one - way * at[:, None], axis=1).min())
+        inside &= (np.cross(way, point - one) * normal).sum(1) >= 0
+    if inside.any():
+        best = min(best, np.abs(((point - a) * normal).sum(1)[inside] / size[inside]).min())
+    return float(best)
 
 
 class ShapeList(Known, list):
@@ -128,6 +145,30 @@ class ShapeList(Known, list):
                 raise Unsupported('sorting by something that is not a number')
             keys = [(value, value) for value in keys]
         order = sorted(range(len(keys)), key=lambda index: keys[index][0] + keys[index][1], reverse=reverse)
+        return ShapeList((list.__getitem__(self, index) for index in order), [keys[index] for index in order])
+
+    def sort_by_distance(self, other, reverse=False):
+        if not isinstance(other, (tuple, list, Vector)):
+            raise Unsupported('sorting by the distance to a shape')
+        other = Vector(other)
+
+        def between(item):
+            if isinstance(item, Vector):
+                away = (item - other).length
+                return away, away
+            if 'face' in vars(item):  # a seam is somewhere on its face
+                mesh, straight = item.face._points().reshape(-1, 3, 3), False
+            elif isinstance(item, Edge):
+                line, straight = item.polyline(), item.is_line
+                mesh = np.stack([line[:-1], line[1:], line[1:]], 1)
+            else:
+                mesh, straight = item._points().reshape(-1, 3, 3), item.is_planar
+            away, points = distance(other, mesh), mesh.reshape(-1, 3)
+            off = 0 if straight else 1.3e-3 * float(np.linalg.norm(np.ptp(points, 0)))  # only its corners are on the curve
+            far = np.linalg.norm(points - [*other], axis=1).max() if 'face' in vars(item) else away
+            return away - off, far + off
+        keys = [between(item) for item in self]
+        order = sorted(range(len(keys)), key=lambda index: sum(keys[index]), reverse=reverse)
         return ShapeList((list.__getitem__(self, index) for index in order), [keys[index] for index in order])
 
     def group_by(self, by=Axis.Z, reverse=False, tol_digits=6):
@@ -438,7 +479,7 @@ class Edge(Known):
             raise Unsupported('Edge.center(center_of)')
         if self.is_line:
             return (self.data[0] + self.data[1]) / 2
-        return self.position_at(0.5)
+        return Partly.of(self) if self.loose else self.position_at(0.5)
 
     def span(self, axis):
         if not self.loose:
@@ -450,6 +491,20 @@ class Edge(Known):
             return (at - reach, at + reach) if reach > 1e-9 else (at, at)
         box = [axis.along(Vector(point)) for point in self.points]
         return min(box), max(box)
+
+    def bounding_box(self):
+        points = [Vector(end) for end in self.ends()]
+        if self.is_conic:
+            middle, x, y, start, end = self.data
+            for one, two in zip(x, y):  # where it goes farthest along an axis
+                for angle in (atan2(two, one), atan2(-two, -one)):
+                    turn = (angle - min(start, end)) % (2 * pi)
+                    if turn <= abs(end - start):
+                        points.append(middle + x * cos(angle) + y * sin(angle))
+        elif not self.is_line:
+            raise Unsupported('the box around a free curve')
+        points = np.array([[*point] for point in points])
+        return BoundBox(points.min(0), points.max(0))
 
     def polyline(self):
         """points fine enough to print, both ends included. for the edge of a solid, those of its triangles"""
