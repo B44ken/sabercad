@@ -81,33 +81,11 @@ def solid_of(points, triangles, faces):
     return made
 
 
-def _set_flats(points, wanted):
-    for axis, value in wanted:
-        points[np.abs(points[:, axis] - value) < 1e-9, axis] = value
-    return points
-
-
 def joined(solids, how):
-    """1.8 + 2.2 is not quite 4, which would leave a gap or a sheet between two shapes that touch. so where flats of two of them
-    are that close, the later one gets the value of the first"""
-    solids = list(solids)
-    points = [solid.to_mesh64().vert_properties[:, :3] for solid in solids]
-    moves = [[] for _ in solids]
-    for axis in range(3):
-        flats = []
-        for own in points:
-            values, times = np.unique(own[:, axis], return_counts=True)
-            flats.append(values[times > 2])
-        values, whose = np.concatenate(flats), np.repeat(np.arange(len(flats)), [len(own) for own in flats])
-        order = np.argsort(values, kind='stable')
-        apart = np.diff(values[order])
-        for at in np.flatnonzero((apart > 0) & (apart < 1e-9)):
-            one, two = sorted((order[at], order[at + 1]), key=lambda k: whose[k])
-            moves[whose[two]].append((axis, values[one]))
-    for i, wanted in enumerate(moves):
-        if wanted:
-            solids[i] = solids[i].warp_batch(lambda points, wanted=wanted: _set_flats(np.array(points), wanted))
-    return Manifold.batch_boolean(solids, how)
+    """1.8 + 2.2 is not quite 4, which would leave a gap or a sheet between two shapes that touch. so all of them go on a very
+    fine grid first"""
+    fine = 2.0 ** 38
+    return Manifold.batch_boolean([solid.warp_batch(lambda points: np.round(points * fine) / fine) for solid in solids], how)
 
 
 # faces and edges of solids
