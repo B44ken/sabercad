@@ -8,7 +8,7 @@ from math import radians, tan
 import numpy as np
 
 from . import curves, flat, kernel, lofts, making, rounds, sweeps
-from .curves import Curve, Edge, ShapeList, Vertex, Wire
+from .curves import new_in, Curve, Edge, ShapeList, Vertex, Wire
 from .flat import CENTERED, Sketch
 from .kernel import Compound, Face, Part, Singles
 from .making import Solid
@@ -153,6 +153,7 @@ class Builder(Singles):
     def _combine(self, thing, mode):
         if mode == Mode.PRIVATE:
             return
+        self._before = self._obj, thing
         if mode == Mode.REPLACE:
             self._obj = thing
         elif mode == Mode.ADD:
@@ -166,9 +167,13 @@ class Builder(Singles):
 
     def _pick(what):
         def picked(self, select=Select.ALL):
-            if select != Select.ALL:
+            found = getattr(self._obj, what)()
+            if select == Select.ALL:
+                return found
+            if what in ('wires', 'solids'):
                 raise Unsupported(f'{what}(Select.{select.name})')
-            return getattr(self._obj, what)()
+            # the last ones are what the shape didn't have before, the new ones are also not on what was added or taken away
+            return new_in(found, *(getattr(body, what)() for body in self._before[:1 if select == Select.LAST else 2]))
         return picked
 
     vertices, edges, wires, faces, solids = map(_pick, ('vertices', 'edges', 'wires', 'faces', 'solids'))
@@ -446,7 +451,7 @@ def _changed(objects, how, size):
     else:
         raise Unsupported('a fillet or chamfer of lines')
     if builder is not None:
-        builder._obj = changed
+        builder._before, builder._obj = (builder._obj, builder._nothing()), changed
     return changed
 
 
