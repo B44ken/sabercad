@@ -14,6 +14,8 @@ from .space import GeomType, Location, Plane, Unsupported, Vector
 
 BEYOND = 0.01  # how far cutters reach out of the material
 STRAIGHT = 1e-6  # how much less than 1 the dot product of two directions is that count as the same
+SMOOTH = 0.1  # OCC goes on over an edge or a corner that turns less than this
+SQUARE = 0.35  # the dot product of two walls up to which OCC cuts a corner with a triangle, about 20 degrees off square
 
 
 _made = {}  # a model that builds the same part several times has the same work done once. gone when the model is done
@@ -40,25 +42,32 @@ def edges_changed(body, edges, how, size):
 
 def _changed(body, edges, how, size):
     corners = Corners(edges)
-    chains = corners.chains()
     full = corners.full()
+    apart = corners.apart(full) if how == 'chamfer' else {}
+    chains = corners.chains(apart)
     if full and how == 'fillet':
         # where three edges meet, one goes first, and the others then go around it: that makes the ball in the corner
         first = corners.first(chains, full)
         rest = [edge for edge in corners.chosen if edge not in first]
         done = Part(solid=edges_changed(body, first, how, size))
         return edges_changed(done, _again(done, rest), how, size)
-    sweeps = [Sweep(corners, chain, up, how, size) for chain, up in chains]
+    sweeps = [Sweep(corners, chain, up, how, size, apart) for chain, up in chains]
+    solid = body.in_place()
+    down = [sweep for sweep in sweeps if any(edge in apart.values() for edge, _ in sweep.chain)]
+    for sweep in down:  # these go first, the others then go around what they leave
+        solid = solid - solid_of(*sweep.solid()) if sweep.convex else solid + solid_of(*sweep.solid())
     solids, inside = {True: [], False: []}, {True: [], False: []}  # what goes, and what is added
     for sweep in sweeps:
+        if sweep in down:
+            continue
         solids[sweep.convex].append(sweep.solid())
     for key in {key for sweep in sweeps for key in sweep.around}:
         one, two = (sweep for sweep in sweeps if key in sweep.around)
         inside[one.convex].append(solid_of(*one.around[key]) ^ solid_of(*two.around[key]))
     for key in full:
-        convex, solid = _corner_cut(corners, key, size)
-        solids[convex].append(solid)
-    solid = body.in_place()
+        if key not in apart:
+            convex, cut = _corner_cut(corners, key, size)
+            solids[convex].append(cut)
     for convex, op in ((False, OpType.Add), (True, OpType.Subtract)):
         if solids[convex]:
             solid = Manifold.batch_boolean([solid, *_joined(solids[convex]), *inside[convex]], op)
@@ -119,7 +128,7 @@ def _bend(edge):
 
 
 def _smooth(edge):
-    return abs(_bend(edge)) < 1e-3
+    return abs(_bend(edge)) < sin(SMOOTH)
 
 
 class Corners:
@@ -132,7 +141,7 @@ class Corners:
             for at_end, key in enumerate(edge.keys()):
                 along = _tangent(edge, at_end) * (1 if at_end else -1)
                 for other in self.star(key, edge)[0]:
-                    if other not in self.chosen and not edge.is_closed and _leaving(other, key).dot(along) > 1 - STRAIGHT:
+                    if other not in self.chosen and not edge.is_closed and _leaving(other, key).dot(along) > cos(SMOOTH):
                         self.chosen[other] = None
                         todo.append(other)
 
@@ -164,6 +173,21 @@ class Corners:
         """the corners where three chosen edges meet"""
         return [key for key in self._stars if len(self._chosen_at(key)) > 2]
 
+    def apart(self, full):
+        """the corners where two chamfers go around the end of a third one that stands on their face, and stay apart from each
+        other, as {corner: that third edge}. it is of the other kind, or between walls with a wide angle"""
+        found = {}
+        for key in full:
+            edges, faces = self.star(key)
+            for edge in edges if len(edges) == 3 else ():
+                one, two = (_bend(other) > 0 for other in edges if other is not edge)
+                face, = (face for face in faces if face not in edge.on)
+                if one == two and face.is_planar and edge.is_line and face.surface.way.cross(_tangent(edge)).length < 1e-6:
+                    outs = [wall.out_at(Vector(*key)) for wall in edge.on]
+                    if (_bend(edge) > 0) != one or outs[0].dot(outs[1]) > SQUARE:
+                        found[key] = edge
+        return found
+
     def first(self, chains, full):
         """edges, so that there is one at every corner where three meet"""
         choice, order, first, done = {}, {}, [], set()
@@ -193,14 +217,15 @@ class Corners:
             raise Unsupported('the order in which to fillet edges')
         return first
 
-    def chains(self):
+    def chains(self, apart):
         """the chosen edges as (runs of (edge, is it backwards), the way out of the flat face on their left)"""
         left, out, faces = dict(self.chosen), [], {}
         for edge in left:
             for face in edge.on:
                 if face.is_planar:
                     faces.setdefault(face, []).append(edge)
-        for face, edges in sorted(faces.items(), key=lambda item: -len(item[1])):
+        between = [face for key, odd in apart.items() for face in self.star(key)[1] if face not in odd.on]
+        for face, edges in sorted(faces.items(), key=lambda item: (-between.count(item[0]), -len(item[1]))):
             for edge in edges:
                 if edge not in left:
                     continue
@@ -210,8 +235,8 @@ class Corners:
                     while True:
                         last, turned = chain[-1 if ahead else 0]
                         key = last.keys()[ahead != turned]
-                        following = [other for other in self._ending(face, key) if other in left]
-                        if len(following) != 1 or len(self._chosen_at(key)) != 2 or not _alike(last, following[0], face):
+                        following = [other for other in self._ending(face, key) if other in left and other is not apart.get(key)]
+                        if len(following) != 1 or last is apart.get(key) or len(self._chosen_at(key)) != 2 and key not in apart or not _alike(last, following[0], face):
                             break
                         del left[following[0]]
                         chain.insert(len(chain) if ahead else 0, (following[0], following[0].on[0] is not face))
@@ -259,6 +284,13 @@ class Curve:
         """a corner can be a hair off its arc, where that was cut on the flat of a triangle"""
         return Curve(self.at, point @ self.at) if self.radius is None else Curve(
             self.at, None, np.linalg.norm(point - self.at), self.turn)
+
+    def along(self, point, by):
+        """the place on it that is `by` from a point, in a straight line"""
+        if self.radius is None:
+            return point + np.array([self.at[1], -self.at[0]]) * by
+        turn, away = 2 * np.arcsin(by / 2 / self.radius) * self.turn, point - self.at
+        return self.at + away * cos(turn) + np.array([-away[1], away[0]]) * sin(turn)
 
     def nearest(self, point):
         if self.radius is None:
@@ -308,6 +340,9 @@ def _section(sides, convex, how, size, pieces):
         slope = middle + size * np.stack([np.cos(angle), np.sin(angle)], 1)
     if any(spot @ into <= 1e-9 for spot, (_, into) in zip(slope[[0, -1]], sides)):
         raise Unsupported('a fillet or chamfer that is too large for the curve next to it')
+    chord = slope[-1] - slope[0]
+    if how == 'chamfer' and (sign * chord @ one.left(slope[0]) > -1e-9 or sign * chord @ two.left(slope[-1]) < 1e-9):
+        raise Unsupported('a chamfer between round faces that is on both sides of them')
     by = sign * (BEYOND + 4e-4 * max(curve.radius or 0 for curve in (one, two)))
     out = one.left(np.zeros(2)) + two.left(np.zeros(2))
     outside = [[curve.moved(by).nearest(spot * share) for share in ((1, 0.75, 0.5, 0.25) if curve.radius else (1,))]
@@ -329,8 +364,8 @@ def _path(edge, turned, back):
 class Sweep:
     """the section along edges that follow each other around a flat face, or along a single edge"""
 
-    def __init__(self, corners, chain, up, how, size):
-        self.corners, self.chain, self.size = corners, chain, size
+    def __init__(self, corners, chain, up, how, size, apart):
+        self.corners, self.chain, self.size, self.apart = corners, chain, size, apart
         edge, turned = chain[0]
         start, along = edge.ends()[turned], _tangent(edge, turned) * (-1 if turned else 1)
         faces = edge.on[::-1] if turned else edge.on  # the one on the left first
@@ -360,7 +395,7 @@ class Sweep:
         bent = (self.size_at < 2 - STRAIGHT) & (arcs | np.roll(arcs, 1))
         curved = bent.any() if self.closed else bent[1:].any() or arcs[0] or arcs[-1]
         self.section, self.slope, self.middle = _section(sides, self.convex, how, size, 4 if curved else 1)
-        self.witness, self.around = [], {}
+        self.witness, self.around, self.patches = [], {}, []
         self.rows = self._rows()
 
     def _route(self):
@@ -379,19 +414,31 @@ class Sweep:
         starts, stops = np.array([own[0] for own in spots]), np.array([own[-1] for own in spots])
         sharp = size < 0.02
         inward = np.where(sharp[:, None], two, (one + two) / np.where(sharp, 1, size)[:, None])
+        # where it goes around the end of a chamfer of the other kind it stops as far away as that one is wide, and starts again
+        split = [edge.keys()[turned] in self.apart and (index > 0 or self.closed) for index, (edge, turned) in enumerate(self.chain)]
         corners = starts[:, None] + x[:, None] * inward[:, None]  # going inwards along a straight line
         for index, path in enumerate(self.paths):
             before = self.paths[index - 1]
             if index == 0 and not self.closed:
                 corners[0] = self._end(0, starts[0])
+            elif split[index]:
+                continue
             elif sharp[index]:
                 raise Unsupported('a fillet or chamfer around a very sharp corner')
             elif size[index] < 2 - STRAIGHT and not (path.radius is None and before.radius is None):
                 spot = starts[index]  # next to an arc that is not a straight line
                 corners[index] = _meet(before.through(spot).moved(x), path.through(spot).moved(x), corners[index])
-        corners = np.concatenate([corners, corners[:1] if self.closed else self._end(-1, stops[-1])[None]])
-        rows, self.parts = [], []
-        for path, own, low, high in zip(self.paths, spots, corners, corners[1:]):
+        highs = np.concatenate([corners[1:], corners[:1] if self.closed else self._end(-1, stops[-1])[None]])
+        for index in np.flatnonzero(split):
+            if min(self.chain[at][0].length for at in (index - 1, index)) < self.size:
+                raise Unsupported('a fillet or chamfer that swallows an edge')
+            for path, spot, by, to in ((self.paths[index - 1], stops[index - 1], -self.size, highs[index - 1]),
+                                       (self.paths[index], starts[index], self.size, corners[index])):
+                spot = path.along(spot, by)
+                to[:] = spot + x[:, None] * path.left(spot)
+        rows, self.parts = [], []  # a part: the surface it has, and how many rows
+        for index, (path, own, low, high) in enumerate(zip(self.paths, spots, corners, highs)):
+            before = len(rows)
             rows.append(low[None])
             if path.radius is None:
                 short = (high - low) @ np.array([path.at[1], -path.at[0]]) < 1e-7
@@ -407,8 +454,13 @@ class Sweep:
                 rows.append(np.where(turn < first[:, None], low, np.where(turn > last[:, None], high, inside)))
             if short.any():
                 raise Unsupported('a fillet or chamfer that swallows an edge')
-            self.parts.append(sum(map(len, rows)))
-        rows = np.concatenate(rows if self.closed else [*rows, corners[-1:]])
+            self.parts.append((index, sum(map(len, rows[before:]))))
+            if split[(index + 1) % len(split)]:
+                after = corners[(index + 1) % len(split)]
+                self.patches.append([self.place.point((*row[at], y[at])) for row in (high, after) for at in (0, self.slope - 1)])
+                self.parts.append((len(self.chain) + len(self.patches), 1))
+                rows.append(high[None])
+        rows = np.concatenate(rows if self.closed else [*rows, highs[-1:]])
         rows = np.concatenate([rows, np.broadcast_to(y[:, None], (*rows.shape[:2], 1))], 2)
         return self.place.points(rows.reshape(-1, 3)).reshape(rows.shape)
 
@@ -423,7 +475,7 @@ class Sweep:
         picked = [other for other in others if other in chosen]
         if len(same) == 1 and picked and not (picked == same and edge.is_line):
             raise Unsupported('a fillet or chamfer of an edge that ends where another one goes around the corner')
-        if picked and not same:
+        if picked and not same and key not in self.apart:
             raise Unsupported('a fillet that meets another one in an inside corner')
         walls = [face for face in self.corners.star(key)[1] if face not in edge.on]
         flat = len(walls) == 1 and walls[0].is_planar
@@ -455,15 +507,20 @@ class Sweep:
 
     def solid(self):
         around = len(self.section)
-        start = number(len(self.chain) + 1, self._surface)
-        part = np.repeat(np.arange(len(self.parts)), np.diff([0, *self.parts]))
+        start = number(len(self.chain) + 1 + len(self.patches), self._surface)
+        part = np.repeat(*np.transpose(self.parts))
         # what steps out from the ends of the new surface belongs to it, that shows a hair where round faces are flat
         new = (np.arange(around) < self.slope) | (np.arange(around) == around - 1)
         return swept_mesh(self.rows, self.closed, np.where(new, start + part[:, None], start + len(self.chain)), self.convex)
 
     def _surface(self, i):
-        """what the new surface is next to each edge, then the sides that end up in the air"""
-        if i == len(self.chain):
+        """what the new surface is next to each edge, then the sides that end up in the air, then the patches"""
+        if i > len(self.chain):
+            a, b, c, d = self.patches[i - len(self.chain) - 1]
+            out = (b - a).cross(c - a).normalized()
+            if abs((d - a).dot(out)) < 1e-6:
+                return GeomType.PLANE, a, out
+        if i >= len(self.chain):
             return GeomType.OTHER, Vector(), Vector(0, 0, 1), object()
         path, (a, b) = self.paths[i], self.section[[0, self.slope - 1]]
         if path.radius is not None:
@@ -532,15 +589,23 @@ def _corner_cut(corners, key, size):
     corner, (edges, faces) = Vector(*key), corners.star(key)
     convex = {_bend(edge) > 0 for edge in edges}
     outs = [face.out_at(corner) for face in faces]
-    # OCC does that up to 20 degrees off square, and then makes other patches
-    if len(edges) > 3 or len(convex) > 1 or any(abs(one.dot(two)) > 0.35 for one, two in zip(outs, outs[1:] + outs[:1])):
+    # OCC makes other patches for sharp corners
+    if len(edges) > 3 or len(convex) > 1 or any(abs(one.dot(two)) > SQUARE for one, two in zip(outs, outs[1:] + outs[:1])):
         raise Unsupported('a chamfer of all edges that meet in a corner')
     spots = []
     for face in faces:
         beside = [edge for edge in edges if face in edge.on]
-        place = Plane(corner, z_dir=face.out_at(corner)).location
+        if face.kind == GeomType.CYLINDER and sorted(edge.is_line for edge in beside) == [False, True]:
+            arc, line = sorted(beside, key=lambda edge: edge.is_line)
+            flat, = (own for own in arc.on if own is not face)
+            place, start = Plane(corner, z_dir=flat.out_at(corner)).location, arc.keys()[0] == key
+            if flat.is_planar and flat.surface.way.cross(_tangent(line)).length < 1e-6:
+                spot = _path(arc, False, place.inverse()).along(np.zeros(2), size if start else -size)
+                spots.append(place.point((*spot, 0)) + _leaving(line, key) * size)
+                continue
         if not face.is_planar or len(beside) != 2:
             raise Unsupported('a chamfer of all edges that meet in a corner')
+        place = Plane(corner, z_dir=face.out_at(corner)).location
         one, two = (_path(edge, edge.on[0] is not face, place.inverse()) for edge in beside)
         near = (one.left(np.zeros(2)) + two.left(np.zeros(2))) * size
         spots.append(place.point((*_meet(one.moved(size), two.moved(size), near), 0)))

@@ -1,10 +1,10 @@
 """lists of shapes with build123d's selectors, and edges and wires that know exactly what they are"""
-from math import acos, atan2, ceil, copysign, cos, hypot, pi, radians, sin, sqrt, tan
+from math import acos, atan2, ceil, copysign, cos, pi, radians, sin, sqrt, tan
 
 import numpy as np
 
-from .space import (Known, TOLERANCE, AngularDirection, Axis, BoundBox, GeomType, LengthMode, Location, Partly, Plane, SortBy,
-                    Unsupported, Vector, any_x)
+from .space import (Known, TOLERANCE, AngularDirection, Axis, BoundBox, GeomType, LengthMode, Location, Plane, SortBy, Unsupported,
+                    Vector, any_x)
 
 TIE = 1e-6
 
@@ -26,14 +26,6 @@ def flatten(things):
     return [point for thing in things for point in flatten(thing)]
 
 
-def span(item, axis):
-    """the lowest and highest place along the axis where build123d could see the center of something. mostly they are one"""
-    if hasattr(type(item), 'span'):
-        return item.span(axis)
-    at = axis.along(item.center())
-    return at, at
-
-
 def distance(point, triangles):
     """from a point to the nearest place on some triangles, which can also be lines"""
     a, b, c = np.moveaxis(np.asarray(triangles, float), 1, 0)
@@ -52,37 +44,11 @@ def distance(point, triangles):
 
 
 class ShapeList(Known, list):
-    """`keys` are what the list was sorted by, each from lowest to highest that it could be. the order in which build123d finds
-    faces and edges is not known here, so picking one of several that could each come first is not supported. `known`: the order
-    was given by the model"""
-
-    def __init__(self, items=(), keys=None, known=False):
-        super().__init__(items)
-        self.keys, self.known = keys, known
-
-    def _sure(self, index):
-        """is what comes before `index` apart from what comes after it"""
-        if self.known or index <= 0 or index >= len(self):
-            return
-        lower, higher = (self.keys[:index], self.keys[index:]) if self.keys else ([(0, 0)], [(0, 0)])
-        if lower[0] > higher[-1]:
-            lower, higher = higher, lower
-        if max(high for _, high in lower) > min(low for low, _ in higher) - TIE:
-            raise Unsupported('picking one of several equal faces, edges or corners by its place in a list')
+    """faces, edges or corners"""
 
     def __getitem__(self, key):
-        if isinstance(key, slice):
-            if key.step not in (None, 1):
-                raise Unsupported('a slice with a step')
-            start, stop, _ = key.indices(len(self))
-            self._sure(start)
-            self._sure(stop)
-            return ShapeList(super().__getitem__(key), self.keys and self.keys[key], self.known)
-        index = key + len(self) if key < 0 else key
-        item = super().__getitem__(key)
-        self._sure(index)
-        self._sure(index + 1)
-        return item
+        found = super().__getitem__(key)
+        return ShapeList(found) if isinstance(key, slice) else found
 
     first = property(lambda self: self[0])
     last = property(lambda self: self[-1])
@@ -90,12 +56,11 @@ class ShapeList(Known, list):
     def __add__(self, other):
         return ShapeList([*self, *(other if isinstance(other, (list, tuple)) else [other])])
 
-    def __eq__(self, other):
-        raise Unsupported('comparing lists of shapes')
-
-    __ne__ = __eq__
-
-    __hash__ = None
+    __gt__ = lambda self, by: self.sort_by(by)
+    __lt__ = lambda self, by: self.sort_by(by, reverse=True)
+    __rshift__ = lambda self, by: self.group_by(by)[-1]
+    __lshift__ = lambda self, by: self.group_by(by)[0]
+    __or__ = lambda self, by: self.filter_by(by)
 
     def filter_by(self, by, reverse=False, tolerance=1e-5):
         if isinstance(by, GeomType):
@@ -110,23 +75,19 @@ class ShapeList(Known, list):
             test = by
         else:
             raise Unsupported(f'filter_by({by})')
-        kept = [index for index, item in enumerate(self) if bool(test(item)) != reverse]
-        return ShapeList((list.__getitem__(self, index) for index in kept),
-                         self.keys and [self.keys[index] for index in kept], self.known)
+        return ShapeList(item for item in self if bool(test(item)) != reverse)
 
     def filter_by_position(self, axis, minimum, maximum, inclusive=(True, True)):
         def inside(item):
-            low, at = span(item, axis)
-            for limit in (minimum, maximum):
-                if 0 < abs(at - limit) < TIE or low != at and low < limit + TIE and at > limit - TIE:
-                    raise Unsupported('filter_by_position right on its limit')
-            return (minimum <= at if inclusive[0] else minimum < at) and (at <= maximum if inclusive[1] else at < maximum)
+            at = axis.along(item.center())
+            low, high = (TIE if included else -TIE for included in inclusive)
+            return minimum - low < at < maximum + high
         return ShapeList(item for item in self if inside(item)).sort_by(axis)
 
     @staticmethod
     def _key(by):
         if isinstance(by, Axis):
-            return lambda item: span(item, by)
+            return lambda item: by.along(item.center())
         if isinstance(by, SortBy):
             return {SortBy.LENGTH: lambda item: item.length, SortBy.RADIUS: lambda item: item.radius,
                     SortBy.AREA: lambda item: item.area, SortBy.VOLUME: lambda item: item.volume,
@@ -138,53 +99,29 @@ class ShapeList(Known, list):
         raise Unsupported(f'sorting by {type(by).__name__}')
 
     def sort_by(self, by=Axis.Z, reverse=False):
-        key = self._key(by)
-        keys = [key(item) for item in self]
-        if not isinstance(by, Axis):
-            if any(not isinstance(value, (int, float, np.number)) for value in keys):
-                raise Unsupported('sorting by something that is not a number')
-            keys = [(value, value) for value in keys]
-        order = sorted(range(len(keys)), key=lambda index: keys[index][0] + keys[index][1], reverse=reverse)
-        return ShapeList((list.__getitem__(self, index) for index in order), [keys[index] for index in order])
+        return ShapeList(sorted(self, key=self._key(by), reverse=reverse))
 
     def sort_by_distance(self, other, reverse=False):
         if not isinstance(other, (tuple, list, Vector)):
             raise Unsupported('sorting by the distance to a shape')
         other = Vector(other)
 
-        def between(item):
+        def away(item):
             if isinstance(item, Vector):
-                away = (item - other).length
-                return away, away
-            if 'face' in vars(item):  # a seam is somewhere on its face
-                mesh, straight = item.face._points().reshape(-1, 3, 3), False
-            elif isinstance(item, Edge):
-                line, straight = item.polyline(), item.is_line
-                mesh = np.stack([line[:-1], line[1:], line[1:]], 1)
-            else:
-                mesh, straight = item._points().reshape(-1, 3, 3), item.is_planar
-            away, points = distance(other, mesh), mesh.reshape(-1, 3)
-            off = 0 if straight else 1.3e-3 * float(np.linalg.norm(np.ptp(points, 0)))  # only its corners are on the curve
-            far = np.linalg.norm(points - [*other], axis=1).max() if 'face' in vars(item) else away
-            return away - off, far + off
-        keys = [between(item) for item in self]
-        order = sorted(range(len(keys)), key=lambda index: sum(keys[index]), reverse=reverse)
-        return ShapeList((list.__getitem__(self, index) for index in order), [keys[index] for index in order])
+                return (item - other).length
+            if isinstance(item, Edge):
+                line = item.polyline()
+                return distance(other, np.stack([line[:-1], line[1:], line[1:]], 1))
+            return distance(other, item._points().reshape(-1, 3, 3))
+        return self.sort_by(away, reverse)
 
     def group_by(self, by=Axis.Z, reverse=False, tol_digits=6):
-        key, groups, loose = self._key(by), {}, []
+        key, groups = self._key(by), {}
         for item in self:
             value = key(item)
-            if isinstance(by, Axis):
-                if value[0] != value[1]:
-                    loose.append(value)
-                    continue
-                value = value[0]
             groups.setdefault(round(value, tol_digits) + 0.0 if isinstance(value, (float, np.floating)) else value, []).append(item)
         keys = sorted(groups, reverse=reverse)
-        if any(isinstance(a, float) and abs(a - b) < 3 * 10 ** -tol_digits for a, b in zip(keys, keys[1:])):
-            raise Unsupported('group_by with groups that nearly touch')
-        return Groups([ShapeList(groups[key]) for key in keys], keys, loose)
+        return Groups([ShapeList(groups[key]) for key in keys], keys)
 
     def _all(self, what):
         return ShapeList(part for item in self for part in getattr(item, what)())
@@ -193,7 +130,7 @@ class ShapeList(Known, list):
         found = self._all(what)
         if len(found) != 1:
             raise ValueError(f'expected one of {what}, found {len(found)}')
-        return list.__getitem__(found, 0)
+        return found[0]
 
     vertices = lambda self: self._all('vertices')
     edges = lambda self: self._all('edges')
@@ -208,31 +145,17 @@ class ShapeList(Known, list):
 
 
 class Groups(Known, list):
-    """`loose`: from where to where things could be whose group is not certain. they are in none of them"""
+    """lists of what has the same key"""
 
-    def __init__(self, groups, keys, loose):
+    def __init__(self, groups, keys):
         super().__init__(groups)
-        self.keys, self.loose = keys, loose
+        self.keys = keys
 
-    def __getitem__(self, index):
-        if self.loose:
-            if isinstance(index, slice) or not -len(self.keys) <= index < len(self.keys):
-                self._unclear()
-            at = self.keys[index]
-            # nothing loose may lie in it, nor on the side that is counted from
-            from_top = (index < 0) == (self.keys[0] <= self.keys[-1])
-            if any(high > at - TIE if from_top else low < at + TIE for low, high in self.loose):
-                self._unclear()
-        return super().__getitem__(index)
-
-    def _unclear(self):
-        raise Unsupported('groups of round faces')
-
-    def __iter__(self):
-        return self._unclear() if self.loose else super().__iter__()
-
-    def __len__(self):
-        return self._unclear() if self.loose else super().__len__()
+    def group(self, key):
+        for own, group in zip(self.keys, self):
+            if own == key or isinstance(own, float) and abs(own - key) < TIE:
+                return group
+        raise KeyError(key)
 
 
 class Vertex(Vector):
@@ -249,10 +172,10 @@ class Vertex(Vector):
 
 class Edge(Known):
     """a line from a to b, an arc of a circle or ellipse `middle + x cos + y sin` between two angles (x and y hold the radii), or
-    a run of bezier pieces and where each starts, from 0 to 1. `on`: the faces it lies between. `loose`: it is a ring, and where it starts is not known"""
+    a run of bezier pieces and where each starts, from 0 to 1.
+    `on`: the faces it lies between, for the edge of a solid"""
     owner = role = points = _keys = _table = None
     on = ()
-    loose = False
     bend = None  # above 0 if the edge sticks out of its solid, below in an inside corner, see rounds.py
 
     def __init__(self, geom_type, data):
@@ -440,19 +363,23 @@ class Edge(Known):
         return self._keys
 
     def position_at(self, where):
-        self._check(where)
-        return self.spot(where)
+        return self.spot(1 - where if self._turned() else where)
 
-    def _check(self, where):
-        if self.loose or self.on and where != 0.5 and not (self.is_closed and where in (0, 1)):
-            raise Unsupported('a place on the edge of a solid, which could go either way')
+    def _turned(self):
+        """the edge of a solid starts at the end with the lower x, then y, then z, and a ring goes around the x, y or z it is
+        closest to"""
+        if not self.on:
+            return False
+        if not self.is_closed:
+            return self.keys()[0] > self.keys()[1]
+        return self.is_conic and max(self.normal(), key=abs) < 0
 
     def tangent_at(self, where=0.5):
-        if self.on:
-            raise Unsupported('the direction of the edge of a solid')
         if isinstance(where, (tuple, list, Vector)):
             raise Unsupported('the direction of an edge at a point')
-        return Vector(*self._derivative([self._param(where)], 1)[0]).normalized()
+        turned = self._turned()
+        way = Vector(*self._derivative([self._param(1 - where if turned else where)], 1)[0]).normalized()
+        return -way if turned else way
 
     def location_at(self, where, *, x_dir=None):
         """z goes along it, and x to where it bends"""
@@ -460,14 +387,14 @@ class Edge(Known):
         if x_dir is None and self.is_line:
             x_dir = any_x(z)
         elif x_dir is None:
-            bend = Vector(*self._derivative([self._param(where)], 2)[0])
+            bend = Vector(*self._derivative([self._param(1 - where if self._turned() else where)], 2)[0])
             x_dir = bend - z * bend.dot(z)
             if x_dir.length < 1e-6 * self.length:
-                raise Unsupported('the way a curve bends where it is straight')
+                x_dir = any_x(z)
         return Plane(self.position_at(where), x_dir, z).location
 
     def positions(self, places):
-        return [self.spot(where) for where in places]
+        return [self.position_at(where) for where in places]
 
     __matmul__ = position_at
     __mod__ = tangent_at
@@ -477,20 +404,7 @@ class Edge(Known):
         """the middle of its length"""
         if center_of is not None:
             raise Unsupported('Edge.center(center_of)')
-        if self.is_line:
-            return (self.data[0] + self.data[1]) / 2
-        return Partly.of(self) if self.loose else self.position_at(0.5)
-
-    def span(self, axis):
-        if not self.loose:
-            at = axis.along(self.center())
-            return at, at
-        if self.is_conic:
-            _, x, y, *_ = self.data
-            at, reach = axis.along(self.arc_center), hypot(x.dot(axis.direction), y.dot(axis.direction))
-            return (at - reach, at + reach) if reach > 1e-9 else (at, at)
-        box = [axis.along(Vector(point)) for point in self.points]
-        return min(box), max(box)
+        return self.spot(0.5)
 
     def bounding_box(self):
         points = [Vector(end) for end in self.ends()]
@@ -502,7 +416,7 @@ class Edge(Known):
                     if turn <= abs(end - start):
                         points.append(middle + x * cos(angle) + y * sin(angle))
         elif not self.is_line:
-            raise Unsupported('the box around a free curve')
+            points = self.polyline()
         points = np.array([[*point] for point in points])
         return BoundBox(points.min(0), points.max(0))
 
@@ -534,14 +448,12 @@ class Edge(Known):
         return self.is_line and (self.data[1] - self.data[0]).normalized().cross(way).length <= max(tolerance, 1e-9)
 
     def vertices(self):
-        if self.loose:
-            raise Unsupported('the corner of a ring')
         ends = self.ends()[:1 if self.is_closed else 2]
-        return ShapeList([Vertex(end, owner=self.owner) for end in ends], known=True)
+        return ShapeList([Vertex(end, owner=self.owner) for end in ends])
 
-    edges = lambda self: ShapeList([self], known=True)
+    edges = lambda self: ShapeList([self])
     faces = solids = lambda self: ShapeList()
-    wires = lambda self: ShapeList([Wire([self])], known=True)
+    wires = lambda self: ShapeList([Wire([self])])
     edge = lambda self: self
     wire = lambda self: Wire([self])
 
@@ -573,9 +485,9 @@ class Edge(Known):
 class Traced(Edge):
     """an edge known only by points along it"""
 
-    def __init__(self, points, loose=False):
+    def __init__(self, points):
         super().__init__(GeomType.OTHER, None)
-        self.points, self.loose = points, loose
+        self.points = points
 
     length = property(lambda self: float(np.linalg.norm(np.diff(self.points, axis=0), axis=1).sum()))
 
@@ -632,17 +544,17 @@ class Wire(Known):
         self.owner = owner
 
     def edges(self):
-        return ShapeList(self._edges, known=self.owner is None)
+        return ShapeList(self._edges)
 
     def vertices(self):
         seen = {}
         for edge in self._edges:
             for vertex in edge.vertices():
                 seen.setdefault(vertex._key(), vertex)
-        return ShapeList(seen.values(), known=self.owner is None)
+        return ShapeList(seen.values())
 
     faces = solids = lambda self: ShapeList()
-    wires = lambda self: ShapeList([self], known=True)
+    wires = lambda self: ShapeList([self])
     wire = lambda self: self
     edge = lambda self: self.edges().edge()
     length = property(lambda self: sum(edge.length for edge in self._edges))
@@ -664,7 +576,7 @@ class Wire(Known):
 
     def position_at(self, where):
         edge, where = self._place(where)
-        return edge.position_at(where)
+        return edge.spot(where)
 
     def tangent_at(self, where=0.5):
         edge, where = self._place(where)
@@ -702,7 +614,7 @@ class Curve(Wire):
         self._edges, self.owner = [part for edge in edges for part in edge.edges()], None
 
     def wires(self):
-        return ShapeList([Wire(_turned(run)) for run in chain(self._edges)], known=True)
+        return ShapeList([Wire(_turned(run)) for run in chain(self._edges)])
 
     wire = lambda self: self.wires().wire()
 
