@@ -4,9 +4,14 @@ import sys
 from math import *
 from pathlib import Path
 
-from build123d import *
+ON_BUILD123D = 'SABER_BUILD123D' in os.environ
+if ON_BUILD123D:
+    from build123d import *
+else:
+    from .cad import *
 
 params, dims, shown = {}, [], {}
+_folder = os.getcwd()
 
 
 def param(label, value, min, max, step=1):
@@ -27,3 +32,21 @@ def show(part, title, place=None):
     if folder:
         os.makedirs(folder, exist_ok=True)
         export_stl(shape, Path(folder, Path(sys.argv[0]).stem + '.stl'))
+
+
+def _say(kind, problem):
+    print('saber: falling back to build123d,', problem if kind.__name__ == 'Unsupported' else f'{kind.__name__}: {problem}',
+          file=sys.stderr, flush=True)
+
+
+def _again(kind, problem, trace):
+    """what the small layer can't do starts over on build123d. so does what fails, which then fails for real or doesn't"""
+    if kind is KeyboardInterrupt or sys.argv[0] in ('', '-'):  # nothing to start over, it was typed or piped in
+        return sys.__excepthook__(kind, problem, trace)
+    _say(kind, problem)
+    os.chdir(_folder)
+    os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], os.environ | {'SABER_BUILD123D': '1'})
+
+
+if not ON_BUILD123D:
+    sys.excepthook = _again
