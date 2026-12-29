@@ -16,24 +16,36 @@ BEYOND = 0.01  # how far cutters reach out of the material
 STRAIGHT = 1e-6  # how much less than 1 the dot product of two directions is that count as the same
 
 
+_made = {}  # a model that builds the same part several times has the same work done once. gone when the model is done
+
+
 def edges_changed(body, edges, how, size):
     """the manifold of `body` with a fillet or chamfer along its edges"""
     if size <= 0:
         raise ValueError('a fillet or chamfer needs a size above 0')
     # like OCC, which skips seams, and edges where there is nothing to round
-    edges = {id(edge): edge for edge in edges if not isinstance(edge, Seam)}.values()
-    edges = [edge for edge in edges if not _smooth(edge)]
+    edges = [edge for edge in dict.fromkeys(edges) if not isinstance(edge, Seam) and not _smooth(edge)]
     if any(edge.owner is not body for edge in edges):
         raise Unsupported('a fillet or chamfer of an edge of another shape')
     if not edges:
         raise ValueError('no edges to fillet or chamfer')
+    faces, *mesh = body._known()
+    exact = lambda value: tuple(value) if isinstance(value, Vector) else value
+    key = (how, size, *((own.shape, own.tobytes()) for own in (*mesh, *(edge.polyline() for edge in edges))),
+           *(exact(getattr(face.surface, name)) for face in faces for name in face.surface.__slots__))
+    if key not in _made:
+        _made[key] = _changed(body, edges, how, size)
+    return _made[key]
+
+
+def _changed(body, edges, how, size):
     corners = Corners(edges)
     chains = corners.chains()
     full = corners.full()
     if full and how == 'fillet':
         # where three edges meet, one goes first, and the others then go around it: that makes the ball in the corner
         first = corners.first(chains, full)
-        rest = [edge for edge in corners.chosen.values() if edge not in first]
+        rest = [edge for edge in corners.chosen if edge not in first]
         done = Part(solid=edges_changed(body, first, how, size))
         return edges_changed(done, _again(done, rest), how, size)
     sweeps = [Sweep(corners, chain, up, how, size) for chain, up in chains]
@@ -114,47 +126,39 @@ class Corners:
     """the chosen edges, and where they meet others"""
 
     def __init__(self, edges):
-        self.chosen, self._at, self._stars = {id(edge): edge for edge in edges}, {}, {}
+        self.chosen, self._at, self._stars = dict.fromkeys(edges), {}, {}
         todo = list(edges)
-        while todo:  # like in OCC it goes on where the next edge is in line with this one
-            edge = todo.pop()
+        for edge in todo:  # like in OCC it goes on where the next edge is in line with this one
             for at_end, key in enumerate(edge.keys()):
-                for other in self.star(key, edge):
-                    if id(other) not in self.chosen and not edge.is_closed and self._leaving(other, key).dot(
-                            _tangent(edge, at_end) * (1 if at_end else -1)) > 1 - STRAIGHT:
-                        self.chosen[id(other)] = other
+                along = _tangent(edge, at_end) * (1 if at_end else -1)
+                for other in self.star(key, edge)[0]:
+                    if other not in self.chosen and not edge.is_closed and _leaving(other, key).dot(along) > 1 - STRAIGHT:
+                        self.chosen[other] = None
                         todo.append(other)
 
-    def _leaving(self, edge, key):
-        return _tangent(edge) if edge.keys()[0] == key else -_tangent(edge, True)
-
     def _ending(self, face, key):
-        if id(face) not in self._at:
-            own = self._at[id(face)] = {}
+        if face not in self._at:
+            own = self._at[face] = {}
             for edge in face._edges:
                 for end in set(edge.keys()):
                     own.setdefault(end, []).append(edge)
-        return self._at[id(face)].get(key, ())
+        return self._at[face].get(key, ())
 
-    def star(self, key, edge):
-        """all edges that end in a corner, but those where a face goes on smoothly. `edge` is one of them"""
+    def star(self, key, edge=None):
+        """the edges that end in a corner, without those where a face goes on smoothly, and the faces around it. `edge`: one of
+        them"""
         if key not in self._stars:
-            found, faces, todo = {}, {id(face): face for face in edge.on}, list(edge.on)
-            while todo:
-                for other in self._ending(todo.pop(), key):
-                    if id(other) not in found:
-                        found[id(other)] = other
-                        for face in other.on:
-                            if id(face) in faces:
-                                todo = [own for own in todo if own is not face or len(faces) < 3]
-                            else:  # when a second edge leads to this face, there is nothing more to find in it
-                                faces[id(face)] = face
-                                todo.append(face)
-            self._stars[key] = [other for other in found.values() if not _smooth(other)], list(faces.values())
-        return self._stars[key][0]
+            found, faces = {}, list(edge.on)
+            for face in faces:
+                for other in self._ending(face, key):
+                    if other not in found:
+                        found[other] = None
+                        faces += [own for own in other.on if own not in faces]
+            self._stars[key] = [other for other in found if not _smooth(other)], faces
+        return self._stars[key]
 
     def _chosen_at(self, key):
-        return [edge for edge in self._stars[key][0] if id(edge) in self.chosen]
+        return [edge for edge in self.star(key)[0] if edge in self.chosen]
 
     def full(self):
         """the corners where three chosen edges meet"""
@@ -162,63 +166,61 @@ class Corners:
 
     def first(self, chains, full):
         """edges, so that there is one at every corner where three meet"""
-        choice, best, first, done = {}, {}, [], set()
+        choice, order, first, done = {}, {}, [], set()
         for key in full:
             edges = self._chosen_at(key)
-            if len(edges) > 3 or len(self._stars[key][0]) > 3:
+            if len(self.star(key)[0]) > 3:
                 raise Unsupported('a fillet of more than three edges that meet in a corner')
-            outside = [edge for edge in edges if _bend(edge) > 0]
             # the one inside corner of three, or the one outside corner
-            choice[key] = [edge for edge in edges if (_bend(edge) > 0) == (len(outside) == 1)] if len(outside) in (1, 2) else edges
-            for edge in choice[key]:
+            outside = [edge for edge in edges if _bend(edge) > 0]
+            odd = [edge for edge in edges if (edge in outside) == (len(outside) == 1)] if len(outside) in (1, 2) else edges
+            choice[key] = odd
+            for edge in odd:
                 one, two = (other for other in edges if other is not edge)
                 # the others can go around it in a flat face, best if it is square to that
                 square = any(face in two.on and face.is_planar and face.surface.way.cross(_tangent(edge)).length < 1e-6 for face in one.on)
-                best[id(edge)] = len(choice[key]) > 1, not square, self._way(edge)
-        ways = list(best.values())
-        needed = {way for free, _, way in ways if not free}
-        order = lambda edge: (best[id(edge)][0], best[id(edge)][2] not in needed, best[id(edge)][1], -ways.count(best[id(edge)]),
-                              best[id(edge)][2])
-        run_of = {id(edge): [edge for edge, _ in chain] for chain, _ in chains for edge, _ in chain}
-        for edge in sorted((edge for edge in self.chosen.values() if id(edge) in best), key=order):
-            run = run_of[id(edge)]
-            ends = [(key, own) for own in run for key in set(own.keys()) if key in choice]
-            if all(key not in done and own in choice[key] for key, own in ends):
-                first += run
+                way = _tangent(edge)._key()
+                order[edge] = len(odd) > 1, not square, max(way, tuple(-by + 0.0 for by in way))
+        ways = list(order.values())
+        needed = {way for free, _, way in ways if not free}  # best all in the same direction
+        for chain, _ in sorted(chains, key=lambda chain: min((free, way not in needed, slanted, -ways.count((free, slanted, way)), way)
+                                                             for free, slanted, way in (order.get(edge, (2, 2, ())) for edge, _ in chain[0]))):
+            ends = [(key, edge) for edge, _ in chain for key in set(edge.keys()) if key in choice]
+            if ends and all(key not in done and edge in choice[key] for key, edge in ends):
+                first += [edge for edge, _ in chain]
                 done |= {key for key, _ in ends}
         if set(choice) - done:
             raise Unsupported('the order in which to fillet edges')
         return first
 
-    @staticmethod
-    def _way(edge):
-        """the same for edges that are parallel"""
-        way = _tangent(edge)._key()
-        return max(way, tuple(-by + 0.0 for by in way))
-
     def chains(self):
         """the chosen edges as (runs of (edge, is it backwards), the way out of the flat face on their left)"""
         left, out, faces = dict(self.chosen), [], {}
-        for edge in left.values():
+        for edge in left:
             for face in edge.on:
                 if face.is_planar:
-                    faces.setdefault(id(face), (face, []))[1].append(edge)
-        for face, edges in sorted(faces.values(), key=lambda item: -len(item[1])):
+                    faces.setdefault(face, []).append(edge)
+        for face, edges in sorted(faces.items(), key=lambda item: -len(item[1])):
             for edge in edges:
-                if id(edge) not in left:
+                if edge not in left:
                     continue
-                chain = [(left.pop(id(edge)), edge.on[0] is not face)]
+                del left[edge]
+                chain = [(edge, edge.on[0] is not face)]
                 for ahead in (True, False):
                     while True:
                         last, turned = chain[-1 if ahead else 0]
                         key = last.keys()[ahead != turned]
-                        following = [other for other in self._ending(face, key) if id(other) in left]
+                        following = [other for other in self._ending(face, key) if other in left]
                         if len(following) != 1 or len(self._chosen_at(key)) != 2 or not _alike(last, following[0], face):
                             break
-                        other = left.pop(id(following[0]))
-                        chain.insert(len(chain) if ahead else 0, (other, other.on[0] is not face))
+                        del left[following[0]]
+                        chain.insert(len(chain) if ahead else 0, (following[0], following[0].on[0] is not face))
                 out.append((chain, face.surface.way))
-        return out + [([(edge, False)], None) for edge in left.values()]
+        return out + [([(edge, False)], None) for edge in left]
+
+
+def _leaving(edge, key):
+    return _tangent(edge) if edge.keys()[0] == key else -_tangent(edge, True)
 
 
 def _alike(one, two, face):
@@ -414,16 +416,16 @@ class Sweep:
         """how it stops: against a face, or in the air, or at a chamfer that it meets there"""
         edge, turned = self.chain[at]
         point, key, chosen = edge.ends()[turned != bool(at)], edge.keys()[turned != bool(at)], self.corners.chosen
-        others = [other for other in self.corners.star(key, edge) if other is not edge]
+        others = [other for other in self.corners.star(key, edge)[0] if other is not edge]
         if len(others) != 2:
             raise Unsupported('a fillet or chamfer of an edge that ends where many others meet')
         same = [other for other in others if (_bend(other) > 0) == self.convex]
-        picked = [other for other in others if id(other) in chosen]
+        picked = [other for other in others if other in chosen]
         if len(same) == 1 and not (picked == same and edge.is_line):
             raise Unsupported('a fillet or chamfer of an edge that ends where another one goes around the corner')
         if picked and not same:
             raise Unsupported('a fillet that meets another one in an inside corner')
-        walls = [face for face in self.corners._stars[key][1] if face not in edge.on]
+        walls = [face for face in self.corners.star(key)[1] if face not in edge.on]
         flat = len(walls) == 1 and walls[0].is_planar
         if not flat and len(same) < 2:
             raise Unsupported('a fillet or chamfer that ends at a round face')
@@ -526,7 +528,7 @@ def _joined(meshes):
 
 def _corner_cut(corners, key, size):
     """where three chamfers meet there is one more flat face, through the three points where they cross on the old faces"""
-    corner, (edges, faces) = Vector(*key), corners._stars[key]
+    corner, (edges, faces) = Vector(*key), corners.star(key)
     convex = {_bend(edge) > 0 for edge in edges}
     outs = [face.out_at(corner) for face in faces]
     # OCC does that up to 20 degrees off square, and then makes other patches
@@ -563,9 +565,9 @@ def _check(solid, corners, sweeps, full, size):
                 raise Unsupported('a fillet or chamfer that is too large here')
     for key in full:  # near these the border is cut off by the other two
         spots = [own[np.linalg.norm(own - key, axis=1) > 3 * size] for own in spots]
-    met = {key for edge in corners.chosen.values() for key in edge.keys()}
-    faces = {id(face): face for edge in corners.chosen.values() for face in edge.on}
-    for edge in {id(edge): edge for face in faces.values() for edge in face._edges if id(edge) not in corners.chosen}.values():
+    met = {key for edge in corners.chosen for key in edge.keys()}
+    for edge in {edge: None for face in {face for edge in corners.chosen for face in edge.on} for edge in face._edges
+                 if edge not in corners.chosen}:
         points = edge.polyline()
         ends = [key in met for key in edge.keys()]
         spots.append(points[[0, -1]][~np.array(ends)] if any(ends) else points)
