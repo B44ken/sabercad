@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -6,6 +8,73 @@ VIEWS = {
     'front right': (0.6, -1, 0.6), 'back left, from below': (-0.6, 1, -0.6),
     'front': (0, -1, 0), 'front, cut through the middle': (0, -1, 0),
 }
+BATCH = 1 << 17  # pixels filled in one go, few enough to stay in the cache
+
+
+def raster(x, y, z, width, height, cut):
+    """z-buffer. x, y in pixels and z towards the eye, three corners per triangle, a row each.
+    the triangle seen at every pixel, -1 where there is none. cut: nothing with z above 0"""
+    seen = np.full(width * height, -1)
+    depth = np.full(width * height, -np.inf)
+
+    # most tiny triangles lie between the pixels and can go at once
+    left = np.maximum(np.ceil(np.minimum(np.minimum(x[0], x[1]), x[2]) - 1e-7), 0)
+    right = np.minimum(np.floor(np.maximum(np.maximum(x[0], x[1]), x[2]) + 1e-7), width - 1)
+    top = np.maximum(np.ceil(np.minimum(np.minimum(y[0], y[1]), y[2]) - 1e-7), 0)
+    bottom = np.minimum(np.floor(np.maximum(np.maximum(y[0], y[1]), y[2]) + 1e-7), height - 1)
+    area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
+    keep = (left <= right) & (top <= bottom) & (np.abs(area) > 1e-8)  # no area: seen edge on
+    if cut:
+        keep &= np.minimum(np.minimum(z[0], z[1]), z[2]) <= 0
+    index = np.flatnonzero(keep)
+    x, y, z, area = x[:, index], y[:, index], z[:, index], area[index]
+
+    slope_x = ((z[1] - z[0]) * (y[2] - y[0]) - (z[2] - z[0]) * (y[1] - y[0])) / area
+    slope_y = ((x[1] - x[0]) * (z[2] - z[0]) - (x[2] - x[0]) * (z[1] - z[0])) / area
+    flat = z[0] - slope_x * x[0] - slope_y * y[0]
+
+    # corners from top to bottom: a, b, c. neighbours then work out their shared side in the same way
+    order = np.argsort(y, axis=0)
+    (xa, xb, xc), (ya, yb, yc) = np.take_along_axis(x, order, 0), np.take_along_axis(y, order, 0)
+
+    # one span for every row of every triangle
+    rows = (bottom[index] - top[index]).astype(np.int64) + 1
+    of = np.repeat(np.arange(len(index)), rows)
+    row = np.arange(len(of)) + np.repeat(top[index].astype(np.int64) - (np.cumsum(rows) - rows), rows)
+    ya, yb, yc, xa, xb, xc = ya[of], yb[of], yc[of], xa[of], xb[of], xc[of]
+    with np.errstate(divide='ignore', invalid='ignore'):  # level sides, which are not used
+        long = xa + np.clip((row - ya) / (yc - ya), 0, 1) * (xc - xa)
+        upper = (row < yb) | (yc == yb)
+        short = np.where(upper, xa + np.clip((row - ya) / (yb - ya), 0, 1) * (xb - xa),
+                         xb + np.clip((row - yb) / (yc - yb), 0, 1) * (xc - xb))
+    first = np.maximum(np.ceil(np.minimum(long, short) - 1e-7), 0).astype(np.int64)
+    count = np.minimum(np.floor(np.maximum(long, short) + 1e-7), width - 1).astype(np.int64) - first + 1
+    filled = count > 0
+    of, row, first, count = of[filled], row[filled], first[filled], count[filled]
+
+    step = slope_x[of]
+    start = flat[of] + slope_y[of] * row + step * first
+    where = row * width + first
+    triangle = index[of]
+    end = np.cumsum(count)
+    total = int(end[-1]) if len(end) else 0
+    cuts = [0, *np.searchsorted(end, range(BATCH, total, BATCH)).tolist(), len(end)]
+    for a, b in zip(cuts, cuts[1:]):
+        n = count[a:b]
+        if not len(n):
+            continue
+        before = end[a:b] - n - (end[a] - n[0])
+        along = np.arange(int(before[-1] + n[-1]))
+        pixel = along + np.repeat(where[a:b] - before, n)
+        near = along * np.repeat(step[a:b], n) + np.repeat(start[a:b] - step[a:b] * before, n)
+        who = np.repeat(triangle[a:b], n)
+        if cut:
+            behind = near <= 0
+            pixel, near, who = pixel[behind], near[behind], who[behind]
+        np.maximum.at(depth, pixel, near)
+        won = np.flatnonzero(near >= depth[pixel])
+        seen[pixel[won]] = who[won]
+    return seen.reshape(height, width)
 
 
 def picture(mesh, face_of, toward, size, cut=False):
@@ -14,28 +83,29 @@ def picture(mesh, face_of, toward, size, cut=False):
     right = np.cross((0, 0, 1), toward)
     right /= np.linalg.norm(right)
     up = np.cross(toward, right)
-    middle, reach = mesh.bounds.mean(0), np.ptp(mesh.bounds, 0).max() * 2
-    flat = (mesh.vertices - middle) @ np.array([right, up]).T
+    corners = mesh.vertices - mesh.bounds.mean(0)
+    u, v, z = corners @ right, corners @ up, corners @ toward
     width, height = size[0] * 2, size[1] * 2  # twice as fine, and made smaller at the end
-    scale = 1.1 * max(np.ptp(flat[:, 0]) / width, np.ptp(flat[:, 1]) / height)
-    x, y = np.meshgrid(np.arange(width) - width / 2, height / 2 - np.arange(height))
-    x, y = x * scale + (flat[:, 0].min() + flat[:, 0].max()) / 2, y * scale + (flat[:, 1].min() + flat[:, 1].max()) / 2
-    start = middle + x.reshape(-1, 1) * right + y.reshape(-1, 1) * up + toward * (0 if cut else reach)
-    hit = mesh.ray.intersects_first(start, np.tile(-toward, (len(start), 1)))
+    scale = 1.1 * max(np.ptp(u) / width, np.ptp(v) / height)
+    x = (u - (u.min() + u.max()) / 2) / scale + width / 2
+    y = height / 2 - (v - (v.min() + v.max()) / 2) / scale
+    faces = mesh.faces.T
+    seen = raster(x[faces], y[faces], z[faces], width, height, cut)
 
-    normal = mesh.face_normals[hit]
+    # the colour and face of every triangle, and one more at the end for none, which is where -1 leads
     light = toward + right / 3
-    shade = 0.45 + 0.55 * np.clip(normal @ light / np.linalg.norm(light), 0, 1)
-    colour = np.array(GREY) * shade[:, None]
-    colour[normal @ toward < 0] = CUT
-    face = np.where(hit < 0, -1, face_of[hit]).reshape(height, width)
-    edge = np.zeros_like(face, bool)
-    edge[:, 1:] |= face[:, 1:] != face[:, :-1]
+    shade = 0.45 + 0.55 * np.clip(mesh.face_normals @ light / np.linalg.norm(light), 0, 1)
+    paint = np.zeros((len(shade) + 1, 4), np.uint8)
+    paint[:-1, :3] = np.array(GREY) * shade[:, None]
+    paint[:-1, :3][mesh.face_normals @ toward < 0] = CUT
+    paint[:-1, 3] = 255
+    pixels = paint.view(np.uint32).ravel()[seen]
+    face = np.append(face_of, -1)[seen]
+    edge = np.zeros(face.shape, bool)
+    edge[:, 1:] = face[:, 1:] != face[:, :-1]
     edge[1:] |= face[1:] != face[:-1]
-    colour[edge.ravel()] = INK
-    seen = np.where((hit >= 0) | edge.ravel(), 255, 0)
-    pixels = np.column_stack([colour, seen]).reshape(height, width, 4).astype('uint8')
-    return Image.fromarray(pixels).resize(size, Image.Resampling.BOX)
+    pixels[edge] = np.array([*INK, 255], np.uint8).view(np.uint32)[0]
+    return Image.frombuffer('RGBA', (width, height), pixels, 'raw', 'RGBA', 0, 1).resize(size, Image.Resampling.BOX)
 
 
 def thumb(mesh, face_of):
@@ -45,9 +115,10 @@ def thumb(mesh, face_of):
 def sheet(mesh, face_of):
     width, height = 560, 440
     out = Image.new('RGB', (width * 2, height * 2), 'white')
-    for index, (name, toward) in enumerate(VIEWS.items()):
-        view = picture(mesh, face_of, toward, (width, height), cut='cut' in name)
-        corner = index % 2 * width, index // 2 * height
-        out.paste(view, corner, view)
-        ImageDraw.Draw(out).text((corner[0] + 8, corner[1] + 6), name, INK, font_size=16)
+    with ThreadPoolExecutor() as pool:  # made anew each time, so that it works after a fork
+        views = pool.map(lambda view: picture(mesh, face_of, view[1], (width, height), 'cut' in view[0]), VIEWS.items())
+        for index, (name, view) in enumerate(zip(VIEWS, views)):
+            corner = index % 2 * width, index // 2 * height
+            out.paste(view, corner, view)
+            ImageDraw.Draw(out).text((corner[0] + 8, corner[1] + 6), name, INK, font_size=16)
     return out
