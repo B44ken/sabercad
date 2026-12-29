@@ -454,9 +454,17 @@ def offset(objects=None, amount=0, *, kind=Kind.ARC, mode=Mode.REPLACE):
     things = _own(objects)
     if amount == 0 or kind == Kind.TANGENT or not all(isinstance(thing, Sketch) for thing in things):
         raise Unsupported('offset like this')
-    made = [Sketch.of(flat.offset_loops(flat.outlines(face, thing.place), amount, kind == Kind.ARC), thing.place, thing.up)
+    made = [Sketch.of(flat.offset_loops(flat.outlines(face, thing.place), amount, kind == Kind.ARC), thing.place, thing.up,
+                      face.surface.x and thing.place.inverse().turn(face.surface.x))
             for thing in things for face in thing.faces()]
     return _give(_together(made), mode)
+
+
+def mirror(objects=None, about=Plane.XZ, mode=Mode.ADD):
+    things = [flat.sketches([thing])[0] if isinstance(thing, Face) else thing for thing in _own(objects)]
+    if not all(isinstance(thing, Compound) for thing in things) and not all(isinstance(thing, Sketch) for thing in things):
+        raise Unsupported('mirror of anything but solids or sketches')
+    return _give(_together([thing.mirror(about) for thing in things]), mode)
 
 
 def _context_pick(what):
@@ -485,5 +493,5 @@ Align Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterOf Circl
 CounterSinkHole Curve Cylinder Edge Ellipse FT Face GeomType GridLocations Hole IN Keep Kind Line Location Locations M MM Mode
 Part Plane PolarLocations Polygon Polyline Pos Rectangle RectangleRounded RegularPolygon Rot Rotation Select ShapeList
 Sketch SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU ThreePointArc Vector Vertex Wire add chamfer
-edges export_stl extrude faces fillet insert make_face offset revolve solids sweep vertices wires
+edges export_stl extrude faces fillet insert make_face mirror offset revolve solids sweep vertices wires
 """.split()

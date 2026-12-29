@@ -13,8 +13,9 @@ from .space import GeomType, Location, Plane, Unsupported, Vector
 def box(length, width, height):
     if min(length, width, height) <= 0:
         raise ValueError('a box needs sizes above 0')
-    levels = [[(0.0, -height / 2), (0.0, height / 2)]]
-    return Part(solid=walls([rectangle_loop(length, width)], levels, Location(), x=(1, 0, 0), side_x=(0, 0, 1)))
+    loop, levels = rectangle_loop(length, width), [[(0.0, -height / 2), (0.0, height / 2)]]
+    loop.drawn = [(0, 0, 1)] * 4
+    return Part(solid=walls([loop], levels, Location(), x=(1, 0, 0)))
 
 
 def cylinder(radius, height):
@@ -159,7 +160,7 @@ def turned_surface(loop, i, place):
         if abs(away) < 1e-9:
             return GeomType.SPHERE, place.point((0, 0, height)), None, radius
         return GeomType.TORUS, place.point((0, 0, height)), up, radius, True, None, abs(away)
-    return GeomType.OTHER, place.position, up, source
+    return GeomType.OTHER, place.position, up, source, True, place.x_axis.direction
 
 
 def revolve(sketch, axis, angle):

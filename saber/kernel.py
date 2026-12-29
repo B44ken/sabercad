@@ -24,18 +24,18 @@ def number(count, maker):
 
 class Surface:
     """`goes_around`: it can meet itself, unlike what a fillet makes in a corner. `x`: what x of a plane made from a flat face is
-    in build123d, if that is certain. `wide`: how far the middle of a ring is from its axis"""
-    __slots__ = 'kind', 'point', 'way', 'radius', 'goes_around', 'x', 'wide'
+    in build123d, if that is certain. `drawn`: that is the way a line was drawn. `wide`: how far the middle of a ring is from its axis"""
+    __slots__ = 'kind', 'point', 'way', 'radius', 'goes_around', 'x', 'wide', 'drawn'
 
-    def __init__(self, kind, point=None, way=None, radius=None, goes_around=True, x=None, wide=None):
-        self.wide = wide
+    def __init__(self, kind, point=None, way=None, radius=None, goes_around=True, x=None, wide=None, drawn=False):
+        self.wide, self.drawn = wide, drawn
         self.kind, self.radius, self.goes_around = kind, radius, goes_around and point is not None
         self.point, self.way, self.x = (v if v is None or isinstance(v, Vector) else Vector(v) for v in (point, way, x))
 
     def moved(self, place):
         """a sketch that was extruded is stretched along its normal, so `place` can change lengths"""
         return Surface(self.kind, self.point and place.point(self.point), self.way and place.turn(self.way).normalized(),
-                       self.radius, self.goes_around, self.x and place.turn(self.x), self.wide)
+                       self.radius, self.goes_around, self.x and place.turn(self.x), self.wide, self.drawn)
 
     def same(self, other):
         if self is other:
@@ -44,7 +44,7 @@ class Surface:
             return False
         if self.kind == GeomType.OTHER:  # radius is the curve it comes from
             return (self.radius is not None and self.radius == other.radius and (self.point - other.point).length < 1e-6
-                    and (self.way - other.way).length < 1e-6)
+                    and (self.way - other.way).length < 1e-6 and (self.x - other.x).length < 1e-6)
         if self.kind == GeomType.PLANE:
             return (self.way - other.way).length < 1e-6 and abs((self.point - other.point).dot(self.way)) < 1e-6
         if self.kind == GeomType.CYLINDER:
@@ -332,7 +332,8 @@ def topology_of(solid):
         if surfaces[one].same(surfaces[two]):
             one, two = sorted((root(one), root(two)))
             parent[two] = one
-            if None in (surfaces[one].x, surfaces[two].x) or (surfaces[one].x - surfaces[two].x).length > 1e-6:
+            # lines that are joined in a sketch are drawn anew
+            if surfaces[one].drawn or surfaces[two].drawn or None in (surfaces[one].x, surfaces[two].x) or (surfaces[one].x - surfaces[two].x).length > 1e-6:
                 surfaces[one].x = None
     label = np.array([root(i) for i in range(len(surfaces))])[label]
     # pieces that hang together: the lowest number spreads to the neighbours
@@ -502,6 +503,13 @@ def _round_edge(one, two, points):
 
 # solids
 
+def reflection(plane):
+    """what a mirror does, as a Location"""
+    z = plane.z_dir
+    rows = tuple(tuple(float(i == j) - 2 * a * b for j, b in enumerate(z)) for i, a in enumerate(z))
+    return Location.of(rows, tuple(z * (2 * plane.origin.dot(z))))
+
+
 class Body(Known):
     """what solids and sketches have in common. `solid` is None if there is nothing"""
     label, owner, parts, _topology = '', None, None, None
@@ -529,6 +537,12 @@ class Body(Known):
             for face in self._topology[0]:
                 face.owner = self
         return self._topology
+
+    def rotate(self, axis, angle):
+        return self.moved(axis.turned(angle))
+
+    def mirror(self, plane=Plane.XY):
+        return self.moved(reflection(plane))
 
     def faces(self):
         return ShapeList(face for body in self.bodies() if body for face in body._known()[0])
