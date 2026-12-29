@@ -31,6 +31,7 @@ class Surface:
         self.wide, self.drawn = wide, drawn
         self.kind, self.radius, self.goes_around = kind, radius, goes_around and point is not None
         self.point, self.way, self.x = (v if v is None or isinstance(v, Vector) else Vector(v) for v in (point, way, x))
+        self.x = self.x and self.x.normalized()
 
     def moved(self, place):
         """a sketch that was extruded is stretched along its normal, so `place` can change lengths"""
@@ -42,19 +43,19 @@ class Surface:
             return True
         if self.kind != other.kind:
             return False
+        close = lambda a, b: (a - b).length < 1e-6
         if self.kind == GeomType.OTHER:  # radius is the curve it comes from
-            return (self.radius is not None and self.radius == other.radius and (self.point - other.point).length < 1e-6
-                    and (self.way - other.way).length < 1e-6 and (self.x - other.x).length < 1e-6)
+            return self.radius is not None and self.radius == other.radius and all(
+                close(*pair) for pair in ((self.point, other.point), (self.way, other.way), (self.x, other.x)))
         if self.kind == GeomType.PLANE:
-            return (self.way - other.way).length < 1e-6 and abs((self.point - other.point).dot(self.way)) < 1e-6
-        if self.kind == GeomType.CYLINDER:
-            return (abs(self.radius - other.radius) < 1e-6 and self.way.cross(other.way).length < 1e-6
-                    and (other.point - self.point).cross(self.way).length < 1e-6)
-        if self.kind == GeomType.SPHERE:
-            return abs(self.radius - other.radius) < 1e-6 and (self.point - other.point).length < 1e-6
+            return close(self.way, other.way) and abs((self.point - other.point).dot(self.way)) < 1e-6
         if self.kind == GeomType.CONE:  # point is the tip, radius how much it opens per length
-            return ((self.point - other.point).length < 1e-6 and (self.way * self.radius - other.way * other.radius).length < 1e-6)
-        return False
+            return close(self.point, other.point) and close(self.way * self.radius, other.way * other.radius)
+        if abs(self.radius - other.radius) > 1e-6 or self.way and self.way.cross(other.way).length > 1e-6:
+            return False
+        if self.kind == GeomType.CYLINDER:
+            return (other.point - self.point).cross(self.way).length < 1e-6
+        return close(self.point, other.point) and abs((self.wide or 0) - (other.wide or 0)) < 1e-6  # a ball or a ring
 
 
 def surface(which):
@@ -69,26 +70,6 @@ def solid_of(points, triangles, faces):
     if made.status() != Error.NoError or made.is_empty():
         raise Unsupported('a shape that does not close')
     return made
-
-
-def _grid(points, around, up, close_around=True, close_up=False):
-    """two triangles for each square of a grid of point numbers, `up` rows of `around`"""
-    index = np.arange(points, points + around * up).reshape(up, around)
-    if close_up:
-        index = np.concatenate([index, index[:1]])
-    if close_around:
-        index = np.concatenate([index, index[:, :1]], 1)
-    a, b, c, d = index[:-1, :-1], index[:-1, 1:], index[1:, 1:], index[1:, :-1]
-    return np.stack([a, b, c, a, c, d], -1).reshape(-1, 3)
-
-
-def _weld(triangles, faces, points):
-    """corners in the very same place are made one, and triangles that have become a line go"""
-    _, first, same = np.unique(np.round(points, 9) + 0.0, axis=0, return_index=True, return_inverse=True)
-    triangles = first[same.reshape(-1)][triangles]
-    a, b, c = triangles.T
-    keep = (a != b) & (b != c) & (c != a)
-    return triangles[keep], faces[keep]
 
 
 # faces and edges of solids
@@ -321,32 +302,18 @@ def topology_of(solid):
     other = np.empty_like(owner)
     other[order] = owner[back]
     # surfaces that are the same where they touch become one
-    parent = list(range(len(surfaces)))
-
-    def root(i):
-        while parent[i] != i:
-            i = parent[i]
-        return i
     one, two = label[owner], label[other]
-    for one, two in (divmod(key, len(keys)) for key in set((one * len(keys) + two)[one < two].tolist())):
-        if surfaces[one].same(surfaces[two]):
-            one, two = sorted((root(one), root(two)))
-            parent[two] = one
-            # lines that are joined in a sketch are drawn anew
-            if surfaces[one].drawn or surfaces[two].drawn or None in (surfaces[one].x, surfaces[two].x) or (surfaces[one].x - surfaces[two].x).length > 1e-6:
-                surfaces[one].x = None
-    label = np.array([root(i) for i in range(len(surfaces))])[label]
-    # pieces that hang together: the lowest number spreads to the neighbours
+    pairs = [divmod(key, len(keys)) for key in set((one * len(keys) + two)[one < two].tolist())]
+    pairs = [pair for pair in pairs if surfaces[pair[0]].same(surfaces[pair[1]])]
+    if pairs:
+        group = _groups(len(keys), *np.array(pairs).T)
+        for one, two in pairs:
+            low, own, next_to = surfaces[group[one]], surfaces[one], surfaces[two]
+            if own.drawn or next_to.drawn or None in (own.x, next_to.x) or (own.x - next_to.x).length > 1e-6:  # lines that are joined in a sketch are drawn anew
+                low.x = None
+        label = group[label]
     inside = label[owner] == label[other]
-    one, two = owner[inside], other[inside]
-    piece = np.arange(len(triangles))
-    while True:
-        low = piece.copy()
-        np.minimum.at(low, one, piece[two])
-        low = low[low]
-        if (low == piece).all():
-            break
-        piece = low
+    piece = _groups(len(triangles), owner[inside], other[inside])
     _, first, face = np.unique(piece, return_index=True, return_inverse=True)
     face = face.reshape(-1)
     double = np.linalg.norm(across, axis=1)
@@ -409,6 +376,19 @@ def topology_of(solid):
     return faces, face, points, triangles
 
 
+def _groups(count, one, two):
+    """things that hang together, by pairs of neighbours: for each the lowest number in its group"""
+    group = np.arange(count)
+    while True:
+        low = group.copy()
+        np.minimum.at(low, one, group[two])
+        np.minimum.at(low, two, group[one])
+        low = low[low]
+        if (low == group).all():
+            return group
+        group = low
+
+
 def _lines_of(sides, stop):
     """sides put end to end, up to the corners, in the direction that they have"""
     next_to, ahead = {}, set(map(tuple, sides))
@@ -431,33 +411,21 @@ def _lines_of(sides, stop):
 
 
 def _edge_between(one, two, points, closed):
-    kinds = {one.kind, two.kind}
     a, b = points[0], points[-1]
-    if not closed:
-        straight = len(points) == 2
-        if not straight:
-            way = (b - a) / np.linalg.norm(b - a)
-            away = points - a
-            straight = np.abs(away - (away @ way)[:, None] * way).max() < 1e-6
-        if straight and (kinds == {GeomType.PLANE} or (
-                len(points) == 2 or kinds == {GeomType.PLANE, GeomType.CYLINDER} or GeomType.OTHER in kinds)
-                and not _round_edge(one, two, points)):
-            return Edge(GeomType.LINE, (Vector(a), Vector(b)))
     circle = _round_edge(one, two, points)
     if circle is None:
+        away = points - a
+        if not closed and np.linalg.norm(np.cross(away, b - a), axis=1).max() < 1e-6 * np.linalg.norm(b - a):
+            return Edge(GeomType.LINE, (Vector(a), Vector(b)))
         return Traced(points, closed)
     middle, way, radius = circle
     start = Vector(a) - middle
     x = (start - way * start.dot(way)).normalized() * radius
     y = way.cross(x)
-    step = Vector(points[1]) - middle
-    if step.dot(y) < 0:
+    if (Vector(points[1]) - middle).dot(y) < 0:
         y = -y
-    if closed:
-        end = 2 * pi
-    else:
-        last = Vector(b) - middle
-        end = atan2(last.dot(y), last.dot(x)) % (2 * pi)
+    last = Vector(b) - middle
+    end = 2 * pi if closed else atan2(last.dot(y), last.dot(x)) % (2 * pi)
     edge = Edge(GeomType.CIRCLE, (middle, x, y, 0.0, end))
     edge.points, edge.loose = points, closed
     return edge
@@ -468,36 +436,19 @@ def _round_edge(one, two, points):
     round_ones = [face.surface for face in (one, two) if face.kind in (GeomType.CYLINDER, GeomType.CONE, GeomType.TORUS)]
     balls = [face.surface for face in (one, two) if face.kind == GeomType.SPHERE]
     flats = [face.surface for face in (one, two) if face.kind == GeomType.PLANE]
-    if flats and balls:
-        point, way = balls[0].point, flats[0].way
-    elif flats and round_ones:
-        point, way = round_ones[0].point, round_ones[0].way
-        if way.cross(flats[0].way).length > 1e-6:
-            return None
-    elif len(round_ones) == 2 or round_ones and balls:
-        point, way = round_ones[0].point, round_ones[0].way
-        other = (round_ones[1:] or balls)[0]
-        if (other.point - point).cross(way).length > 1e-6 or (other.way and other.way.cross(way).length > 1e-6):
-            return None
-    elif len(balls) == 2:
-        way = balls[1].point - balls[0].point
-        if way.length < 1e-6:
-            return None
-        point, way = balls[0].point, way.normalized()
-    else:
+    if not round_ones and not (balls and flats):
         return None
+    point, way = (round_ones or balls)[0].point, (round_ones or flats)[0].way
     away = points - np.array([*point])
     along = away @ np.array([*way])
-    if np.ptp(along) > 2e-3:
-        return None
     radii = np.linalg.norm(away - along[:, None] * np.array([*way]), axis=1)
     radius = float(radii.max())  # the corners of the triangles are on the circle, what was cut later is a hair inside
+    if np.ptp(along) > 2e-3 or np.ptp(radii) > 0.005 * radius + 1e-5 or flats and way.cross(flats[0].way).length > 1e-6:
+        return None
     for surface in round_ones:
         if surface.kind == GeomType.CYLINDER and abs(surface.radius - radius) < 0.01 * radius:
             radius = surface.radius
-    if np.ptp(radii) > 0.005 * radius + 1e-5:
-        return None
-    height = (flats[0].point - point).dot(way) if flats and abs(flats[0].way.dot(way)) > 1 - 1e-9 else float(along.mean())
+    height = (flats[0].point - point).dot(way) if flats else float(along.mean())
     return point + way * height, way, radius
 
 
@@ -510,7 +461,15 @@ def reflection(plane):
     return Location.of(rows, tuple(z * (2 * plane.origin.dot(z))))
 
 
-class Body(Known):
+class Singles(Known):
+    vertex = lambda self: self.vertices().vertex()
+    edge = lambda self: self.edges().edge()
+    wire = lambda self: self.wires().wire()
+    face = lambda self: self.faces().face()
+    solid = lambda self: self.solids().solid()
+
+
+class Body(Singles):
     """what solids and sketches have in common. `solid` is None if there is nothing"""
     label, owner, parts, _topology = '', None, None, None
 
@@ -554,10 +513,6 @@ class Body(Known):
         return corners_of(self.edges(), self)
 
     wires = lambda self: self.faces().wires()
-    vertex = lambda self: self.vertices().vertex()
-    edge = lambda self: self.edges().edge()
-    wire = lambda self: self.wires().wire()
-    face = lambda self: self.faces().face()
     solids = lambda self: ShapeList()
 
 

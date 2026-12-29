@@ -1,14 +1,14 @@
 """flat shapes. a loop is a ring of points, and the runs of points that came from one curve each, so that it is known which part
 is a straight line and which is an arc around where. a sketch is a solid 1 thick, so that cutting and rounding it, and finding
 its edges and corners, is the same as for any solid. extruding only stretches it"""
-from math import atan2, cos, hypot, pi, radians, sin
+from math import atan2, cos, pi, radians, sin
 
 import numpy as np
 from manifold3d import CrossSection, FillRule, Manifold, OpType, triangulate
 
 from .curves import ShapeList, Wire, chain, flatten, steps
 from .kernel import Body, Face, number, reflection, solid_of
-from .space import TOLERANCE, Align, BoundBox, GeomType, Location, Plane, Unsupported, Vector
+from .space import Align, GeomType, Location, Plane, Unsupported, Vector
 
 LINE = 'line'  # what a straight run came from. an arc is ('arc', x, y, radius), anything else a tuple of its own
 
@@ -17,14 +17,19 @@ def is_arc(source):
     return source[0] == 'arc'
 
 
+def positive(*sizes):
+    if min(sizes) <= 0:
+        raise ValueError(f'a size that is not above 0: {min(sizes)}')
+
+
 class Loop:
     """`points`: n rows, the last one joins the first. `runs`: (source, first, last) with last > first, the first run
     starts at point 0 and the last one ends at n, which is point 0 again. `drawn`: for each run the direction in which its line
     was drawn, None if not known. it is x of a plane on the wall that is made from it"""
-    __slots__ = 'points', 'runs', 'drawn', '_along'
+    __slots__ = 'points', 'runs', 'drawn'
 
     def __init__(self, points, runs, drawn=None):
-        self.points, self.runs, self.drawn, self._along = points, runs, drawn or [None] * len(runs), None
+        self.points, self.runs, self.drawn = points, runs, drawn or [None] * len(runs)
 
     @classmethod
     def polygon(cls, points):
@@ -55,131 +60,27 @@ class Loop:
         points = np.roll(self.points[::-1], 1, 0)
         return Loop(points, [(source, count - last, count - first) for source, first, last in reversed(self.runs)], self.drawn[::-1])
 
-    def piece(self, first, last):
-        return self.points[np.arange(first, last + 1) % len(self.points)]
-
-    def corners(self):
-        """the points where one run ends and the next starts. a circle has one, where its seam is"""
-        return [first for _, first, _ in self.runs]
-
-    def changed(self, turn, move, scale=1.0):
-        """turn: 2 x 2, that keeps shapes similar"""
-        turn = np.asarray(turn)
-        points, runs = self.points @ turn.T + move, []
-        for source, first, last in self.runs:
-            if is_arc(source):
-                x, y = turn @ source[1:3] + move
-                source = 'arc', float(x), float(y), source[3] * scale
-            elif source is not LINE and (np.abs(turn - np.eye(2)).max() > 1e-9 or np.abs(move).max() > 1e-9):
-                source = 'curve', source, (np.round([*turn, move], 6) + 0.0).tolist()  # not where it was, so not the same
-            runs.append((source, first, last))
-        return Loop(points, runs, [None if way is None else turn @ way for way in self.drawn])
-
-    def along(self):
-        """for every point the direction in which the edge before it arrives, and in which the one after it leaves"""
-        if self._along is None:
-            self._along = self._ways()
-        return self._along
-
-    def _ways(self):
-        ahead = np.roll(self.points, -1, 0) - self.points
-        ahead /= np.hypot(*ahead.T)[:, None]
-        leave, arrive = ahead.copy(), np.roll(ahead, 1, 0)
-        for source, first, last in self.runs:
-            if source is LINE:
-                continue
-            index = np.arange(first, last + 1) % len(self.points)
-            if is_arc(source):
-                out = self.points[index] - source[1:3]
-                out /= np.hypot(*out.T)[:, None]
-                along = np.stack([-out[:, 1], out[:, 0]], 1)
-                if along[0] @ ahead[first] < 0:
-                    along = -along
-            else:
-                along = arrive[index] + leave[index]
-                along[0] = 2 * ahead[first] - ahead[(first + 1) % len(self.points)] if last - first > 1 else ahead[first]
-                along[-1] = 2 * arrive[index[-1]] - arrive[index[-2]] if last - first > 1 else arrive[index[-1]]
-                along /= np.hypot(*along.T)[:, None]
-            leave[index[:-1]], arrive[index[1:]] = along[:-1], along[1:]
-        return arrive, leave
-
-    def inward(self):
-        """how each point moves when the whole loop is moved inwards by 1 (a hole: into the material)"""
-        arrive, leave = self.along()
-        both = arrive + leave
-        size = 1 + (arrive * leave).sum(1)
-        if size.min() < 0.02:
-            raise Unsupported('moving a very sharp corner sideways')
-        # where an arc meets something at an angle the corner does not move along a straight line
-        for source, first, last in self.runs:
-            if source is not LINE:
-                for corner in (first, last % len(self.points)):
-                    if abs(arrive[corner] @ leave[corner]) < 1 - 1e-5:
-                        raise Unsupported('a chamfer, fillet or offset where a curve meets something at an angle')
-        return np.stack([-both[:, 1], both[:, 0]], 1) / size[:, None]
-
-    def inset(self, by, inward=None):
-        inward = self.inward() if inward is None else inward
-        runs = []
-        for source, first, last in self.runs:
-            if is_arc(source):
-                # towards the middle if that is on the inside
-                radius = source[3] - by * (1 if self.bulges(source, first) else -1)
-                if radius < -TOLERANCE:
-                    raise Unsupported('a chamfer, fillet or offset larger than an arc')
-                source = *source[:3], radius
-            elif source is not LINE:
-                source = 'curve', object()
-            runs.append((source, first, last))
-        return Loop(self.points + inward * by, runs, self.drawn)
-
-    def bulges(self, source, first):
-        a, b = self.points[first], self.points[(first + 1) % len(self.points)]
-        return (b[0] - a[0]) * (source[2] - a[1]) - (b[1] - a[1]) * (source[1] - a[0]) > 0
+    def moved(self, by):
+        """not for free curves, which are only known where they were drawn"""
+        runs = [(source if source is LINE else ('arc', source[1] + by[0], source[2] + by[1], source[3]), first, last)
+                for source, first, last in self.runs]
+        return Loop(self.points + by, runs, self.drawn)
 
 
-def check_moved(before, after):
-    """an offset is only right if no edge turned around and nothing ran into anything else"""
-    for old, new in zip(before, after):
-        a, b = (np.roll(loop.points, -1, 0) - loop.points for loop in (old, new))
-        if ((a * b).sum(1) < -1e-9).any():
-            raise Unsupported('a chamfer, fillet or offset that swallows an edge')
-    area = sum(loop.area() for loop in after)
-    if area <= 1e-9 or abs(CrossSection([loop.points for loop in after], FillRule.Positive).area() - area) > 1e-5 * max(1, area):
-        raise Unsupported('a chamfer, fillet or offset that runs into itself')
-
-
-def walls(loops, bands, place, closed=False, x=None):
-    """a solid from loops in the x and y of `place`. `bands`: the surfaces from the bottom up, each as its levels (moved inwards,
-    z). `closed`: the last level is the first one again,
-    without a top and bottom, and what is inside of the levels is solid. `x`: of the flat ends, see Surface"""
-    levels = [bands[0][0]] + [level for band in bands for level in band[1:]]
-    band = np.repeat(np.arange(len(bands)), [len(own) - 1 for own in bands])
-    points, triangles, faces, base = [], [], [], 0
+def prism(loops, x):
+    """a solid from z = -1 to 0. `x`: of its flat ends, see Surface"""
+    points = np.concatenate([loop.points for loop in loops])
+    count, flat = len(points), np.asarray(triangulate([loop.points for loop in loops]), 'i8')
+    cap = number(2, lambda i: (GeomType.PLANE, (0, 0, i - 1), (0, 0, 2 * i - 1), None, True, x))
+    triangles, faces, base = [flat[:, ::-1], flat + count], [np.full(len(flat), cap), np.full(len(flat), cap + 1)], 0
     for loop in loops:
-        count, inward = len(loop.points), loop.inward() if any(by for by, _ in levels) else 0.0
-        points += [np.column_stack([loop.points + inward * by, np.full(count, z)]) for by, z in levels[:len(levels) - closed]]
-        index = np.arange(base, base + count * (len(levels) - closed)).reshape(-1, count)
-        index = np.concatenate([index, index[:closed]])
-        triangles.append(grid(np.concatenate([index, index[:, :1]], 1)))
-        start = number(len(bands) * len(loop.runs), lambda i, loop=loop: side(
-            loop, bands[i // len(loop.runs)], place, i % len(loop.runs)))
-        run = np.repeat(np.arange(len(loop.runs)), [last - first for _, first, last in loop.runs])
-        faces.append(np.repeat((start + band[:, None] * len(loop.runs) + run).reshape(-1), 2))
-        base += count * (len(levels) - closed)
-    if not closed:
-        up = place.z_axis.direction
-        cap = number(2, lambda i: (GeomType.PLANE, place.point((0, 0, levels[-i][1])), up if i else -up, None, True, x))
-        counts = [len(loop.points) for loop in loops]
-        before = np.repeat(np.cumsum([0, *counts[:-1]]) * (len(levels) - 1), counts)  # the rings of other loops lie between
-        for i in (0, 1):
-            ends = [loop.points + loop.inward() * levels[-i][0] if levels[-i][0] else loop.points for loop in loops]
-            index = np.arange(len(before)) + before + (np.repeat(counts, counts) * (len(levels) - 1) if i else 0)
-            flat = np.asarray(triangulate(ends), 'i8')
-            triangles.append(index[flat if i else flat[:, ::-1]])
-            faces.append(np.full(len(flat), cap + i))
-    triangles = np.concatenate(triangles)
-    return solid_of(place.points(np.concatenate(points)), triangles[:, ::-1] if closed else triangles, np.concatenate(faces))
+        ring = np.array([*range(base, base + len(loop.points)), base])
+        triangles.append(grid(np.stack([ring, ring + count])))
+        start = number(len(loop.runs), lambda i, loop=loop: wall(loop, i))
+        faces.append(np.repeat(np.arange(start, start + len(loop.runs)), [2 * (last - first) for _, first, last in loop.runs]))
+        base += len(loop.points)
+    points = np.concatenate([np.column_stack([points, np.full(count, z)]) for z in (-1.0, 0.0)])
+    return solid_of(points, np.concatenate(triangles), np.concatenate(faces))
 
 
 def grid(index):
@@ -188,36 +89,16 @@ def grid(index):
     return np.stack([a, b, c, a, c, d], -1).reshape(-1, 3)
 
 
-def side(loop, band, place, run):
-    """the surface that one run of a loop makes from the first to the last level of a band. more than two levels are a fillet"""
+def wall(loop, run):
+    """the surface above one run of a loop"""
     source, first, last = loop.runs[run]
-    (by, z), (next_by, next_z) = band[0], band[-1]
-    size = max(by, next_by)  # of the fillet, and its middle is as far in, and as high as the lower or higher end of the band
-    middle = z if by < next_by else next_z
-    up = place.z_axis.direction
     if source is LINE:
-        (ax, ay), (bx, by_) = loop.points[first].tolist(), loop.points[last % len(loop.points)].tolist()
-        along = Vector(bx - ax, by_ - ay, 0).normalized()
-        inside = Vector(-along.Y, along.X, 0)
-        if len(band) > 2:
-            return GeomType.CYLINDER, place.point(inside * size + (ax, ay, middle)), place.turn(along), size
-        slope = inside * (next_by - by) + (0, 0, next_z - z)
-        x = None if loop.drawn[run] is None else place.turn(Vector(loop.drawn[run]).normalized())
-        return (GeomType.PLANE, place.point(inside * by + (ax, ay, z)), place.turn(along.cross(slope).normalized()), None, True, x,
-                None, x is not None and abs(x.dot(up)) < 0.5)
+        a, b = loop.points[first], loop.points[last % len(loop.points)]
+        x = loop.drawn[run]  # of a box it is up
+        return GeomType.PLANE, (*a, 0), Vector(b[1] - a[1], a[0] - b[0], 0).normalized(), None, True, x, None, x is not None and len(x) == 2
     if is_arc(source):
-        _, x, y, radius = source
-        inwards = 1 if loop.bulges(source, first) else -1
-        if len(band) > 2:
-            if abs(radius - size * inwards) < 1e-9:
-                return GeomType.SPHERE, place.point((x, y, middle)), None, size, False
-            return GeomType.TORUS, place.point((x, y, middle)), up, size, True, None, abs(radius - size * inwards)
-        low, high = radius - by * inwards, radius - next_by * inwards
-        if abs(high - low) < 1e-9:
-            return GeomType.CYLINDER, place.point((x, y, 0)), up, low
-        opens = (high - low) / (next_z - z)
-        return GeomType.CONE, place.point((x, y, z - low / opens)), up, opens
-    return GeomType.OTHER, place.position, up, source, True, place.turn((1, 2, 0))  # x tells it from its mirror image
+        return GeomType.CYLINDER, (*source[1:3], 0), (0, 0, 1), source[3]
+    return GeomType.OTHER, (0, 0, 0), (0, 0, 1), source, True, (1, 2, 0)  # x tells it from its mirror image
 
 
 def outlines(face, place):
@@ -265,7 +146,7 @@ class Sketch(Body):
 
     @classmethod
     def of(cls, loops, place=None, up=True, x=(1, 0, 0)):
-        return Sketch(walls(loops, [[(0.0, -1.0), (0.0, 0.0)]], Location(), x=x), place, up)
+        return Sketch(prism(loops, x), place, up)
 
     def in_place(self):
         return self.solid.transform(self.place.matrix())
@@ -287,14 +168,6 @@ class Sketch(Body):
                 and (edge.data[1] - edge.data[0]).cross(way).length < 1e-9]
 
     area = property(lambda self: self.solid.volume() if self.solid else 0.0)
-
-    def center(self, center_of=None):
-        faces = self.faces()
-        return sum((face.center(center_of) * face.area for face in faces), Vector()) / sum(face.area for face in faces)
-
-    def bounding_box(self):
-        points = np.concatenate([face._points() for face in self.faces()])
-        return BoundBox(points.min(0), points.max(0))
 
     def moved(self, location):
         return Sketch(self.solid, Location(location) * self.place, self.up)
@@ -355,13 +228,12 @@ def sketches(things):
 # the shapes there are
 
 def aligned(loops, align, rotation=0.0, x=(1, 0, 0)):
-    if align is not None:
-        align = align if isinstance(align, tuple) else (align, align)
-        points = np.concatenate([loop.points for loop in loops])
-        low, high = points.min(0), points.max(0)
-        move = [{Align.MIN: -a, Align.CENTER: -(a + b) / 2, Align.MAX: -b}.get(how, 0.0) for a, b, how in zip(low, high, align)]
-        if any(abs(by) > 1e-12 for by in move):
-            loops = [loop.changed(((1, 0), (0, 1)), np.array(move)) for loop in loops]
+    points = np.concatenate([loop.points for loop in loops])
+    low, high = points.min(0), points.max(0)
+    align = align if isinstance(align, tuple) else (align, align)
+    move = np.array([{Align.MIN: -a, Align.CENTER: -(a + b) / 2, Align.MAX: -b}.get(how, 0.0) for a, b, how in zip(low, high, align)])
+    if np.abs(move).max() > 1e-12:
+        loops = [loop.moved(move) for loop in loops]
     sketch = Sketch.of(loops, x=x)
     return sketch.moved(Location((0, 0, 0), rotation)) if rotation else sketch
 
@@ -376,28 +248,25 @@ def _arc(x, y, radius, start, size):
 
 
 def circle(radius, align=CENTERED):
-    if radius <= 0:
-        raise ValueError('a circle needs a radius above 0')
-    return aligned([Loop.join([_arc(0, 0, radius, 0, 2 * pi)])], None if align == CENTERED else align)
+    positive(radius)
+    return aligned([Loop.join([_arc(0, 0, radius, 0, 2 * pi)])], align)
 
 
-def ellipse(x_radius, y_radius, rotation=0, align=CENTERED):
-    if min(x_radius, y_radius) <= 0:
-        raise ValueError('an ellipse needs radii above 0')
+def ellipse(x_radius, y_radius, rotation=0):
+    positive(x_radius, y_radius)
     angle = np.linspace(0, 2 * pi, steps(max(x_radius, y_radius), 2 * pi) + 1)
     points = np.stack([x_radius * np.cos(angle), y_radius * np.sin(angle)], 1)
-    return aligned([Loop.join([(('curve', object()), points)])], None if align == CENTERED else align, rotation)
+    return aligned([Loop.join([(('curve', object()), points)])], None, rotation)
 
 
 def rectangle_loop(width, height):
-    if width <= 0 or height <= 0:
-        raise ValueError('a rectangle needs sizes above 0')
+    positive(width, height)
     x, y = width / 2, height / 2
     return Loop.polygon([(-x, -y), (x, -y), (x, y), (-x, y)]).upwards()
 
 
 def rectangle(width, height, rotation=0, align=CENTERED):
-    return aligned([rectangle_loop(width, height)], None if align == CENTERED else align, rotation)
+    return aligned([rectangle_loop(width, height)], align, rotation)
 
 
 def rectangle_rounded(width, height, radius, rotation=0, align=CENTERED):
@@ -407,67 +276,58 @@ def rectangle_rounded(width, height, radius, rotation=0, align=CENTERED):
     corners = [_arc(a, b, radius, turn * pi / 2, pi / 2) for turn, (a, b) in enumerate(((x, y), (-x, y), (-x, -y), (x, -y)))]
     parts = [part for i, corner in enumerate(corners) for part in (corner, (LINE, [corner[1][-1], corners[(i + 1) % 4][1][0]]))]
     lines = [None, (1, 0), None, (0, 1)] * 2
-    return aligned([Loop.join(parts, [way and np.array(way) for way in lines])], None if align == CENTERED else align, rotation)
+    return aligned([Loop.join(parts, [way and np.array(way) for way in lines])], align, rotation)
 
 
 def polygon(*points, rotation=0, align=None):
-    points = [(point.X, point.Y, point.Z) for point in flatten(points)]
-    if any(abs(z) > 1e-9 for _, _, z in points):
+    points = np.array([[*point] for point in flatten(points)])
+    if np.abs(points[:, 2]).max() > 1e-9:
         raise Unsupported('a Polygon out of the plane')
-    points = [point[:2] for point in points]
-    if hypot(points[0][0] - points[-1][0], points[0][1] - points[-1][1]) < 1e-6:
+    if np.abs(points[0] - points[-1]).max() < 1e-6:
         points = points[:-1]
     if len(points) < 3:
         raise ValueError('a polygon needs three points')
-    loop = Loop.polygon(points)
-    area = loop.area()
-    # one that crosses itself is not a face
-    if abs(CrossSection([loop.points], FillRule.NonZero).area() - abs(area)) > 1e-6 * max(1, abs(area)):
-        raise Unsupported('a polygon that crosses itself')
-    if area > 0:
-        return aligned([loop], align, rotation)
-    return -aligned([loop.reversed()], align, rotation, x=(-1, 0, 0))  # clockwise is a face that looks down
+    loop = Loop.polygon(points[:, :2])
+    if loop.area() > 0:
+        return aligned([_simple(loop)], align, rotation)
+    return -aligned([_simple(loop.reversed())], align, rotation, x=(-1, 0, 0))  # clockwise is a face that looks down
+
+
+def _simple(loop):
+    if abs(CrossSection([loop.points], FillRule.Positive).area() - loop.area()) > 1e-6 * max(1, loop.area()):
+        raise Unsupported('an outline that crosses itself')
+    return loop
 
 
 def regular_polygon(radius, side_count, major_radius=True, rotation=0, align=CENTERED):
     if side_count < 3:
         raise ValueError('RegularPolygon must have at least three sides')
     radius = radius if major_radius else radius / cos(pi / side_count)
-    angles = [i * 2 * pi / side_count + radians(rotation) for i in range(side_count)]
-    points = np.array([(radius * cos(angle), radius * sin(angle)) for angle in angles])
-    align = align if isinstance(align, tuple) else (align, align)
-    low, high = points.min(0), points.max(0)
+    angle = np.arange(side_count) * 2 * pi / side_count + radians(rotation)
+    points = radius * np.stack([np.cos(angle), np.sin(angle)], 1)
     # centered is around the middle of the circle here, not of the box
-    points += [{Align.MIN: -a, Align.MAX: -b}.get(how, 0.0) for a, b, how in zip(low, high, align)]
-    return Sketch.of([Loop.polygon(points)])
+    return aligned([Loop.polygon(points)], tuple(None if how == Align.CENTER else how for how in (align if isinstance(align, tuple) else (align,) * 2)))
 
 
-def slot(ax, ay, bx, by, radius):
-    """around the line from a to b"""
-    turn = atan2(by - ay, bx - ax)
-    way = np.array([cos(turn), sin(turn)])
-    end, start = _arc(bx, by, radius, turn - pi / 2, pi), _arc(ax, ay, radius, turn + pi / 2, pi)
-    return Loop.join([end, (LINE, [end[1][-1], start[1][0]]), start, (LINE, [start[1][-1], end[1][0]])],
-                     [None, way, None, way])
-
-
-def slot_overall(width, height, rotation=0, align=CENTERED):
-    if width < height:
-        raise ValueError('Slot requires that width > height')
-    if width == height:
-        return circle(width / 2)
-    half = (width - height) / 2
-    return aligned([slot(-half, 0, half, 0, height / 2)], align, rotation)
+def slot(length, height, rotation=0, align=None):
+    """`length`: between the middles of the round ends"""
+    positive(length, height)
+    end, start = _arc(length / 2, 0, height / 2, -pi / 2, pi), _arc(-length / 2, 0, height / 2, pi / 2, pi)
+    way = np.array([1, 0])
+    loop = Loop.join([end, (LINE, [end[1][-1], start[1][0]]), start, (LINE, [start[1][-1], end[1][0]])], [None, way, None, way])
+    return aligned([loop], align, rotation)
 
 
 def slot_center_to_center(center_separation, height, rotation=0):
-    if center_separation <= 0:
-        raise ValueError('Requires center_separation > 0')
-    return aligned([slot(-center_separation / 2, 0, center_separation / 2, 0, height / 2)], None, rotation)
+    return slot(center_separation, height, rotation)
 
 
-def slot_curve(curve, height, rotation=0):
-    edge = curve.edges().edge() if len(curve.edges()) == 1 else None
+def slot_overall(width, height, rotation=0, align=CENTERED):
+    return circle(width / 2) if width == height else slot(width - height, height, rotation, align)
+
+
+def slot_arc(arc, height, rotation=0):
+    edge = arc.edges().edge() if len(arc.edges()) == 1 else None
     if edge is None or edge.geom_type != GeomType.CIRCLE or abs(edge.normal().Z) < 1 - 1e-9:
         raise Unsupported('a slot along anything but one arc')
     middle, across, along, start, end = edge.data
@@ -484,40 +344,6 @@ def slot_curve(curve, height, rotation=0):
     far = _arc(x + radius * cos(last), y + radius * sin(last), half, last, pi)
     near = _arc(x + radius * cos(first), y + radius * sin(first), half, first + pi, pi)
     return aligned([Loop.join([(outer, there), far, (inner, back), near])], None, rotation)
-
-
-def offset_loops(before, amount, round_outside=True):
-    """moved outwards by `amount`. the corners become arcs, or stay sharp"""
-    loops = []
-    for loop in before:
-        sharp = loop.inset(-amount)
-        if round_outside:
-            arrive, leave = loop.along()
-            turn = arrive[:, 0] * leave[:, 1] - arrive[:, 1] * leave[:, 0]
-            parts, drawn = [], []
-            for (source, first, last), way in zip(sharp.runs, sharp.drawn):
-                corner = first
-                if turn[corner] * amount > 1e-6:
-                    x, y = loop.points[corner]
-                    start = atan2(-arrive[corner, 0], arrive[corner, 1])
-                    size = atan2(turn[corner], arrive[corner] @ leave[corner])
-                    if amount < 0:
-                        start += pi
-                    parts.append(_arc(x, y, abs(amount), start, size))
-                    drawn.append(None)
-                piece = sharp.piece(first, last).copy()
-                for end, at in ((0, first), (-1, last % len(loop.points))):
-                    if turn[at] * amount > 1e-6:
-                        along = leave[at] if end == 0 else arrive[at]
-                        piece[end] = loop.points[at] + amount * np.array([along[1], -along[0]])
-                parts.append((source, piece))
-                drawn.append(way)
-            loops.append(Loop.join(parts, drawn))
-        else:
-            loops.append(sharp)
-        check_moved([loop], [sharp]) if loop.area() > 0 else None
-    check_moved([], loops)
-    return loops
 
 
 def face_from(edges):
@@ -538,8 +364,5 @@ def face_from(edges):
         place, up = Plane(Vector(points[0]), z_dir=normal).location, False
     loop = ring_loop(runs[0], place.inverse())
     turned = loop.area() < 0
-    if turned:
-        loop = loop.reversed()
-    if abs(CrossSection([loop.points], FillRule.Positive).area() - loop.area()) > 1e-6 * max(1, loop.area()):
-        raise Unsupported('a face with an outline that crosses itself')
+    loop = _simple(loop.reversed() if turned else loop)
     return Sketch.of([loop], place, up, x=(-1 if turned else 1, 0, 0) if up else None)

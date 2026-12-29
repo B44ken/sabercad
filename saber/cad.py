@@ -9,7 +9,7 @@ import numpy as np
 from . import curves, flat, kernel, making, rounds, sweeps
 from .curves import Curve, Edge, ShapeList, Vertex, Wire
 from .flat import CENTERED, Sketch
-from .kernel import Compound, Face, Part
+from .kernel import Compound, Face, Part, Singles
 from .making import Solid
 from .space import (Align, Axis, BoundBox, CenterOf, GeomType, Keep, Kind, Known, Location, Mode, Plane, Pos, Rot, Rotation, Select,
                     SortBy, Unsupported, Vector)
@@ -43,9 +43,6 @@ class LocationList(Known, list):
 
     def __exit__(self, *_):
         _scopes.pop()
-
-    locations = local_locations = property(lambda self: self)
-
 
 
 def _flat(things):
@@ -95,7 +92,7 @@ def _together(things):
     return things[0] + things[1:]
 
 
-class Builder(Known):
+class Builder(Singles):
     parent = None
     _kind = ''
 
@@ -174,11 +171,6 @@ class Builder(Known):
         return picked
 
     vertices, edges, wires, faces, solids = map(_pick, ('vertices', 'edges', 'wires', 'faces', 'solids'))
-    vertex = lambda self: self.vertices().vertex()
-    edge = lambda self: self.edges().edge()
-    wire = lambda self: self.wires().wire()
-    face = lambda self: self.faces().face()
-    solid = lambda self: self.solids().solid()
 
 
 class BuildPart(Builder):
@@ -186,7 +178,6 @@ class BuildPart(Builder):
     _nothing = Part
 
     part = property(lambda self: self._out())
-    part_local = property(lambda self: self._obj)
 
 
 class BuildSketch(Builder):
@@ -194,7 +185,6 @@ class BuildSketch(Builder):
     _nothing = Sketch
 
     sketch = property(lambda self: self._out())
-    sketch_local = property(lambda self: self._obj)
 
 
 class BuildLine(Builder):
@@ -202,7 +192,6 @@ class BuildLine(Builder):
     _nothing = Curve
 
     line = property(lambda self: self._out())
-    line_local = property(lambda self: self._obj)
 
     def _combine(self, thing, mode):
         if mode == Mode.PRIVATE:
@@ -243,31 +232,17 @@ def _publish(thing, mode):
 
 # objects
 
-def _solid_object(made, rotation, align, mode):
-    if align is not None:
-        move = made.bounding_box().to_align_offset(align)
-        if move.length > 1e-12:
-            made = made.moved(Location(move))
-    turn = rotation if isinstance(rotation, Location) else Rotation(*rotation)
-    if turn != HERE[0]:
-        made = made.moved(turn)
-    return _publish(made, mode)
+def _solid(make):
+    """a solid that is given to the builder that is open"""
+    def made(*sizes, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD, **more):
+        solid = make(*sizes, **more)
+        if align is not None:
+            solid = solid.moved(Location(solid.bounding_box().to_align_offset(align)))
+        return _publish(solid.moved(rotation if isinstance(rotation, Location) else Rotation(*rotation)), mode)
+    return made
 
 
-def Box(length, width, height, *, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
-    return _solid_object(making.box(length, width, height), rotation, align, mode)
-
-
-def Cylinder(radius, height, *, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
-    return _solid_object(making.cylinder(radius, height), rotation, align, mode)
-
-
-def Cone(bottom_radius, top_radius, height, *, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
-    return _solid_object(making.cone(bottom_radius, top_radius, height), rotation, align, mode)
-
-
-def Sphere(radius, *, rotation=(0, 0, 0), align=MIDDLE, mode=Mode.ADD):
-    return _solid_object(making.sphere(radius), rotation, align, mode)
+Box, Cylinder, Cone, Sphere = map(_solid, (making.box, making.cylinder, making.cone, making.sphere))
 
 
 def _through():
@@ -283,41 +258,33 @@ def Hole(radius, depth=None, *, mode=Mode.SUBTRACT):
     return _publish(making.cylinder(radius, 2 * depth).moved(Location((0, 0, -depth))), mode)
 
 
-def CounterBoreHole(radius, counter_bore_radius, counter_bore_depth, depth=None, *, mode=Mode.SUBTRACT):
+def _stepped(radius, wide, step, below, depth, mode):
+    """a hole that is `wide` down to `step`, and has its radius from `below` on"""
     depth = _through() if depth is None else depth
-    if not 0 < radius < counter_bore_radius or not 0 < counter_bore_depth < depth:
-        raise Unsupported('a counter bore that is smaller or deeper than its hole')
-    wide = making.cylinder(counter_bore_radius, counter_bore_depth + depth).moved(Location((0, 0, -counter_bore_depth)))
-    return _publish(making.cylinder(radius, depth).moved(Location((0, 0, -depth))) + wide, mode)
+    if not 0 < radius < wide or not 0 < below < depth:
+        raise Unsupported('a counter bore or sink that is smaller or deeper than its hole')
+    outline = [(0, -depth), (radius, -depth), (radius, -below), (wide, -step), (wide, depth), (0, depth)]
+    return _publish(making.revolved([flat.Loop.polygon(outline)], Location((0, 0, 0), 180)), mode)
+
+
+def CounterBoreHole(radius, counter_bore_radius, counter_bore_depth, depth=None, *, mode=Mode.SUBTRACT):
+    return _stepped(radius, counter_bore_radius, counter_bore_depth, counter_bore_depth, depth, mode)
 
 
 def CounterSinkHole(radius, counter_sink_radius, depth=None, counter_sink_angle=82, *, mode=Mode.SUBTRACT):
-    depth = _through() if depth is None else depth
-    slope = tan(radians(counter_sink_angle / 2))
-    reach = (counter_sink_radius - radius) / slope
-    if not 0 < radius < counter_sink_radius or reach >= depth:
-        raise Unsupported('a counter sink that is smaller or deeper than its hole')
-    outline = [(0, -depth), (radius, -depth), (radius, -reach), (counter_sink_radius, 0), (counter_sink_radius, depth), (0, depth)]
-    return _publish(making.revolved([[flat.Loop.polygon(outline)]], Location((0, 0, 0), 180)), mode)
+    return _stepped(radius, counter_sink_radius, 0, (counter_sink_radius - radius) / tan(radians(counter_sink_angle / 2)), depth, mode)
 
 
 def _object(make):
     """an object of a sketch or a line, given to the builder that is open"""
     def made(*args, mode=Mode.ADD, **kwargs):
-        if args and isinstance(args[-1], Mode):
-            *args, mode = args
         return _publish(make(*args, **kwargs), mode)
     return made
 
 
-Circle, Ellipse, Rectangle, RectangleRounded, Polygon, RegularPolygon = map(_object, (
-    flat.circle, flat.ellipse, flat.rectangle, flat.rectangle_rounded, flat.polygon, flat.regular_polygon))
-SlotOverall, SlotCenterToCenter = map(_object, (flat.slot_overall, flat.slot_center_to_center))
-
-
-@_object
-def SlotArc(arc, height, rotation=0):
-    return flat.slot_curve(arc, height, rotation)
+Circle, Ellipse, Rectangle, RectangleRounded, Polygon, RegularPolygon, SlotOverall, SlotCenterToCenter, SlotArc = map(_object, (
+    flat.circle, flat.ellipse, flat.rectangle, flat.rectangle_rounded, flat.polygon, flat.regular_polygon, flat.slot_overall,
+    flat.slot_center_to_center, flat.slot_arc))
 
 
 Line, Polyline, Spline, Bezier, ThreePointArc = map(_object, (
@@ -348,10 +315,10 @@ def _give(thing, mode):
     return thing
 
 
-def extrude(to_extrude=None, amount=None, dir=None, *, both=False, taper=0.0, clean=True, mode=Mode.ADD):
+def extrude(to_extrude=None, amount=None, dir=None, *, both=False, clean=True, mode=Mode.ADD):
     if amount is None:
         raise Unsupported('extrude without an amount')
-    return _give(_together([making.extruded(sketch, amount, both, taper, dir) for sketch in _sketches(to_extrude, 'extrude')]), mode)
+    return _give(_together([making.extruded(sketch, amount, both, dir) for sketch in _sketches(to_extrude, 'extrude')]), mode)
 
 
 def revolve(profiles=None, axis=Axis.Z, revolution_arc=360.0, clean=True, mode=Mode.ADD):
@@ -367,10 +334,7 @@ def sweep(sections=None, path=None, *, clean=True, mode=Mode.ADD):
         if builder is None or not builder.pending_edges:
             raise ValueError('path must be provided')
         path, builder.pending_edges = Curve(builder.pending_edges), []
-    if isinstance(path, Edge):
-        path = Wire([path])
-    elif isinstance(path, Curve) or not isinstance(path, Wire):
-        path = Wire(Curve(path if isinstance(path, (list, tuple)) else [path])._edges)
+    path = Wire(Curve(_things(path)))
     parts = [sweeps.swept(sketch.place, flat.outlines(face, sketch.place), path)
              for sketch in _sketches(sections, 'sweep') for face in sketch.faces()]
     return _give(_together(parts), mode)
@@ -392,7 +356,7 @@ def make_face(edges=None, mode=Mode.ADD):
     return _give(face, mode)
 
 
-def insert(objects, rotation=None, clean=True, mode=Mode.ADD):
+def add(objects, rotation=None, clean=True, mode=Mode.ADD):
     builder = _builder()
     if builder is None:
         raise RuntimeError('Add must have an active builder context')
@@ -406,9 +370,6 @@ def insert(objects, rotation=None, clean=True, mode=Mode.ADD):
             thing = thing.moved(turn)
         for place in _locations():
             builder._accept(thing if place == HERE[0] else thing.moved(place), mode)
-
-
-add = insert
 
 
 def _changed(objects, how, size):
@@ -441,27 +402,11 @@ def chamfer(objects, length, length2=None):
     return _changed(objects, 'chamfer', length)
 
 
-def _own(objects):
-    builder = _builder()
-    if objects is not None:
-        return _things(objects)
-    if builder is None or not builder._obj._some():
-        raise ValueError('objects must be provided')
-    return [builder._obj]
-
-
-def offset(objects=None, amount=0, *, kind=Kind.ARC, mode=Mode.REPLACE):
-    things = _own(objects)
-    if amount == 0 or kind == Kind.TANGENT or not all(isinstance(thing, Sketch) for thing in things):
-        raise Unsupported('offset like this')
-    made = [Sketch.of(flat.offset_loops(flat.outlines(face, thing.place), amount, kind == Kind.ARC), thing.place, thing.up,
-                      face.surface.x and thing.place.inverse().turn(face.surface.x))
-            for thing in things for face in thing.faces()]
-    return _give(_together(made), mode)
-
-
 def mirror(objects=None, about=Plane.XZ, mode=Mode.ADD):
-    things = [flat.sketches([thing])[0] if isinstance(thing, Face) else thing for thing in _own(objects)]
+    builder = _builder()
+    if objects is None and (builder is None or not builder._obj._some()):
+        raise ValueError('objects must be provided')
+    things = [flat.sketches([thing])[0] if isinstance(thing, Face) else thing for thing in _things(objects if objects is not None else builder._obj)]
     if not all(isinstance(thing, Compound) for thing in things) and not all(isinstance(thing, Sketch) for thing in things):
         raise Unsupported('mirror of anything but solids or sketches')
     return _give(_together([thing.mirror(about) for thing in things]), mode)
@@ -493,5 +438,5 @@ Align Axis Bezier BoundBox Box BuildLine BuildPart BuildSketch CM CenterOf Circl
 CounterSinkHole Curve Cylinder Edge Ellipse FT Face GeomType GridLocations Hole IN Keep Kind Line Location Locations M MM Mode
 Part Plane PolarLocations Polygon Polyline Pos Rectangle RectangleRounded RegularPolygon Rot Rotation Select ShapeList
 Sketch SlotArc SlotCenterToCenter SlotOverall Solid SortBy Sphere Spline THOU ThreePointArc Vector Vertex Wire add chamfer
-edges export_stl extrude faces fillet insert make_face mirror offset revolve solids sweep vertices wires
+edges export_stl extrude faces fillet make_face mirror revolve solids sweep vertices wires
 """.split()
