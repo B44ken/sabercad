@@ -32,4 +32,4 @@ dim("Wall leg", (0, 0, width), (0, wall, width))
 dim("Shelf leg", (0, 0, width), (shelf, 0, width))
 dim("Width", "z")
 
-submit(soften(body, 1) - wall_holes - shelf_holes, title="Shelf bracket")
+export(soften(body, 1) - wall_holes - shelf_holes, title="Shelf bracket")

@@ -54,4 +54,4 @@ dim("Width", "x")
 dim("Depth", "y")
 dim("Height", "z")
 
-submit(stand, title="Phone stand, 65°", soften=1)
+export(soften(stand, 1), title="Phone stand, 65°")

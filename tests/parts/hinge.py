@@ -69,7 +69,7 @@ pin = pin * (0, 0, flat)
 
 dim("Height", (W + 8, -H / 2, 0), (W + 8, H / 2, 0))
 
-submit(
+export(
     outer * (8, 0, 0),
     inner @ Mirror(x=True) * (-8, 0, 0),
     pin * (-W - 18, 0, 0),

@@ -63,4 +63,4 @@ saucer = dish * (rt + 2 + rs + wall + 3 + 10, 0, 0)
 dim("Top diameter", (-rt, 0, height), (rt, 0, height))
 dim("Height", "z")
 
-submit(pot, saucer, title="Plant pot and saucer", soften=0.8)
+export(soften(pot, 0.8), soften(saucer, 0.8), title="Plant pot and saucer")

@@ -31,4 +31,4 @@ dim("Height", "y")
 dim("Width", "z")
 dim("Screw spacing", (-hole_x, wall, width / 2), (hole_x, wall, width / 2))
 
-submit(soften(body, 1) - holes, title="25 mm pipe clamp")
+export(soften(body, 1) - holes, title="25 mm pipe clamp")

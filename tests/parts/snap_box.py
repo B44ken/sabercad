@@ -44,4 +44,4 @@ dim("Length", (-35, -25, 0), (35, -25, 0))
 dim("Width", (35, -25, 0), (35, 25, 0))
 dim("Box height", (-35, -25, 0), (-35, -25, body_h))
 
-submit(body, lid * (0, 60, 0), title="Snap-lid box")
+export(body, lid * (0, 60, 0), title="Snap-lid box")

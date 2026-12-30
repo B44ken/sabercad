@@ -36,4 +36,4 @@ lid -= Disc(d=6) * posts * up(1.8)       # counterbore for the screw heads
 dim("Width", "x")
 dim("Height without lid", (width/2, -depth/2, 0), (width/2, -depth/2, base_h))
 
-submit(base, lid * (0, depth + 10, 0), title="Electronics box")
+export(base, lid * (0, depth + 10, 0), title="Electronics box")

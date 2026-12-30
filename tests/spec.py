@@ -247,10 +247,10 @@ def _():
 
 @says('from saber import * bottom = Disc(r=46) sides = Disc(r=46) - Disc(r=40) cup = bottom * Line(z=4) + sides * '
       'Line(z=100) handle = Arc(center=(0, 0), r=26, start=-115, end=115) @ Facing((1, 0, 0)) * Sphere(r=4) * '
-      '(0, 55, 52) submit(cup + handle, soften=1)')
+      '(0, 55, 52) mug = soften(cup + handle, 1) export(mug)')
 def _():
-    code = re.search(r'    from saber import \*\n.*?soften=1\)', SPEC, re.S)[0]
-    exec(inspect.cleandoc(code).replace('soften=1', 'soften=1, file=OUT'), dict(OUT=OUT))
+    code = re.search(r'    from saber import \*\n.*?export\(mug\)', SPEC, re.S)[0]
+    exec(inspect.cleandoc(code).replace('export(mug)', 'export(mug, file=OUT)'), dict(OUT=OUT))
     cup, = shown['parts']
     box(cup, (-46, -46, 0), (46, 85, 100), .1)
     assert count(cup) == 1
@@ -314,8 +314,9 @@ def _():
         for wrong in (lambda: shape + 5, lambda: 5 + shape, lambda: shape - 5, lambda: 5 - shape, lambda: shape & 5,
                       lambda: shape * 5, lambda: 5 * shape):
             fails(wrong)
-    fails(lambda: submit(0), 'nothing solid')
-    submit(Cube(1), 0, file=OUT)
+    fails(lambda: export(0), 'nothing solid')
+    fails(lambda: submit(Cube(1)), 'export')
+    export(Cube(1), 0, file=OUT)
 
 
 # ---------- matrices
@@ -657,8 +658,7 @@ def _():
     assert has(cube, 9.35, 0, 19.35) and not has(cube, 9.5, 0, 19.5) and not has(cube, 9.5, 9.5, 10)
     assert has(cube, 9.1, 0, 1.2) and not has(cube, 9.1, 0, .8)  # 45 degrees on the bed
     assert not has(soften(L * Line(z=9), .5), 2.05, 2.05, 5)
-    submit(Cube(20) * (0, 0, 10), soften=2, file=OUT)
-    same(shown['parts'][0], cube, 1e-4)
+    fails(lambda: export(Cube(20), soften=2, file=OUT), 'export(soften(part, 1))')
 
 
 @says("Where by doesn't fit it takes less.")
@@ -701,18 +701,18 @@ def _():
 
 @says('The last line of a model.', 'Several parts are printed as separate pieces.')
 def _():
-    submit(Cube(1), Cube(2) * (5, 0), title='Two', file=OUT)
+    export(Cube(1), Cube(2) * (5, 0), title='Two', file=OUT)
     assert len(shown['parts']) == 2 and shown['title'] == 'Two'
 
 
 @says('An error if there is nothing solid, or something flat is left over.')
 def _():
     for wrong in (Disc(4),), (), (Cube(2), Disc(4)), ([Cube(2)],), (Cube(2) - Cube(3),):
-        fails(lambda: submit(*wrong, file=OUT))
+        fails(lambda: export(*wrong, file=OUT))
     for left in Disc(4), Line((9, 9)), (9, 9):
-        fails(lambda: submit(Cube(2) + left, file=OUT), 'left over')
-    fails(lambda: submit(Line((0, 0), (0, 0, 5), (5, 0, 5)) * Disc(1), file=OUT), 'left over')
-    submit(Disc(4) * Line(z=3) + Disc(2) * (0, 0, 3), file=OUT)  # a flat that is part of the solid is fine
+        fails(lambda: export(Cube(2) + left, file=OUT), 'left over')
+    fails(lambda: export(Line((0, 0), (0, 0, 5), (5, 0, 5)) * Disc(1), file=OUT), 'left over')
+    export(Disc(4) * Line(z=3) + Disc(2) * (0, 0, 3), file=OUT)  # a flat that is part of the solid is fine
 
 
 @says('Writes file, or without it an STL named after the script: gear.py gives gear.stl.')
@@ -722,7 +722,7 @@ def _():
     try:
         sys.argv = ['some/where/gear.py']
         os.chdir(tempfile.mkdtemp())
-        submit(Cube(2))
+        export(Cube(2))
         data = open('gear.stl', 'rb').read()
     finally:
         sys.argv = argv
@@ -752,7 +752,7 @@ def sentences_without_a_test():
 
 def names_that_differ():
     spec = {node.name: node for node in ast.parse(SPEC).body if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
-    out = sorted(set(spec) ^ set(saber.__all__))
+    out = sorted(set(spec) ^ set(saber.__all__) - {'submit'})  # that is only an error
     for name, node in spec.items():  # of overloads this is the last one
         if isinstance(node, ast.FunctionDef) and name not in out:
             real, args = inspect.getfullargspec(inspect.unwrap(getattr(saber, name))), node.args

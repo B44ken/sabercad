@@ -34,4 +34,4 @@ dim("Height", "z")
 dim("Inside diameter", (-inner, 0, height), (inner, 0, height))
 dim("Finger room", (R, 0, height * 0.52), (R + 37 - grip / 2, 0, height * 0.52))
 
-submit(mug, title="Comfort-grip coffee mug", soften=1.6)
+export(soften(mug, 1.6), title="Comfort-grip coffee mug")

@@ -48,4 +48,4 @@ lid = shell - grooves - hollow + helix(lid_r, top + 2.5, 1.5) * tooth
 dim("Width", (-R, 0, 0), (R, 0, 0))
 dim("Jar height", (-R, 0, 0), (-R, 0, H + neck_h))
 
-submit(jar, lid * (R * 2 + 8, 0, 0), title="Screw-top jar")
+export(jar, lid * (R * 2 + 8, 0, 0), title="Screw-top jar")

@@ -4,7 +4,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .change import operations
 from .core.matrix import is_number, number, point, vector
 from .core.shape import NAMES, Shape, mesh
 
@@ -36,24 +35,26 @@ def dim(label, *what):
         raise TypeError("dim takes 'x', 'y' or 'z', or two points")
 
 
-def submit(*parts, title='', soften=0, file=None):
+def export(*parts, title='', file=None, **other):
+    if other:
+        raise TypeError(f'export takes title and file, not {", ".join(other)}. Edges are rounded before: export(soften(part, 1))')
     text(title, 'title')
-    if number(soften, 'soften') < 0:
-        raise ValueError('soften is 0 or more')
     parts = [part for part in parts if not (is_number(part) and part == 0)]
     if not parts:
-        raise ValueError('nothing solid to print: submit needs a part')
+        raise ValueError('nothing solid to print: export needs a part')
     for part in parts:
         check(part)
-    if soften:
-        parts = [operations.soften(Shape(solids=[part.solid]), soften) for part in parts]
     shown.update(parts=parts, title=title)
     write(parts, file or (Path(sys.argv[0]).stem or 'out') + '.stl')
 
 
+def submit(*_, **__):  # its old name
+    raise TypeError('submit is called export now')
+
+
 def check(part):
     if not isinstance(part, Shape):
-        raise TypeError(f'submit takes shapes, not {part!r}')
+        raise TypeError(f'export takes shapes, not {part!r}')
     if part.volume < 1e-9:
         raise ValueError(f'nothing solid to print: {part.name} has no volume. flat * Line(z=5) has')
     flats = [flat for flat in part.flats if not covered(flat, part.solid)]

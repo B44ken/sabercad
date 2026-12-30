@@ -27,7 +27,8 @@ A point is a tuple, and a list of points is a set of points. So with *
     sides = Disc(r=46) - Disc(r=40)
     cup = bottom * Line(z=4) + sides * Line(z=100)
     handle = Arc(center=(0, 0), r=26, start=-115, end=115) @ Facing((1, 0, 0)) * Sphere(r=4) * (0, 55, 52)
-    submit(cup + handle, soften=1)
+    mug = soften(cup + handle, 1)
+    export(mug)
 """
 
 from __future__ import annotations
@@ -290,7 +291,7 @@ def dim(label: str, *what: object) -> None:
     ...
 
 
-def submit(*parts: Shape | Zero, title: str = "", soften: float = 0, file: str | None = None) -> None:
+def export(*parts: Shape | Zero, title: str = "", file: str | None = None) -> None:
     """The last line of a model. Several parts are printed as separate pieces.
     An error if there is nothing solid, or something flat is left over.
     Writes file, or without it an STL named after the script: gear.py gives gear.stl."""

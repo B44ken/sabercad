@@ -48,4 +48,4 @@ dim("Height under headband", (0, 0, 0), (0, 0, height))
 dim("Base width", "x")
 dim("Headband room", (0, -band / 2, height + lip_h), (0, band / 2, height + lip_h))
 
-submit(base + foot + post + saddle + lips, title="Headphone stand", soften=1.5)
+export(soften(base + foot + post + saddle + lips, 1.5), title="Headphone stand")

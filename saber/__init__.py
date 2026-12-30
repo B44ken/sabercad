@@ -5,6 +5,6 @@ from .change.operations import hull, revolve, shrink, soften, twist
 from .core.matrix import Facing, Matrix, Mirror, Scale, Turn
 from .core.shape import Shape
 from .make.primitives import *
-from .output import dim, param, submit
+from .output import dim, export, param, submit
 
 __all__ = [name for name, value in globals().items() if name[0] != '_' and not isinstance(value, _Module)]

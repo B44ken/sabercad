@@ -16,4 +16,4 @@ for i in range(1, 60):
     slices.append(ellipse(side - middle, side / 2, middle, 20 - 66 * out))
 half = hull(*slices)
 
-submit(half + half @ Mirror(x=True), file="heart.stl")
+export(half + half @ Mirror(x=True), file="heart.stl")

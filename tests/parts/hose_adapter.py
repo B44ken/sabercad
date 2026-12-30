@@ -45,4 +45,4 @@ dim("Overall length", "z")
 dim("Barb diameter", (-crest, 0, pitch), (crest, 0, pitch))
 dim("Opening", (-outlet / 2, 0, top), (outlet / 2, 0, top))
 
-submit(adapter, title="Hose adapter, 19 mm barb to nozzle")
+export(adapter, title="Hose adapter, 19 mm barb to nozzle")

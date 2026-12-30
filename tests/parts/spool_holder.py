@@ -41,4 +41,4 @@ holes = screw * [(plate, arm/2 + 12, width/2), (plate, -brace - 14, width/2)]
 dim("Arm reach", (plate, arm/2, width), (end, arm/2, width))
 dim("Height", "y")
 
-submit(body - holes, title="Wall spool holder")
+export(body - holes, title="Wall spool holder")

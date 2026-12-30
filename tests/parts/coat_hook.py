@@ -37,4 +37,4 @@ dim("Height", "y")
 dim("Depth", "x")
 dim("Width", "z")
 
-submit(body - holes, title="Coat hook")
+export(body - holes, title="Coat hook")

@@ -51,4 +51,4 @@ dim("Outside diameter", (-ra, 0, thickness), (ra, 0, thickness))
 dim("Thickness", "z")
 dim("Bore", (-r_bore, 0, thickness), (r_bore, 0, thickness))
 
-submit(soften(body, 0.4) - hole, title="Spur gear")
+export(soften(body, 0.4) - hole, title="Spur gear")

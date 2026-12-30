@@ -39,4 +39,4 @@ dim("Width", "x")
 dim("Depth", "y")
 dim("Height", "z")
 
-submit(body - holes, title="Honeycomb desk organizer", soften=0.6)
+export(soften(body - holes, 0.6), title="Honeycomb desk organizer")

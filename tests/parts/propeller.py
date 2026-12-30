@@ -49,4 +49,4 @@ dim("Tip radius", (0, 0, 0), (R, 0, 0))
 dim("Hub height", (0, 0, 0), (0, 0, hub_h))
 dim("Bore", (-bore / 2, 0, hub_h), (bore / 2, 0, hub_h))
 
-submit(prop, title="Three-blade propeller")
+export(prop, title="Three-blade propeller")

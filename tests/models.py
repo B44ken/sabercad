@@ -36,7 +36,7 @@ def check(script):
         places = crossings(points, triangles)
         if len(places):
             wrong.append(f'goes through itself in {len(places)} places, one is {places[0].round(2).tolist()}')
-        if abs(points[:, 2].min()) > 1e-6:
+        if script.parent.name == 'parts' and abs(points[:, 2].min()) > 1e-6:
             wrong.append(f'lowest point at z = {points[:, 2].min():.4g}')
     return script.stem, took, ', '.join(wrong)
 

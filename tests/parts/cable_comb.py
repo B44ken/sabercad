@@ -28,4 +28,4 @@ dim("Width", "x")
 dim("Height", "y")
 dim("Thickness", "z")
 
-submit(comb * Line((0, 0, thick)), title="Cable comb", soften=0.8)
+export(soften(comb * Line((0, 0, thick)), 0.8), title="Cable comb")

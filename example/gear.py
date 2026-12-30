@@ -31,4 +31,4 @@ flat = ring + sum(tooth @ Turn(z=360 * k / teeth) for k in range(teeth))
 turn = math.degrees(width * math.tan(math.radians(helix)) / pitch)
 gear = twist(flat * Line(z=width), turn)
 
-submit(gear, soften=0.5)
+export(soften(gear, 0.5))
