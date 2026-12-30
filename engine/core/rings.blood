@@ -2,7 +2,6 @@
 namespace engine
 
 priv const GRID: f64 = 134217728.0  // manifold's outlines have their corners on a grid of 2 ** -27
-pub const TWO_GRID_STEPS: f64 = 2.0 / GRID  // of that grid: as far apart as two of its corners can be that should be one
 
 /// some operations on outlines move the corners onto the grid and some don't. all of them do with this, so that the same corner
 /// is the same in two solids. 2.39999999 becomes 2.4 again
