@@ -15,13 +15,14 @@ pub fn Net.end(net: Net, edge: u64, second: bool) -> End {
 
 /// the points around a cut square to the edge, seen from its end: the tip, then from its left face to the right one, first two
 /// beside the rounding, then those of the rounding, then two beside it. each reaches a little out. and the middle of the ball
-pub fn Net.section(net: Net, end: End) -> (Vec<V3>, V3) {
+/// alone: no other edge of the net ends there
+pub fn Net.section(net: Net, end: End, alone: bool) -> (Vec<V3>, V3) {
     let place = net.points[end.at]
     let sides = [end.left, net.sides[end.left].back]
     let flat = [net.normals[sides[0] / 3], net.normals[sides[1] / 3]]
     // the outline of both faces as the cut shows it, and the ball between them: it touches where they are nearest to its middle
     let far = 2.0 * end.radius * (net.sides[end.left].turn.min(3.1) / 2.0).tan()
-    let lines = [for_section(net.path(sides[k], place.plus(end.way.times(1e-3)), far, end.at), place, end.way) for k in 0..2u64]
+    let lines = [for_section(net.path(sides[k], place.plus(end.way.times(1e-3)), far, end.at, net.how == .Cut || alone), place, end.way) for k in 0..2u64]
     let touch = flat
     let on = [V3 {}, V3 {}]
     let middle = ball_between(touch, [0.0, 0.0], end.radius)

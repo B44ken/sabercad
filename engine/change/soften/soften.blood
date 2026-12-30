@@ -10,24 +10,26 @@ pub fn Solid.softened(solid: Solid, size: f64, off: f64) -> Solid needs { Kernel
     let done = [body.rounded(body.net(size, off, .Cut), .Cut) for body in solid.pieces()]
     if done.len() == 0 { solid } else if done.len() == 1 { done[0] } else { boolean(done, .Add) }
 }
-/// soften, with the sharp inward edges filled by the same radius. an outward edge that an inward one ends on waits for the fill,
-/// so that it goes around it. the others go first, so that the fill goes around them
-pub fn Solid.softened_inward(solid: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
+/// soften, with the sharp inward edges filled by the same radius
+pub fn Solid.softened_inside(solid: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
     let done: Vec<Solid> = []
     for body in solid.pieces() {
         let all = body.net(size, off, .Cut)
-        let (first, later) = all.by_inward_ends()
-        let some = all.only(first)
-        let round = body.rounded(some, .Cut)
-        let full = round.rounded(round.net(size, off, .Add), .Add)
-        if later.len() == 0 { done.push(full); continue }
+        let first = all.into_loops()
+        let round = body.rounded(first, .Cut)
+        let fill = round.net(size, off, .Add)
+        let full = round.rounded(fill, .Add)
         let rest = full.net(size, off, .Cut)
-        done.push(full.rounded(rest.only(rest.runs_away_from(some)), .Cut))
+        rest.find_bed()
+        all.leave_out(first)
+        rest.without(first, all)
+        rest.without(fill, all)
+        done.push(full.rounded(rest, .Cut))
     }
     if done.len() == 0 { solid } else if done.len() == 1 { done[0] } else { boolean(done, .Add) }
 }
-/// steps lower than this are no edges, shapes that were joined can have them. only for the net: what is not rounded stays as it is
-priv fn Solid.net(body: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel } { net_of(body.simplified(0.002), size, off, how) }
+/// only the net is of the simpler solid: what is not rounded stays as it is
+priv fn Solid.net(body: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel } { net_of(body.simplified(STEP), size, off, how) }
 
 priv fn Solid.rounded(body: Solid, given: Net, how: How) -> Solid needs { Kernel } {
     let net = given.clone()

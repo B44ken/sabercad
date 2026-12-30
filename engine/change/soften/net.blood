@@ -18,10 +18,12 @@ pub struct Net {
     pub edges: Vec<Edge>
     pub radii: Vec<f64>  // of each point, where edges end
     pub faded: Vec<bool>  // the points where no round corner is possible
+    pub open: Vec<bool>  // the points where an edge goes on through the faces across its end
     pub pieces: u64  // of a round section
 }
 
 priv const SLOPE: f64 = 0.5
+pub const STEP: f64 = 0.002  // lower ones are no edges, shapes that were joined can have them
 pub const SHARP: f64 = 0.45  // radians an edge has to turn to count
 
 /// how: whether edges are cut round, or filled. seen from inside the solid its inward edges are outward ones
@@ -49,26 +51,36 @@ pub fn net_of(solid: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel
         if sharp && !outward { hollow[from] = true; hollow[to] = true }
     }
     let Mesh { corners, triangles: all } = move mesh
-    let net = Net { how, size, points: corners, triangles: all, normals, sides, hollow, edges: [], radii: [], faded: [], pieces: 2 }
+    let net = Net { how, size, points: corners, triangles: all, normals, sides, hollow, edges: [], radii: [], faded: [], open: [], pieces: 2 }
     net.add_edges()
     net.radii = Vec.filled<f64>(net.points.len(), size)
     net.faded = Vec.filled<bool>(net.points.len(), false)
+    net.open = Vec.filled<bool>(net.points.len(), false)
     net.hollow.append_move(Vec.filled<bool>(net.points.len() - net.hollow.len(), false))
     net.find_room(off)
     net
 }
 
+priv fn Net.bed(net: Net) -> f64 {
+    let out = std.f64.INFINITY
+    for p in net.points { out = out.min(p.z) }
+    out
+}
+/// simplified moves a corner by a hair at times, and that must not hide the bed
+pub fn Net.find_bed(mut net: Net) {
+    let bed = net.bed() + STEP
+    for edge in mut net.edges { edge.bed = net.points[edge.ends.0].z.max(net.points[edge.ends.1].z) < bed }
+}
 /// long ones in pieces, so that what is tight in one place stays there
 priv fn Net.add_edges(mut net: Net) {
-    let bed = std.f64.INFINITY
-    for p in net.points { bed = bed.min(p.z) }
+    let bed = net.bed() + 1e-6
     let step = 2.0 * net.size
     for i in 0..net.sides.len() {
         let side = net.sides[i]
         if !side.outward || side.from > side.to { continue }
         let length = net.points[side.to].minus(net.points[side.from]).length()
         let more = if length > 3.0 * step { 1.0 + ((length - 2.0 * step) / (4.0 * step)).ceil() } else { 0.0 }
-        let on_bed = net.points[side.from].z.max(net.points[side.to].z) < bed + 1e-6
+        let on_bed = net.points[side.from].z.max(net.points[side.to].z) < bed
         let (from, low): (u64, f64) = (side.from, 0.0)
         for k in 0..=more.to_u64() {
             let last = k == more.to_u64()
@@ -109,31 +121,63 @@ pub fn Net.only(net: Net, runs: Vec<u64>) -> Net {
     out.edges.retain() { edge => runs.contains(edge.run) }
     out
 }
-/// the runs that no inward edge ends on, and the others
-pub fn Net.by_inward_ends(net: Net) -> (Vec<u64>, Vec<u64>) {
-    let count = Vec.filled<u64>(net.points.len(), 0)  // the inward edges at each point
-    for side in net.sides { if side.sharp && !side.outward { count[side.from] += 1 } }
-    let later: Vec<u64> = []
-    for edge in net.edges {
-        if (count[edge.ends.0] == 1 || count[edge.ends.1] == 1) && !later.contains(edge.run) { later.push(edge.run) }
-    }
-    ([run for run in net.runs() if !later.contains(run)], later)
-}
-/// the runs that aren't left over from edges of another net, that were cut already
-pub fn Net.runs_away_from(net: Net, cut: Net) -> Vec<u64> {
-    let out: Vec<u64> = []
-    for edge in net.edges {
-        if out.contains(edge.run) { continue }
-        let middle = net.points[edge.ends.0].plus(net.points[edge.ends.1]).times(0.5)
-        let near = false
-        for old in cut.edges {
-            let from = cut.points[old.ends.0]
-            let way = cut.points[old.ends.1].minus(from)
-            let share = (middle.minus(from).dot(way) / way.dot(way).max(1e-18)).clamp(0.0, 1.0)
-            let reach = net.size * (cut.sides[old.side].turn.min(3.1) / 2.0).tan()
-            near = near || middle.minus(from.plus(way.times(share))).length() < 1.01 * reach
+/// the outward edges that run into a loop of inward ones, up to the next corner of the net. they go first, so that the fill goes
+/// around them, and reach through that corner. an edge that an inward one ends on waits for the fill
+pub fn Net.into_loops(net: Net) -> Net {
+    let inward = Vec.filled<u64>(net.points.len(), 0)  // how many end at each point
+    for side in net.sides { if side.sharp && !side.outward { inward[side.from] += 1 } }
+    let meeting: Vec<Vec<u64>> = [[] for _ in net.points]
+    for i in 0..net.edges.len() { for at in [net.edges[i].ends.0, net.edges[i].ends.1] { meeting[at].push(i) } }
+    let name = groups(net.edges.len(), [(here[0], here[1]) for here in meeting if here.len() == 2])
+    let (runs_in, waits) = (Vec.filled<bool>(name.len(), false), Vec.filled<bool>(name.len(), false))
+    for at in 0..meeting.len() {
+        for i in meeting[at] {
+            if inward[at] == 1 { waits[name[i]] = true }
+            if inward[at] > 1 && meeting[at].len() == 1 { runs_in[name[i]] = true }
         }
-        if !near { out.push(edge.run) }
     }
+    let first = [runs_in[one] && !waits[one] for one in name]
+    // where two edges go first the third goes with them, for a round corner
+    let changes = true
+    while changes {
+        changes = false
+        for here in meeting {
+            if here.len() != 3 || [i for i in here if first[i]].len() != 2 { continue }
+            for i in here {
+                if first[i] || waits[name[i]] { continue }
+                for k in 0..name.len() { if name[k] == name[i] { first[k] = true } }
+                changes = true
+            }
+        }
+    }
+    let out = net.clone()
+    out.edges = [net.edges[i] for i in 0..name.len() if first[i]]
+    for edge in out.edges { for at in [edge.ends.0, edge.ends.1] { out.open[at] = meeting[at].len() > 2 } }
     out
+}
+pub fn Net.leave_out(mut net: Net, some: Net) {
+    net.edges.retain() { edge => some.edges.find_index({ one => one.side == edge.side }).is_none() }
+}
+/// without what is left along edges that are done: bevels, small round ones with few pieces, and the seams of a fill. what was an
+/// edge before stays
+pub fn Net.without(mut net: Net, done: Net, before: Net) {
+    let points = net.points.clone()
+    let sides = net.sides.clone()
+    net.edges.retain() { edge =>
+        let middle = points[edge.ends.0].plus(points[edge.ends.1]).times(0.5)
+        let way = sides[edge.side].way
+        !done.runs_along(middle, way, 1.01 * done.size, true) || before.runs_along(middle, way, OUT, false)
+    }
+}
+/// whether an edge goes the same way so near to a place. round: as near as a ball that rolls along it reaches
+priv fn Net.runs_along(net: Net, place: V3, way: V3, near: f64, round: bool) -> bool {
+    for edge in net.edges {
+        if net.sides[edge.side].way.dot(way).abs() <= 0.9 { continue }
+        let from = net.points[edge.ends.0]
+        let line = net.points[edge.ends.1].minus(from)
+        let share = (place.minus(from).dot(line) / line.dot(line).max(1e-18)).clamp(0.0, 1.0)
+        let reach = if round { near * (net.sides[edge.side].turn.min(3.1) / 2.0).tan() } else { near }
+        if place.minus(from.plus(line.times(share))).length() < reach { return true }
+    }
+    false
 }
