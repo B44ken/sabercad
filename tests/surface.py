@@ -58,6 +58,21 @@ def shape_of(points, triangles):
     return closed, bodies, tunnels, float((x * np.cross(y, z)).sum() / 6)
 
 
+def lips(points, triangles, thick=.01):
+    """the edges where the surface turns back by more than 120 degrees and what lies between is thicker than this: from, to"""
+    a, b = triangles.ravel(), triangles[:, [1, 2, 0]].ravel()
+    order = np.argsort(a * len(points) + b)
+    back = order[np.searchsorted(a * len(points) + b, b * len(points) + a, sorter=order) % len(a)] // 3
+    x, y, z = points[triangles].transpose(1, 0, 2)
+    across = np.cross(y - x, z - x)
+    area = np.linalg.norm(across, axis=1)
+    normal, one = across / np.maximum(area, 1e-30)[:, None], np.arange(len(a)) // 3
+    long = np.maximum(np.linalg.norm(points[a] - points[b], axis=1), 1e-30)
+    high = np.minimum(area[one], area[back]) / long * np.linalg.norm(np.cross(normal[one], normal[back]), axis=1)
+    found = (a < b) & (high > thick) & (long > thick) & ((normal[one] * normal[back]).sum(1) < -.5)
+    return points[a[found]], points[b[found]]
+
+
 def open_when_glued(points, triangles):
     """how many edges don't lie between two triangles once corners that agree to 8 places of a mm are one, which is how
     trimesh reads a file: exactly, two faces 2e-9 apart are closed"""
