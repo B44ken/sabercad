@@ -1,13 +1,30 @@
 """a set of points of any dimension, and the operators"""
 from .engine import ask, drop, make, numbers
-from .matrix import Matrix, brief, is_list, is_number, is_point, point
+from .matrix import Matrix, brief, is_list, is_number, is_point, number, point
+
+started = False  # whether the script has made a shape
+
+
+def precision(mm=0.02):
+    if started:
+        raise ValueError('precision comes first, before any shape')
+    make('precision', numbers=[number(mm, 'mm', 0)])
+
+
+def begin():
+    """a script starts: at the import, and in the browser before each run"""
+    global started
+    started = False
+    precision()
 
 
 class Shape:
     at = 0  # its number in the engine. 0 is the empty shape
 
     def __init__(self, what, shapes=(), numbers=(), text='', font=b''):
+        global started
         self.at = make(what, [shape.at for shape in shapes], numbers, text, font)
+        started = True
 
     def __del__(self, drop=drop):
         if self.at:
@@ -104,3 +121,6 @@ def need(x, name):
     if not isinstance(x, Shape):
         raise TypeError(f'{name} takes a shape, not {brief(x)}')
     return x
+
+
+begin()

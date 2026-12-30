@@ -7,6 +7,7 @@ import sys
 import saber
 from saber import Matrix, Shape, export, hull, param
 from saber.core.matrix import is_point, point
+from saber.core.shape import begin
 from saber.output import shown
 
 MAKERS = {getattr(saber, name): name for name in saber.__all__ if callable(getattr(saber, name))}
@@ -145,6 +146,7 @@ def run(code):
     for one in notes, params, paths, running, shown['params'], shown['dims']:
         one.clear()
     shown.update(shape=None, title='')
+    begin()
     error = None
     space = dict(__name__='__main__', _saber_op=op, _saber_call=call, _saber_update=update)
     try:

@@ -46,8 +46,8 @@ pub fn Graph.fine(g: Graph, id: u64, larger: f64) -> f64 { if g.nodes[id].round 
 priv fn Graph.fine_up_to(g: Graph, id: u64, larger: f64) -> f64 {
     let node = g.nodes[id]
     let out = match node.make {
-        .Disc { radius } | .Sphere { radius } | .Thread { radius, .. } => fine_up_to(radius, g.off, larger)
-        .Arc(arc) => fine_up_to(arc.x.length(), g.off, larger)
+        .Disc { radius } | .Sphere { radius } | .Thread { radius, .. } => fine_up_to(radius, node.off, larger)
+        .Arc(arc) => fine_up_to(arc.x.length(), node.off, larger)
         .Times { a, b } => if (g.nodes[a].kind.curves || g.nodes[b].kind.curves) && (g.nodes[a].kind.solid || g.nodes[b].kind.solid) { larger } else { std.f64.INFINITY }
         .Given | .Add { .. } | .Cut { .. } | .Placed { .. } | .Hull(_) => std.f64.INFINITY
         _ => larger
