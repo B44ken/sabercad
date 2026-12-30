@@ -44,7 +44,7 @@ cmake --build build --parallel 4
 
 # blood links with wasm-ld alone, which has no C++ library. so manifold and libc++ become one object here, in which only the functions
 # that our bindings call have a name. what is still missing then is in wasm.c and in emscripten's C library, which lies beside it
-embuilder build --lto libc++-noexcept libc++abi-noexcept
+embuilder --lto build libc++-noexcept libc++abi-noexcept
 embuilder build libc libcompiler_rt
 llvm=$(em-config LLVM_ROOT) libraries=$(em-config CACHE)/sysroot/lib/wasm32-emscripten
 "$llvm/wasm-ld" --no-entry --import-undefined --lto-O3 --save-temps -o whole.wasm \
