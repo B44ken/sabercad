@@ -18,3 +18,45 @@ pub fn Mesh.piece_count(m: Mesh) -> u64 {
     for i in 0..name.len() { if name[i] == i { out += 1 } }
     out
 }
+
+/// takes away triangles that lie back to back, two with the same corners the other way round: a wall or slit without width,
+/// which a boolean leaves where faces lie on each other. false, and nothing done, if there is none, or if joining what was
+/// beside them would not leave each edge with one triangle on each side
+pub fn Mesh.unfold(mut m: Mesh) -> bool {
+    // a number for each triangle that does not depend on where it starts, so that only pairs with the same one need a look
+    let marks = [mark(p) for p in m.corners]
+    let first: Map<u64, u64> = Map.new()
+    let gone = Vec.filled<bool>(m.triangles.len(), false)
+    let welds: Vec<(u64, u64)> = []
+    for i in 0..m.triangles.len() {
+        let t = m.triangles[i]
+        let key = added(added(marks[t.a], marks[t.b]), marks[t.c])
+        let k = first.get(key) ?? i
+        if k == i { first.insert(key, i); continue }
+        let (p, q, r) = (m.corners[t.a], m.corners[t.b], m.corners[t.c])
+        if gone[k] || p == q || q == r || r == p { continue }
+        let o = m.triangles[k]
+        for turned in [(o.a, o.c, o.b), (o.c, o.b, o.a), (o.b, o.a, o.c)] {
+            let (a, b, c) = turned
+            if m.corners[a] == p && m.corners[b] == q && m.corners[c] == r {
+                gone[i] = true
+                gone[k] = true
+                welds.push((t.a, a)); welds.push((t.b, b)); welds.push((t.c, c))
+                break
+            }
+        }
+    }
+    if welds.len() == 0 { return false }
+    let name = groups(m.corners.len(), welds)
+    let left = [Triangle { a: name[m.triangles[i].a], b: name[m.triangles[i].b], c: name[m.triangles[i].c] }
+        for i in 0..m.triangles.len() if !gone[i]]
+    let edges: Set<(u64, u64)> = Set.new()
+    for t in left { for edge in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+        if edge.0 == edge.1 || !edges.insert(edge) { return false }
+    } }
+    m.triangles = move left
+    true
+}
+priv fn mark(p: V3) -> u64 { mixed(mixed(mixed((p.x + 0.0).to_bits()), (p.y + 0.0).to_bits()), (p.z + 0.0).to_bits()) }
+@overflow(wrap) priv fn mixed(a: u64, b: u64 = 0) -> u64 { let x = (a + b) * 0x9e3779b97f4a7c15; x ^ (x >> 29) }
+@overflow(wrap) priv fn added(a: u64, b: u64) -> u64 { a + b }
