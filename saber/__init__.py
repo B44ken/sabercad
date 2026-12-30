@@ -2,7 +2,7 @@
 from types import ModuleType as _Module
 
 from .change.operations import hull, revolve, shrink, soften, twist
-from .core.matrix import Facing, Matrix, Mirror, Scale, Turn
+from .core.matrix import Facing, I, Matrix, Mirror, Scale, Turn
 from .core.shape import Shape, precision
 from .make.primitives import *
 from .make.svg import SVGPath

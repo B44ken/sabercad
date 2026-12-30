@@ -1,11 +1,13 @@
 """points, curves, flats and solids to start from"""
-from math import cos, pi, radians, sin
+from math import cos, isfinite, pi, radians, sin
 
-from ..core.matrix import is_point, number, point
+from ..core import shape as state
+from ..core.matrix import brief, dot, hypot, is_number, is_point, number, point
 from ..core.shape import Shape, need, points_shape
 from .font import font_file
+from .svg import SAME
 
-__all__ = ['Point', 'Grid', 'Ring', 'Line', 'Arc', 'Circle', 'Spline', 'Disc', 'Rectangle', 'Square', 'Polygon',
+__all__ = ['Point', 'Grid', 'Ring', 'Line', 'Arc', 'Circle', 'Spline', 'Curve', 'Disc', 'Rectangle', 'Square', 'Polygon',
            'RegularPolygon', 'Slot', 'Text', 'Sphere', 'Cube', 'RectangularPrism', 'Thread']
 
 
@@ -42,6 +44,62 @@ def Ring(count, radius=None, *, r=None, diameter=None, d=None, start=0):
 
 
 # ---------- 1D
+
+def apart(a, b):
+    return hypot(*(x - y for x, y in zip(a, b)))
+
+
+def from_chord(x, p, q):
+    """how far x is from the straight piece from p to q"""
+    way = [b - a for a, b in zip(p, q)]
+    long = dot(way, way)
+    along = min(1, max(0, dot([b - a for a, b in zip(p, x)], way) / long)) if long else 0
+    return apart(x, [a + along * w for a, w in zip(p, way)])
+
+
+def Curve(f, start=0, end=1):
+    if not callable(f):
+        raise TypeError(f'Curve takes a function f(t) first, not {brief(f)}')
+    start, end = number(start, 'start'), number(end, 'end')
+    if start == end:
+        raise ValueError(f'Curve: start and end are both {start:g}, so there is nothing between them')
+
+    def at(t):
+        p = f(t)
+        if not (isinstance(p, (tuple, list)) and len(p) in (2, 3) and all(map(is_number, p))):
+            raise TypeError(f'Curve: f(t) has to give 2 or 3 numbers, but f({t:g}) gives {brief(p)}')
+        if not all(map(isfinite, p)):
+            raise ValueError(f'Curve: f({t:g}) gives {brief(p)}')
+        return float(p[0]), float(p[1]), float(p[2]) if len(p) == 3 else 0.0
+
+    # a piece of t is halved until the curve stays close to the straight line between its ends. 8 pieces to begin with and
+    # looks at three uneven places, not only the middle: else an S or a whole turn can hide
+    ends = [start + (end - start) * k / 8 for k in range(8)] + [end]
+    at_ends = [at(t) for t in ends]
+    out = [at_ends[0]]
+    todo = [(ends[k], at_ends[k], ends[k + 1], at_ends[k + 1], 0) for k in range(7, -1, -1)]
+    while todo:
+        a, p, b, q, depth = todo.pop()
+        inner = [a + (b - a) * share for share in (0.2764, 0.5, 0.7236)]
+        seen = [at(t) for t in inner]
+        steps = [p, *seen, q]
+        bent = max(from_chord(x, p, q) for x in seen) > 0.8 * state.off  # it may be a little further in between
+        # where f jumps, one step stays nearly all of the way however small the piece gets
+        torn = apart(p, q) > state.off and max(map(apart, steps, steps[1:])) > 0.75 * apart(p, q)
+        if not bent and not torn:
+            out.append(q)
+        elif depth == 24:
+            raise ValueError(f'Curve: f jumps at t = {a:g}')
+        elif len(out) > 100000:
+            raise ValueError(f'Curve: more than 100,000 points by t = {a:g}. f wiggles too much, or precision is too fine')
+        else:
+            todo.append((inner[1], seen[1], b, q, depth + 1))
+            todo.append((a, p, inner[1], seen[1], depth + 1))
+    if apart(out[0], out[-1]) <= SAME:
+        out[-1] = out[0]  # closed exactly
+    return Shape('line', numbers=[x for p in out for x in p])
+
+
 
 def one_by_one(name, points):
     if len(points) == 1 and isinstance(points[0], list):

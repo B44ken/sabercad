@@ -1,0 +1,15 @@
+TypeError: Curve takes a function f(t) first, not 3
+TypeError: Curve: f(t) has to give 2 or 3 numbers, but f(0) gives 0.0
+TypeError: Curve: f(t) has to give 2 or 3 numbers, but f(0) gives (0.0, 1, 2, ...)
+TypeError: Curve: f(t) has to give 2 or 3 numbers, but f(0) gives (0.0, 'y')
+ValueError: Curve: f(0.625) gives (0.625, nan)
+ValueError: Curve: f(0) gives (0.0, inf)
+ValueError: Curve: start and end are both 1, so there is nothing between them
+TypeError: end has to be a number, not 'end'
+ValueError: Curve: f jumps at t = 0.3
+ValueError: Curve: f jumps at t = 1.5708
+ValueError: a line needs two different points
+TypeError: @ got a list, so each in it has to be a matrix, but item 1 is 3
+ValueError: @ got an empty list of matrices
+ValueError: @ got an empty list of matrices
+TypeError: @ got a list, so each in it has to be a matrix, but item 0 is [Matrix([(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)])]

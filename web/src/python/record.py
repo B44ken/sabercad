@@ -7,7 +7,7 @@ import sys
 import saber
 from saber import Matrix, Shape, export, hull, param
 from saber.core.matrix import is_point, point
-from saber.core.shape import begin
+from saber.core.shape import begin, copies, several
 from saber.output import shown
 
 MAKERS = {getattr(saber, name): name for name in saber.__all__ if callable(getattr(saber, name))}
@@ -20,6 +20,12 @@ path = ()  # the calls that led here
 
 def op(place, a, sign, b):
     running.append(place)
+    if sign == '@' and isinstance(a, Shape) and several(b):  # recorded as the sum of the copies, which the page can play
+        parts = copies(a, b)
+        out = sum(parts)
+        running.pop()
+        note(place, 'sum', parts, out)
+        return out
     if sign == '@':
         out = a @ b
     elif sign == '*':
