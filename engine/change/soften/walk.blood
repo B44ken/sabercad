@@ -25,10 +25,10 @@ pub fn Net.height(net: Net, side: u64, place: V3, one: V3, two: V3, ways: (V3, V
     if there.hit.is_none() { net.toward(net.sides.len(), there.face, there.place, two, mut path) }
     let line = two.minus(one)
     let sum = ways.0.plus(ways.1)
-    let up = sum.times(1.0 / sum.length().max(1e-12))
+    let up = sum.times(1.0 / sum.length().max(SHARE))
     let high: f64 = 0.0
     for p in path {
-        let share = (p.minus(one).dot(line) / line.dot(line).max(1e-18)).clamp(0.0, 1.0)
+        let share = (p.minus(one).dot(line) / line.dot(line).max(SAME * SAME)).clamp(0.0, 1.0)
         let moves = (1.0 - share) * ways.0.length() + share * ways.1.length()
         high = high.max(p.minus(one.plus(line.times(share))).dot(up) / moves.max(1e-3))
     }
@@ -38,7 +38,7 @@ pub fn Net.height(net: Net, side: u64, place: V3, one: V3, two: V3, ways: (V3, V
 pub fn Net.toward(net: Net, came: u64, face: u64, place: V3, goal: V3, mut path: Vec<V3>) -> Walk {
     let way = goal.minus(place)
     let along = way.minus(net.normals[face].times(way.dot(net.normals[face])))
-    net.go(came, face, place, along.times(1.0 / along.length().max(1e-12)), way.length(), mut path)
+    net.go(came, face, place, along.times(1.0 / along.length().max(SAME)), way.length(), mut path)
 }
 /// from a place on a face, that isn't left over the side it came from
 priv fn Net.go(net: Net, side: u64, face: u64, place: V3, way: V3, far: f64, mut path: Vec<V3>) -> Walk {
@@ -49,7 +49,7 @@ priv fn Net.go(net: Net, side: u64, face: u64, place: V3, way: V3, far: f64, mut
         for i in 3 * out.face..3 * out.face + 3 {
             let one = net.sides[i]
             let speed = -one.inward.dot(out.way)
-            if i == came || speed <= 1e-9 { continue }
+            if i == came || speed <= SHARE { continue }
             let there = out.place.minus(net.points[one.from]).dot(one.inward).max(0.0) / speed
             if there < to { to = there; next = i }
         }

@@ -1,7 +1,6 @@
 // where a surface goes through itself
 namespace engine
 
-priv const FOLD: f64 = 1e-3  // crossings that are less deep than this are noise
 priv const BLOCK: u64 = 32  // triangles that get one box together
 
 priv struct Face { names: Triangle, corners: [V3; 3], normal: V3 }
@@ -13,7 +12,7 @@ pub fn crossings(corners: Vec<V3>, triangles: Vec<Triangle>) -> Vec<V3> {
     for t in triangles {
         let (a, b, c) = (corners[t.a], corners[t.b], corners[t.c])
         let across = b.minus(a).cross(c.minus(a))
-        faces.push(Face { names: t, corners: [a, b, c], normal: across.times(1.0 / across.length().max(1e-12)) })
+        faces.push(Face { names: t, corners: [a, b, c], normal: across.times(1.0 / across.length().max(SAME * SAME)) })
         boxes.push(Box { low: a.low(b).low(c), high: a.high(b).high(c) })
     }
     // manifold has sorted the triangles, so those that follow each other are close together: a box around each block of them.
@@ -62,7 +61,7 @@ priv fn through(one: Face, other: Face, mut out: Vec<V3>) {
     let high: [f64; 3] = [one.corners[0].minus(first).dot(normal), one.corners[1].minus(first).dot(normal), one.corners[2].minus(first).dot(normal)]
     for k in 0..3 {
         let (above, below) = (high[k], high[(k + 1) % 3])
-        if above * below >= 0.0 || above.abs().min(below.abs()) <= FOLD { continue }
+        if above * below >= 0.0 || above.abs().min(below.abs()) <= SAME { continue }
         let place = one.corners[k].plus(one.corners[(k + 1) % 3].minus(one.corners[k]).times(above / (above - below)))
         let inside = true
         for j in 0..3 {

@@ -1,7 +1,9 @@
 // what goes at an edge of the net, cut square to it
 namespace engine
 
-pub const OUT: f64 = 0.01  // how far the cutter reaches out of the part
+/// how far the cutter reaches out of the part: half of what a curve may be off. with a tenth of it skins stay on tests/parts/gear,
+/// with twice as much it cuts into what lies close by
+pub fn Net.out(net: Net) -> f64 { net.off / 2.0 }
 
 /// one end of an edge, as it looks from there: left is the side on its left, and its way leads into the edge
 @derive(Copy) pub struct End { pub edge: u64, pub at: u64, pub left: u64, pub way: V3, pub radius: f64 }
@@ -10,7 +12,7 @@ pub fn Net.end(net: Net, edge: u64, second: bool) -> End {
     let one = net.edges[edge]
     let left = if second { net.sides[one.side].back } else { one.side }
     let at = if second { one.ends.1 } else { one.ends.0 }
-    End { edge, at, left, way: net.sides[left].way, radius: net.radii[at].max(1e-4) }
+    End { edge, at, left, way: net.sides[left].way, radius: net.radii[at].max(SAME) }
 }
 
 /// points around an edge, and the middle of the ball there. bent: whether a face has something between the edge and where the ball
@@ -25,8 +27,8 @@ pub fn Net.section(net: Net, end: End, pieces: u64, alone: bool) -> Section {
     let sides = [end.left, net.sides[end.left].back]
     let flat = [net.normals[sides[0] / 3], net.normals[sides[1] / 3]]
     // the outline of both faces as the cut shows it, and the ball between them: it touches where they are nearest to its middle
-    let far = 2.0 * end.radius * (net.sides[end.left].turn.min(3.1) / 2.0).tan()
-    let lines = [for_section(net.path(sides[k], place.plus(end.way.times(1e-3)), far, end.at, net.how == .Cut || alone), place, end.way) for k in 0..2u64]
+    let far = 2.0 * end.radius * net.sides[end.left].reach()
+    let lines = [for_section(net.path(sides[k], place.plus(end.way.times(SAME)), far, end.at, net.how == .Cut || alone), place, end.way) for k in 0..2u64]
     let touch = flat
     let on = [V3 {}, V3 {}]
     let middle = ball_between(touch, [0.0, 0.0], end.radius)
@@ -36,16 +38,16 @@ pub fn Net.section(net: Net, end: End, pieces: u64, alone: bool) -> Section {
             on[k] = nearest(middle, lines[k])
             let normal = on[k].minus(middle).unit()
             if normal.dot(flat[k]) < 0.0 { normal = normal.times(-1.0) }
-            moved = moved || normal.dot(touch[k]) < 1.0 - 1e-6
+            moved = moved || normal.dot(touch[k]) < 1.0 - SHARE
             touch[k] = normal
         }
         if !moved { break }
         middle = ball_between(touch, [touch[0].dot(on[0]), touch[1].dot(on[1])], end.radius)
     }
     let arc = [middle.plus(n.times(end.radius)) for n in between(touch[0], touch[1], pieces)]
-    let (near, next, one) = beside(arc[0], flat[0], touch[0], lines[0])
-    let (far_near, far_next, two) = beside(arc[pieces], flat[1], touch[1], lines[1])
-    let out: Vec<V3> = [flat[0].plus(flat[1]).times(OUT / (1.0 + flat[0].dot(flat[1])).max(0.05)), near, next]
+    let (near, next, one) = beside(arc[0], flat[0], touch[0], lines[0], net.out())
+    let (far_near, far_next, two) = beside(arc[pieces], flat[1], touch[1], lines[1], net.out())
+    let out: Vec<V3> = [flat[0].plus(flat[1]).unit().times(net.out()), near, next]
     out.append_copy(arc)
     out.push(far_next)
     out.push(far_near)
@@ -53,15 +55,15 @@ pub fn Net.section(net: Net, end: End, pieces: u64, alone: bool) -> Section {
 }
 
 /// two points beside the way from the tip to where the ball touches, so far out that what the face has in between stays below
-priv fn beside(contact: V3, flat: V3, touch: V3, line: Vec<V3>) -> (V3, V3, f64) {
+priv fn beside(contact: V3, flat: V3, touch: V3, line: Vec<V3>, least: f64) -> (V3, V3, f64) {
     let out = flat.plus(touch).unit()
     let high: f64 = 0.0
     for p in line[1..] {
-        let share = p.dot(contact) / contact.dot(contact).max(1e-18)
+        let share = p.dot(contact) / contact.dot(contact).max(SAME * SAME)
         if share <= 0.0 || share >= 1.0 { continue }
         high = high.max(p.minus(contact.times(share)).dot(out) / (2.0 * share).min(1.0))
     }
-    (contact.times(0.5).plus(out.times(OUT + high)), contact.plus(touch.times(OUT + high)), high)
+    (contact.times(0.5).plus(out.times(least + high)), contact.plus(touch.times(least + high)), high)
 }
 /// a way over the faces as it looks along an edge, from a place on it
 priv fn for_section(path: Vec<V3>, place: V3, way: V3) -> Vec<V3> {
@@ -71,7 +73,7 @@ priv fn nearest(p: V3, line: Vec<V3>) -> V3 {
     let best = line[0]
     for i in 1..line.len() {
         let way = line[i].minus(line[i - 1])
-        let there = line[i - 1].plus(way.times((p.minus(line[i - 1]).dot(way) / way.dot(way).max(1e-18)).clamp(0.0, 1.0)))
+        let there = line[i - 1].plus(way.times((p.minus(line[i - 1]).dot(way) / way.dot(way).max(SAME * SAME)).clamp(0.0, 1.0)))
         if there.minus(p).length() < best.minus(p).length() { best = there }
     }
     best
@@ -81,7 +83,7 @@ priv fn ball_between(normals: [V3; 2], deep: [f64; 2], radius: f64) -> V3 {
     let (one, two) = (normals[0], normals[1])
     let c = one.dot(two)
     let (a, b) = (deep[0] - radius, deep[1] - radius)
-    one.times(a - c * b).plus(two.times(b - c * a)).times(1.0 / (1.0 - c * c).max(1e-3))
+    one.times(a - c * b).plus(two.times(b - c * a)).times(1.0 / (1.0 - c * c).max(SHARE))
 }
 /// directions from one to another, both of length 1
 pub fn between(one: V3, two: V3, pieces: u64) -> Vec<V3> {
@@ -89,7 +91,7 @@ pub fn between(one: V3, two: V3, pieces: u64) -> Vec<V3> {
     let out: Vec<V3> = []
     for i in 0..=pieces {
         let t = i.to_f64() / pieces.to_f64()
-        out.push(one.times(((1.0 - t) * turn).sin()).plus(two.times((t * turn).sin())).times(1.0 / turn.sin().max(1e-3)))
+        out.push(one.times(((1.0 - t) * turn).sin()).plus(two.times((t * turn).sin())).times(1.0 / turn.sin().max(SHARE)))
     }
     out
 }

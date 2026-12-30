@@ -18,14 +18,14 @@ pub fn Outline.rounded(outline: Outline, size: f64, off: f64) -> Outline needs {
     for i in 0..corners.len() {
         let (low, high): (f64, f64) = (0.0, size)
         if fits(mut tried, outline, corners, i, size, size, off) { low = size }
-        while high - low > 5e-4 * size {
+        while high - low > SAME {
             let middle = (low + high) / 2.0
             if fits(mut tried, outline, corners, i, middle, size, off) { low = middle } else { high = middle }
         }
         if low == 0.0 { continue }
         let reach = tried[tried.find_index({ one => one.radius == low }) ?? 0]
         let piece = reach.pieces[reach.corners.find_index({ all => all.len() == 1 && all[0] == i }) ?? 0]
-        gone.push(boolean_flat([reach.rest, piece.grown(0.07 * low, .Sharp)], .Common))
+        gone.push(boolean_flat([reach.rest, piece.grown(off, .Sharp)], .Common))
     }
     if gone.len() == 1 { outline } else { boolean_flat(gone, .Cut) }
 }
@@ -36,15 +36,15 @@ priv fn fits(mut tried: Vec<Reach>, outline: Outline, corners: Vec<V2>, i: u64, 
     if at == tried.len() {
         let round = Corners.Round { sides: sides(size, off) }
         let middle = outline.grown(-radius, round)
-        let pieces = boolean_flat([outline, middle.grown(1.001 * radius, round)], .Cut).pieces()
+        let pieces = boolean_flat([outline, middle.grown(radius + SAME, round)], .Cut).pieces()
         let on = [touched(corners, piece.rings()) for piece in pieces]
         let rest = boolean_flat([outline, middle.grown(radius, round)], .Cut)
         tried.push(Reach { radius, middle: middle.rings(), rest, pieces, corners: on })
     }
     let reach = tried[at]
-    reach.corners.find_index({ all => all.len() == 1 && all[0] == i }).is_some() && distance(corners[i], reach.middle) - radius <= 1.000001 * size
+    reach.corners.find_index({ all => all.len() == 1 && all[0] == i }).is_some() && distance(corners[i], reach.middle) - radius <= size + SAME
 }
-priv fn touched(corners: Vec<V2>, rings: Vec<Vec<V2>>) -> Vec<u64> { [i for i in 0..corners.len() if distance(corners[i], rings) < 1e-6] }
+priv fn touched(corners: Vec<V2>, rings: Vec<Vec<V2>>) -> Vec<u64> { [i for i in 0..corners.len() if distance(corners[i], rings) < SAME] }
 
 /// the ends of sharp turns to the left
 priv fn outward_corners(rings: Vec<Vec<V2>>) -> Vec<V2> {
@@ -53,7 +53,7 @@ priv fn outward_corners(rings: Vec<Vec<V2>>) -> Vec<V2> {
         for i in 0..ring.len() {
             let before = ring[i].minus(ring[(i + ring.len() - 1) % ring.len()])
             let after = ring[(i + 1) % ring.len()].minus(ring[i])
-            if std.f64.atan2(before.cross(after), before.dot(after)) > std.f64.PI / 9.0 { out.push(ring[i]) }
+            if std.f64.atan2(before.cross(after), before.dot(after)) > SHARP { out.push(ring[i]) }
         }
     }
     out
