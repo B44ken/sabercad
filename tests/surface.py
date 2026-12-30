@@ -4,8 +4,32 @@ import numpy as np
 OFF = 0.04  # mm. each surface may be 0.02 off the true shape
 
 
+def records(file):
+    return np.frombuffer(open(file, 'rb').read(), np.dtype([('n', '<f4', 3), ('c', '<f4', (3, 3)), ('u', '<u2')]), offset=84)
+
+
+def names(corners):
+    """each triangle as one value, the same whichever of its corners comes first"""
+    c = corners.astype('<f4') + 0.0
+    x, y, z = c.transpose(2, 0, 1)
+    first = np.lexsort((z, y, x))[:, 0]  # the least corner
+    c = np.take_along_axis(c, ((first[:, None] + (0, 1, 2)) % 3)[..., None], 1)
+    return np.ascontiguousarray(c.reshape(-1, 9)).view('V36').ravel()
+
+
+def same(one, two):
+    """two files have exactly the same triangles, in any order: then there is nothing to measure"""
+    a, b = (np.sort(names(records(file)['c'])) for file in (one, two))
+    return len(a) == len(b) and bool((a == b).all())
+
+
+def new(mesh, other):
+    """which triangles of the mesh the other one doesn't have"""
+    return ~np.isin(names(mesh[0][mesh[1]]), names(other[0][other[1]]))
+
+
 def read(file):
-    data = np.frombuffer(open(file, 'rb').read(), np.dtype([('n', '<f4', 3), ('c', '<f4', (3, 3)), ('u', '<u2')]), offset=84)
+    data = records(file)
     points, inverse = np.unique(data['c'].reshape(-1, 3) + 0.0, axis=0, return_inverse=True)
     triangles = inverse.reshape(-1, 3)
     a, b, c = triangles.T
@@ -113,7 +137,10 @@ def compare(got, want):
     if tunnels != wanted_tunnels:
         wrong.append(f'{tunnels} tunnels instead of {wanted_tunnels}')
     for one, two, what in (want, got, 'something is missing'), (got, want, 'something is there that should not be'):
-        off, place = farthest(spread(*one), two)
+        unlike = one[1][new(one, two)]  # the others lie on the other surface as they are
+        if not len(unlike):
+            continue
+        off, place = farthest(spread(one[0], unlike), two)
         if off > OFF:
             wrong.append(f'{what}: {off:.3f} mm off at {place.round(2).tolist()}')
     if wrong:

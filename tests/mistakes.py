@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from surface import compare, read
+from surface import compare, read, records, same
 
 HERE = Path(__file__).resolve().parent
 PLATE = 'Square(20) * Line(z=4)'
@@ -33,4 +33,14 @@ with tempfile.TemporaryDirectory() as folder:
         found = compare(mesh(wrong, folder), mesh(right, folder))
         bad += bool(found) == (what == 'nothing changed')
         print(f'{what}: {", ".join(found) or "no difference"}')
+    # the same triangles in another order are the same file, one corner moved is not
+    one = Path(folder, 'a.stl').read_bytes()
+    data = records(Path(folder, 'a.stl'))[::-1].copy()
+    data['c'] = data['c'][:, [1, 2, 0]]
+    Path(folder, 'b.stl').write_bytes(one[:84] + data.tobytes())
+    data['c'][0, 0] += .1
+    Path(folder, 'c.stl').write_bytes(one[:84] + data.tobytes())
+    found = [same(Path(folder, 'a.stl'), Path(folder, name)) for name in ('b.stl', 'c.stl')]
+    bad += found != [True, False]
+    print(f'other order is the same, one moved corner is not: {found}')
 sys.exit(bool(bad))

@@ -2,12 +2,14 @@
 import numpy as np
 
 
-def crossings(points, triangles, least=1e-3):
-    """the places where an edge of one triangle goes through another by more than least on either side"""
+def crossings(points, triangles, least=1e-3, new=None):
+    """the places where an edge of one triangle goes through another by more than least on either side.
+    With new, only pairs of which one is new are looked at"""
     corners = points[triangles]
     cell = np.ptp(points, axis=0).max() / 1023 + 1e-9
     where = ((corners.mean(1) - points.min(0)) / cell).astype(int)
     order = np.argsort(sum(((where[:, axis] >> bit) & 1) << (3 * bit + axis) for axis in range(3) for bit in range(10)))
+    new = np.ones(len(order), bool) if new is None else new[order]
     corners, triangles = corners[order], triangles[order]  # neighbors in space are neighbors in the list
     low, high = corners.min(1), corners.max(1)
     blocks = np.arange(0, len(corners), 16)
@@ -21,7 +23,7 @@ def crossings(points, triangles, least=1e-3):
         meet = (low[own][:, None] <= high[others]).all(2) & (high[own][:, None] >= low[others]).all(2)
         a, b = np.nonzero(meet)
         a, b = own[a], others[b]
-        apart = (a < b) & ~(triangles[a][:, :, None] == triangles[b][:, None]).any((1, 2))
+        apart = (a < b) & (new[a] | new[b]) & ~(triangles[a][:, :, None] == triangles[b][:, None]).any((1, 2))
         a, b = a[apart], b[apart]
         for one, two in (a, b), (b, a):
             found.append(through(corners[one], corners[two], least))

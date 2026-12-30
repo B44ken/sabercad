@@ -1,7 +1,7 @@
 """python3 tests [--accept] [NAME ...]: runs tests/*/NAME.py and compares what comes out.
 
 NAME.stl beside it: the STL it has to write. Closed, as many bodies and tunnels, not through itself, and nowhere further
-than 0.04 mm from the one here, both ways.  NAME.txt beside it: what it has to print, and the error it ends with.
+than 0.04 mm from the one here, both ways. The very same triangles need no look.  NAME.txt beside it: what it has to print, and the error it ends with.
 --accept: what comes out now is right. Another engine than the one here: PYTHONPATH=its/folder python3 tests"""
 import os
 import shutil
@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from crossing import crossings
-from surface import compare, read, shape_of
+from surface import compare, new, read, same, shape_of
 
 HERE = Path(__file__).resolve().parent
 LIMIT = 15  # seconds for one program
@@ -43,20 +43,24 @@ def check(script, accept):
             return '' if got == want else '\n'.join(['prints something else', *lines[:5]])
         if run.returncode or not out.exists():
             return (run.stderr.strip().splitlines() or ['wrote no STL'])[-1]
+        reference = script.with_suffix('.stl')
+        if not accept and reference.exists() and same(out, reference):
+            return ''  # it was looked at when it was accepted
         points, triangles = read(out)
+        want = read(reference) if not accept and reference.exists() else None
         wrong = []
         closed, bodies, tunnels, volume = shape_of(points, triangles)
         if not closed or volume <= 0:
             wrong.append('not closed' if not closed else 'inside out')
-        places = crossings(points, triangles)
+        places = crossings(points, triangles, new=None if want is None else new((points, triangles), want))
         if len(places):
             wrong.append(f'goes through itself in {len(places)} places, one is {places[0].round(2).tolist()}')
         if accept:
-            shutil.copy(out, script.with_suffix('.stl'))
-        elif not script.with_suffix('.stl').exists():
+            shutil.copy(out, reference)
+        elif want is None:
             wrong.append('there is no STL to compare with, --accept makes one')
         else:
-            wrong += compare((points, triangles), read(script.with_suffix('.stl')))
+            wrong += compare((points, triangles), want)
         return ', '.join(wrong)
 
 
