@@ -185,6 +185,13 @@ def Spline(*points: Vec, closed: bool = False) -> Shape:
     ...
 
 
+def SVGPath(d: str) -> Shape:
+    """The d of an SVG path, as an icon has it: curves, or filled flats if closed with Z, holes as SVG fills them.
+    y is turned up, so it stands as on screen. This times Line(z=5) is a heart:
+    SVGPath('M0 -3C2 -7 9 -5 8 0C7 4 2 6 0 9C-2 6 -7 4 -8 0C-9 -5 -2 -7 0 -3Z')"""
+    ...
+
+
 # ---------------------------------------------------------------- 2D
 
 

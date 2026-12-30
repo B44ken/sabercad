@@ -779,6 +779,47 @@ def _():
     near(float(first[0] @ np.cross(first[2] - first[1], first[3] - first[1])), 4)
 
 
+# ---------- SVGPath
+
+HEART = 'M0 -3C2 -7 9 -5 8 0C7 4 2 6 0 9C-2 6 -7 4 -8 0C-9 -5 -2 -7 0 -3Z'
+
+
+@says('The d of an SVG path, as an icon has it: curves, or filled flats if closed with Z, holes as SVG fills them.')
+def _():
+    near(area(SVGPath('M0 0H10V10H0Z')), 100)
+    near(area(SVGPath('m0 0h10v10h-10z m2 2v6h6v-6z')), 64)  # the other way round is a hole
+    near(area(SVGPath('M0 0H10V10H0Z M2 2H8V8H2Z')), 100)  # the same way round is not
+    near(area(SVGPath('M0 0L10 0 10 10 0 10 0 0')), 100)  # ends at its start
+    curve = SVGPath('M0 0 C 10 0 10 10 20 10')
+    assert curve.dimension == 1 and (curve * Sphere(r=2)).dimension == 3
+    same(SVGPath('M0 0Q5 0 5 5T10 10'), SVGPath('M0 0q5 0 5 5 0 5 5 5'))
+    same(SVGPath('M0 0C0 5 5 5 5 0S10-5 10 0'), SVGPath('M0 0c0 5 5 5 5 0 0-5 5-5 5 0'))
+    near(area(SVGPath('M.5.5-3 4L9e0 9 2E1-1z')), area(SVGPath('M 0.5 0.5 L -3 4 L 9 9 L 20 -1 Z')))
+    circle = 'M0 0a5 5 0 1110 0 5 5 0 11-10 0z'  # flags run together
+    near(area(SVGPath(circle) @ Scale(10)), pi * 2500, 7)
+    ring = (SVGPath(circle) @ Scale(10)).flats[0].outline.to_polygons()[0]
+    middles = (ring + np.roll(ring, 1, 0)) / 2
+    off = 50 - np.linalg.norm(middles - (50, 0), axis=1)
+    assert .01 < off.max() <= .0201, off.max()  # as far off as allowed, and no more
+    near(area(SVGPath('M0 0A1 1 0 0 1 20 0Z')), pi * 50, 1)  # radii too small to reach grow
+    fails(lambda: SVGPath('M0 0L5'), 'L needs a number at position 6')
+    fails(lambda: SVGPath('L5 5'), 'starts with M')
+    fails(lambda: SVGPath('M0 0 X'), "no command 'X'")
+    fails(lambda: SVGPath('M0 0 a5 5 0 2 0 9 9'), '0 or 1')
+    fails(lambda: SVGPath('M0 0H9V9Z M20 0H30'), 'closed and some are not')
+    fails(lambda: SVGPath('M0 0'), 'nothing is drawn')
+
+
+@says('y is turned up, so it stands as on screen. This times Line(z=5) is a heart:',
+      "SVGPath('M0 -3C2 -7 9 -5 8 0C7 4 2 6 0 9C-2 6 -7 4 -8 0C-9 -5 -2 -7 0 -3Z')")
+def _():
+    box(SVGPath('M1 2H4V6Z'), (1, -6, 0), (4, -2, 0))
+    heart = SVGPath(HEART)
+    near(heart.min[1], -9)  # the tip is at the bottom
+    assert 4 < heart.max[1] < 6
+    assert (heart * Line(z=5)).dimension == 3
+
+
 # ---------- running them
 
 def sentences_without_a_test():
