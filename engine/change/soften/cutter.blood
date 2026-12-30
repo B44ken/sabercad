@@ -57,6 +57,32 @@ priv fn Net.join(net: Net, mut out: Cutter) -> Vec<u64> {
     for i in 0..out.rings.len() { out.rings[i] = [final_name(same, at) for at in out.rings[i]] }
     crossed
 }
+/// the ways out of the two faces beside the round part of a ring
+priv fn Cutter.faces_of(out: Cutter, ring: Vec<u64>) -> (V3, V3) {
+    let n = ring.len()
+    let (left, right) = (out.points[ring[2]].minus(out.points[ring[3]]), out.points[ring[n - 2]].minus(out.points[ring[n - 3]]))
+    (left.times(1.0 / left.length().max(1e-12)), right.times(1.0 / right.length().max(1e-12)))
+}
+/// what a face has between two sections has to stay below the outside of the cutter, or a skin of it is left
+priv fn Net.rise(net: Net, mut out: Cutter, ends: Vec<End>, ways: Vec<(V3, V3)>) {
+    let more = Vec.filled<V3>(out.points.len(), V3 {})
+    for i in 0..net.edges.len() {
+        let (one, two) = (out.rings[2 * i].clone(), flipped(out.rings[2 * i + 1]))
+        let n = one.len()
+        let end = ends[2 * i]
+        let place = net.points[end.at].plus(end.way.times(1e-3))
+        for (at, beside, tip, side, here, there) in [(3u64, 2u64, 1u64, end.left, ways[2 * i].0, ways[2 * i + 1].1),
+            (n - 3, n - 2, n - 1, net.sides[end.left].back, ways[2 * i].1, ways[2 * i + 1].0)] {
+            let up = here.plus(there)
+            let high = net.height(side, place, out.points[one[at]], out.points[two[at]], up.times(1.0 / up.length().max(1e-12)))
+            for k in [beside, tip] {
+                if high > more[one[k]].length() { more[one[k]] = here.times(high) }
+                if high > more[two[k]].length() { more[two[k]] = there.times(high) }
+            }
+        }
+    }
+    for i in 0..more.len() { out.points[i] = out.points[i].plus(more[i]) }
+}
 priv fn final_name(same: Vec<u64>, at: u64) -> u64 {
     let out = at
     while same[out] != out { out = same[out] }
@@ -141,7 +167,9 @@ priv fn Net.build(mut net: Net) -> (Cutter, Vec<u64>, Vec<u64>) {
             out.rings[here[k]] = move names
         }
     }
+    let ways = [out.faces_of(ring) for ring in out.rings]
     let crossed = net.join(mut out)
+    net.rise(mut out, ends, ways)
     for i in 0..net.edges.len() {
         let one = out.rings[2 * i].clone()
         let two = flipped(out.rings[2 * i + 1])
