@@ -91,17 +91,3 @@ pub fn frame(direction: V3) -> Matrix {
     let y = up.minus(z.times(up.dot(z))).unit()
     Matrix { x: y.cross(z), y, z }
 }
-
-/// x such that x times m is b, for a symmetric matrix that is all but flat in some directions
-pub fn Matrix.solve(m: Matrix, b: V3) -> V3 {
-    let p = m.x.y / m.x.x
-    let q = m.x.z / m.x.x
-    let second = m.y.y - p * m.x.y
-    let mixed = m.y.z - p * m.x.z
-    let r = mixed / second
-    let third = m.z.z - q * m.x.z - r * mixed
-    let y = b.y - p * b.x
-    let z = (b.z - q * b.x - r * y) / third
-    let middle = y / second - r * z
-    v3(b.x / m.x.x - p * middle - q * z, middle, z)
-}

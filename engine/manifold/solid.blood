@@ -3,75 +3,77 @@ namespace engine
 
 @repr(i32) @derive(Copy, Eq) pub enum How { Add, Cut, Common }
 
-pub fn cube(size: V3) -> Solid needs { Kernel } { Pool.solid(C.cube(C.solid(), size.x, size.y, size.z, 1)) }
-pub fn sphere(radius: f64, sides: u64) -> Solid needs { Kernel } { Pool.solid(C.sphere(C.solid(), radius, sides.to_i32())) }
-pub fn hull_of(corners: [V3]) -> Solid needs { Kernel } { Pool.solid(C.hull(C.solid(), corners, corners.len())) }
+pub fn cube(size: V3) -> Solid needs { Kernel } { Pool.solid(C.cube(size.x, size.y, size.z, 1)) }
+pub fn sphere(radius: f64, sides: u64) -> Solid needs { Kernel } { Pool.solid(C.sphere(radius, Quality { sides: sides.to_i32() })) }
+pub fn hull_of(corners: [V3]) -> Solid needs { Kernel } { Pool.solid(C.hull(corners, corners.len())) }
 
 pub fn boolean(solids: [Solid], how: How) -> Solid needs { Kernel } {
-    let all = C.solids_empty(C.solids())
+    let all = C.solids_empty()
     for one in solids { C.solids_push(all, one) }
-    let out = C.solids_boolean(C.solid(), all, how)
+    let out = C.solids_boolean(all, how)
     C.solids_delete(all)
     Pool.solid(out)
 }
 
 pub fn revolved(outline: Outline, sides: u64, angle: f64) -> Solid needs { Kernel } {
-    let rings = C.outline_rings(C.rings(), outline)
-    let out = C.revolve(C.solid(), rings, sides.to_i32(), angle)
+    let rings = C.outline_rings(outline)
+    let out = C.revolve(rings, Quality { sides: sides.to_i32() }, angle)
     C.rings_delete(rings)
     Pool.solid(out)
 }
 
 pub fn Mesh.solid(m: Mesh) -> Solid needs { Kernel } {
-    let mesh = C.mesh_new(C.mesh(), m.corners, m.corners.len(), 3, m.triangles, m.triangles.len())
-    let out = C.solid_of(C.solid(), mesh)
+    let mesh = C.mesh_new(m.corners, m.corners.len(), 3, m.triangles, m.triangles.len())
+    let out = C.solid_of(mesh)
     C.mesh_delete(mesh)
     Pool.solid(out)
 }
 pub fn Solid.mesh(a: Solid) -> Mesh needs { Kernel } {
-    let mesh = C.mesh_of(C.mesh(), a)
-    let corners = Vec.filled<V3>(C.mesh_corner_count(mesh), V3 {})
-    let triangles = Vec.filled<Triangle>(C.mesh_triangle_count(mesh), Triangle { a: 0, b: 0, c: 0 })
-    let _ = C.mesh_corners(mut corners, mesh)
-    let _ = C.mesh_triangles(mut triangles, mesh)
+    let mesh = C.mesh_of(a)
+    let (count, triangle_count) = (C.mesh_corner_count(mesh), C.mesh_triangle_count(mesh))
+    let corners = Vec.filled<V3>(count, V3 {})
+    let triangles = Vec.filled<Triangle>(triangle_count, Triangle { a: 0, b: 0, c: 0 })
+    if triangle_count > 0 {  // where nothing is it lies nowhere
+        let _ = C.copy_corners(mut corners, C.mesh_corners(mesh), 24 * count)
+        let _ = C.copy_triangles(mut triangles, C.mesh_triangles(mesh), 24 * triangle_count)
+    }
     C.mesh_delete(mesh)
     Mesh { corners, triangles }
 }
 
 /// to keep it longer than this call
-pub fn Solid.kept(a: Solid) -> Solid needs { C } { C.solid_copy(C.solid(), a) }
+pub fn Solid.kept(a: Solid) -> Solid needs { C } { C.solid_copy(a) }
 pub fn Solid.placed(a: Solid, p: Placing) -> Solid needs { Kernel } {
     if p == stay() { return a }
     let Matrix { x, y, z } = p.turn
     let by = p.move_by
-    Pool.solid(C.transform(C.solid(), a, x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, by.x, by.y, by.z))
+    Pool.solid(C.transform(a, x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, by.x, by.y, by.z))
 }
-pub fn Solid.convex_hull(a: Solid) -> Solid needs { Kernel } { Pool.solid(C.solid_hull(C.solid(), a)) }
-pub fn Solid.refined(a: Solid, length: f64) -> Solid needs { Kernel } { Pool.solid(C.refine(C.solid(), a, length)) }
-pub fn Solid.simplified(a: Solid, off: f64) -> Solid needs { Kernel } { Pool.solid(C.simplify(C.solid(), a, off)) }
-pub fn Solid.minkowski(a: Solid, b: Solid) -> Solid needs { Kernel } { Pool.solid(C.minkowski(C.solid(), a, b)) }
+pub fn Solid.convex_hull(a: Solid) -> Solid needs { Kernel } { Pool.solid(C.solid_hull(a)) }
+pub fn Solid.refined(a: Solid, length: f64) -> Solid needs { Kernel } { Pool.solid(C.refine(a, length)) }
+pub fn Solid.simplified(a: Solid, off: f64) -> Solid needs { Kernel } { Pool.solid(C.simplify(a, off)) }
+pub fn Solid.minkowski(a: Solid, b: Solid) -> Solid needs { Kernel } { Pool.solid(C.minkowski(a, b)) }
 pub fn Solid.volume(a: Solid) -> f64 needs { C } { C.volume(a) }
-pub fn Solid.surface(a: Solid) -> f64 needs { C } { C.surface(a) }
 pub fn Solid.genus(a: Solid) -> i32 needs { C } { C.genus(a) }
 pub fn Solid.triangle_count(a: Solid) -> u64 needs { C } { C.triangle_count(a) }
 
 pub fn Solid.box(a: Solid) -> Box needs { C } {
-    let box = C.box_of(C.box(), a)
+    let box = C.box_of(a)
     let out = Box { low: C.box_low(box), high: C.box_high(box) }
     C.box_delete(box)
     out
 }
 pub fn Solid.sliced(a: Solid, height: f64) -> Outline needs { Kernel } {
-    let rings = C.slice(C.rings(), a, height)
-    let out = C.outline_of(C.outline(), rings, 2)
+    let rings = C.slice(a, height)
+    let out = C.outline_of(rings)
     C.rings_delete(rings)
     Pool.outline(out)
 }
 
 pub fn Solid.pieces(a: Solid) -> Vec<Solid> needs { Kernel } {
     if a.mesh().piece_count() == 1 { return [a] }  // most are, and taking apart is slow
-    let all = C.solid_decompose(C.solids(), a)
-    let out = [Pool.solid(C.solids_get(C.solid(), all, i)) for i in 0..C.solids_count(all)]
+    let all = C.solid_decompose(a)
+    let out = [Pool.solid(C.solids_get(all, i)) for i in 0..C.solids_count(all)]
     C.solids_delete(all)
     out
 }

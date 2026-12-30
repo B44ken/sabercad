@@ -2,9 +2,9 @@ Package {
     name: "engine"
     version: "0.1.0"
     ffi: Ffi {
-        symbols: ["manifold_*", "saber_*"]
-        common: Link { lib_dirs: ["manifold/lib"], libs: ["manifoldc", "manifold", "Clipper2", "tbb"] }
-        macos: Link { libs: ["c++"] }
-        linux: Link { libs: ["stdc++", "m"] }
+        symbols: ["manifold_*", "memcpy", "saber_*"]
+        common: Link { libs: ["manifoldc", "manifold", "tbb"] }
+        macos: Link { lib_dirs: ["manifold/lib/macos-arm64"], libs: ["c++"] }
+        linux: Link { lib_dirs: ["manifold/lib/linux-x86_64"], libs: ["stdc++", "m"] }
     }
 }
