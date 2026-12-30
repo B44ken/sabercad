@@ -1,14 +1,16 @@
 """the library in Blood that holds all shapes and does all the work. here a shape is only its number"""
 import sys
 from ctypes import POINTER, PyDLL, c_char_p, c_double, c_int64, c_size_t, c_uint64, create_string_buffer
-from pathlib import Path
+from os.path import abspath, dirname, exists
 from struct import iter_unpack
 
-file = Path(__file__).with_name('libsaber.dylib' if sys.platform == 'darwin' else 'libsaber.so')
-if not file.exists():
+root = dirname(dirname(dirname(abspath(__file__))))
+name = 'libsaber.dylib' if sys.platform == 'darwin' else 'libsaber.so'
+file = f'{root}/saber/core/{name}'
+if not exists(file):
     raise ImportError(f"saber's engine is not built yet. This builds it:\n"
-                      f"cd {file.parents[2] / 'engine'}; blood build --emit cdylib -o ../saber/core/{file.name}")
-library = PyDLL(str(file))  # one call at a time, whatever thread it comes from
+                      f'cd {root}/engine; blood build --emit cdylib -o ../saber/core/{name}')
+library = PyDLL(file)  # one call at a time, whatever thread it comes from
 LIST = [POINTER(c_double), c_size_t]
 SHAPES = [POINTER(c_uint64), c_size_t]
 TEXT = [c_char_p, c_size_t]

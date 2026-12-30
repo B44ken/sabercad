@@ -1,0 +1,77 @@
+// a solid as layers that are the same at every height: a hollow column with a floor has two
+namespace engine
+
+pub struct Layer { pub rings: Vec<Vec<V2>>, pub from: f64, pub to: f64 }
+
+priv const CLEAR: f64 = 1e-3  // rings that go on differently have to be this far apart
+
+/// if all its walls are upright and all else is level, and of two layers on each other one lies inside the other, with rings that
+/// are the same or don't touch. same: what may be uneven, as a boolean leaves walls that lean by a hair
+pub fn Solid.layers(solid: Solid, same: f64) -> Option<Vec<Layer>> needs { Kernel } {
+    let .Some(levels) = solid.mesh().levels(same) else { return .None }
+    let out: Vec<Layer> = []
+    for i in 1..levels.len() {
+        let (from, to) = (levels[i - 1], levels[i])
+        let rings = [neat(ring) for ring in solid.sliced((from + to) / 2.0).neat_rings()]
+        if rings.len() == 0 { return .None }
+        if i > 1 {
+            let below = out[i - 2].rings
+            for ring in mut rings { for other in below { if alike(ring, other, same) { ring = other.clone() } } }
+            if !go_with(rings, below) || !go_with(below, rings) { return .None }
+            let (one, two) = (outline_of(below), outline_of(rings))
+            if boolean_flat([one, two], .Cut).area() > 1e-6 && boolean_flat([two, one], .Cut).area() > 1e-6 { return .None }
+        }
+        out.push(Layer { rings, from, to })
+    }
+    .Some(out)
+}
+/// the heights where something begins or ends. none if there are other faces than walls and level ones
+priv fn Mesh.levels(m: Mesh, same: f64) -> Option<Vec<f64>> {
+    for t in m.triangles {
+        let (a, b, c) = (m.corners[t.a], m.corners[t.b], m.corners[t.c])
+        if a.z.max(b.z).max(c.z) - a.z.min(b.z).min(c.z) <= same { continue }
+        let wide = (a.x - b.x).hypot(a.y - b.y).max((b.x - c.x).hypot(b.y - c.y)).max((c.x - a.x).hypot(c.y - a.y))
+        if m.across(t).z.abs() > same * wide { return .None }
+    }
+    let all = [p.z for p in m.corners]
+    all.sort_unstable_by() { a, b => a.cmp(b) }
+    let out: Vec<f64> = []
+    for z in all { if out.len() == 0 || z - out[out.len() - 1] > same { out.push(z) } }
+    .Some(out)
+}
+/// without corners on a straight side, which a cut through triangles has, and from its leftmost corner on
+priv fn neat(ring: Vec<V2>) -> Vec<V2> {
+    let kept: Vec<V2> = []
+    for i in 0..ring.len() {
+        let before = if kept.len() > 0 { kept[kept.len() - 1] } else { ring[ring.len() - 1] }
+        let way = ring[(i + 1) % ring.len()].minus(before)
+        if ring[i].minus(before).cross(way).abs() > 1e-7 * way.length() { kept.push(ring[i]) }
+    }
+    let first: u64 = 0
+    for i in 0..kept.len() { if kept[i].x < kept[first].x || kept[i].x == kept[first].x && kept[i].y < kept[first].y { first = i } }
+    [kept[(first + i) % kept.len()] for i in 0..kept.len()]
+}
+/// whether each of these is one of the others too, or doesn't touch them
+priv fn go_with(rings: Vec<Vec<V2>>, others: Vec<Vec<V2>>) -> bool {
+    for ring in rings {
+        if others.find_index({ other => alike(ring, other, 0.0) }).is_some() { continue }
+        for other in others { if !clear(ring, other) || !clear(other, ring) { return false } }
+    }
+    true
+}
+pub fn alike(one: Vec<V2>, two: Vec<V2>, same: f64) -> bool {
+    if one.len() != two.len() { return false }
+    for i in 0..one.len() { if (one[i].x - two[i].x).abs() > same || (one[i].y - two[i].y).abs() > same { return false } }
+    true
+}
+/// whether no corner of a ring is near a side of the other
+priv fn clear(ring: Vec<V2>, other: Vec<V2>) -> bool {
+    for i in 0..other.len() {
+        let way = other[(i + 1) % other.len()].minus(other[i])
+        for p in ring {
+            let from = p.minus(other[i])
+            if from.minus(way.times((from.dot(way) / way.dot(way)).clamp(0.0, 1.0))).length() < CLEAR { return false }
+        }
+    }
+    true
+}

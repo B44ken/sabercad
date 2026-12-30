@@ -70,7 +70,7 @@ def cut(what, a, b):
         if not isinstance(x, Shape):
             if is_list(x):
                 as_shape(x)  # its error says what to do with a list of shapes
-            raise TypeError(f'- and & take a shape on both sides, not {brief.repr(x)}')
+            raise TypeError(f'- and & take a shape on both sides, not {brief(x)}')
     return Shape(what, (a, b))
 
 
@@ -94,7 +94,7 @@ def as_shape(x, times=False):
         return points_shape(map(point, x))
     if is_list(x) and any(isinstance(one, Shape) for one in x):
         raise TypeError('a list of shapes is not a shape. sum([...]) joins them')
-    raise TypeError(f'this has to be a shape, a point or a list of points, not {brief.repr(x)}')
+    raise TypeError(f'this has to be a shape, a point or a list of points, not {brief(x)}')
 
 
 def need(x, name):
@@ -102,5 +102,5 @@ def need(x, name):
     if is_list(x):
         x = as_shape(x)
     if not isinstance(x, Shape):
-        raise TypeError(f'{name} takes a shape, not {brief.repr(x)}')
+        raise TypeError(f'{name} takes a shape, not {brief(x)}')
     return x

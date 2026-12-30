@@ -6,7 +6,7 @@ from ..core.shape import Shape, need, points_shape
 from .font import font_file
 
 __all__ = ['Point', 'Grid', 'Ring', 'Line', 'Arc', 'Circle', 'Spline', 'Disc', 'Rectangle', 'Square', 'Polygon',
-           'RegularPolygon', 'Slot', 'Text', 'Sphere', 'Cube', 'RectangularPrism']
+           'RegularPolygon', 'Slot', 'Text', 'Sphere', 'Cube', 'RectangularPrism', 'Thread']
 
 
 def radius_of(name, radius, **more):
@@ -142,3 +142,8 @@ def Cube(size):
 
 def RectangularPrism(x, y, z):
     return Shape('box', numbers=[number(x, 'x', 0), number(y, 'y', 0), number(z, 'z', 0)])
+
+
+def Thread(radius=None, *, r=None, diameter=None, d=None, pitch, length):
+    radius = radius_of('Thread', radius, r=r, diameter=diameter, d=d)
+    return Shape('thread', numbers=[radius, number(pitch, 'pitch', 0), number(length, 'length', 0)])

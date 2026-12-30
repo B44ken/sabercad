@@ -2,49 +2,54 @@
 namespace engine
 
 priv const FOLD: f64 = 1e-3  // crossings that are less deep than this are noise
+priv const BLOCK: u64 = 32  // triangles that get one box together
 
-priv struct Face { box: Box, names: Triangle, corners: [V3; 3], normal: V3 }
+priv struct Face { names: Triangle, corners: [V3; 3], normal: V3 }
 
+/// the places, in no order. who asks only cares which there are
 pub fn crossings(corners: Vec<V3>, triangles: Vec<Triangle>) -> Vec<V3> {
-    let faces: Vec<Face> = []
-    let whole = empty_box()
+    let faces: Vec<Face> = Vec.with_capacity(triangles.len())
+    let boxes: Vec<Box> = Vec.with_capacity(triangles.len())
     for t in triangles {
         let (a, b, c) = (corners[t.a], corners[t.b], corners[t.c])
         let across = b.minus(a).cross(c.minus(a))
-        faces.push(Face { box: empty_box().with(a).with(b).with(c), names: t, corners: [a, b, c], normal: across.times(1.0 / across.length().max(1e-12)) })
-        whole = whole.with(a).with(b).with(c)
+        faces.push(Face { names: t, corners: [a, b, c], normal: across.times(1.0 / across.length().max(1e-12)) })
+        boxes.push(Box { low: a.low(b).low(c), high: a.high(b).high(c) })
     }
-    faces.sort_unstable_by() { a, b => a.box.low.x.cmp(b.box.low.x) }
+    // manifold has sorted the triangles, so those that follow each other are close together: a box around each block of them.
+    // in any other order all would be found too, only slower
+    let blocks: Vec<(Box, u64)> = []
+    for i in 0..(faces.len() + BLOCK - 1) / BLOCK {
+        let around = empty_box()
+        for a in i * BLOCK..std.num.min((i + 1) * BLOCK, faces.len()) { around = around.with(boxes[a].low).with(boxes[a].high) }
+        blocks.push((around, i * BLOCK))
+    }
+    // in the order they start in x: after the first one that starts too late none can meet
+    blocks.sort_unstable_by() { a, b => a.0.low.x.cmp(b.0.low.x) }
     let out: Vec<V3> = []
-    // the space in halves until few are left. what lies in both halves is looked at twice, that does no harm
-    let todo: Vec<(Box, Vec<u64>)> = [(whole, [i for i in 0..faces.len()])]
-    while todo.try_pop() is .Some(next) {
-        let (space, some) = move next
-        let size = space.high.minus(space.low)
-        let way: V3 = if size.x == size.largest() { v3(1.0, 0.0, 0.0) } else if size.y == size.largest() { v3(0.0, 1.0, 0.0) } else { v3(0.0, 0.0, 1.0) }
-        let middle = space.low.plus(space.high).dot(way) / 2.0
-        let first = [i for i in some if faces[i].box.low.dot(way) <= middle]
-        let second = [i for i in some if faces[i].box.high.dot(way) >= middle]
-        if some.len() <= 64 || size.largest() < 0.01 || first.len() + second.len() > some.len() * 3 / 2 {
-            all_with_all(faces, some, mut out)
-            continue
+    let near: Vec<(Box, u64)> = []  // of the other block, what reaches into this one
+    for x in 0..blocks.len() {
+        let (mine, i) = blocks[x]
+        for y in x..blocks.len() {
+            let (theirs, k) = blocks[y]
+            if theirs.low.x > mine.high.x { break }
+            if !mine.meets(theirs) { continue }
+            near.clear()
+            for b in k..std.num.min(k + BLOCK, faces.len()) { if boxes[b].meets(mine) { near.push((boxes[b], b)) } }
+            if near.len() == 0 { continue }
+            for a in i..std.num.min(i + BLOCK, faces.len()) {
+                let box = boxes[a]
+                if !box.meets(theirs) { continue }
+                for one in near {
+                    let (other, b) = one
+                    if i == k && b <= a || !box.meets(other) || faces[a].names.touches(faces[b].names) { continue }
+                    through(faces[a], faces[b], mut out)
+                    through(faces[b], faces[a], mut out)
+                }
+            }
         }
-        let half = way.times(size.largest() / 2.0)
-        todo.push((Box { low: space.low, high: space.high.minus(half) }, move first))
-        todo.push((Box { low: space.low.plus(half), high: space.high }, move second))
     }
     out
-}
-priv fn all_with_all(faces: Vec<Face>, some: Vec<u64>, mut out: Vec<V3>) {
-    // in the order they start in x: after the first one that starts too late none can meet it
-    for i in 0..some.len() {
-        for k in i + 1..some.len() {
-            if faces[some[k]].box.low.x > faces[some[i]].box.high.x { break }
-            if !faces[some[i]].box.meets(faces[some[k]].box) || faces[some[i]].names.touches(faces[some[k]].names) { continue }
-            through(faces[some[i]], faces[some[k]], mut out)
-            through(faces[some[k]], faces[some[i]], mut out)
-        }
-    }
 }
 priv fn Triangle.touches(t: Triangle, u: Triangle) -> bool {
     for i in [t.a, t.b, t.c] { if i == u.a || i == u.b || i == u.c { return true } }

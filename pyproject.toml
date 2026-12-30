@@ -12,6 +12,8 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
+# this makes pip install -e only write down where saber is. without it every start of Python loads a finder
+package-dir = {"" = "."}
 packages = ["saber", "saber.core", "saber.make", "saber.change"]
 
 [tool.setuptools.package-data]

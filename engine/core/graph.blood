@@ -6,6 +6,7 @@ pub enum Make {
     Given
     Disc { radius: f64 }
     Sphere { radius: f64 }
+    Thread { radius: f64, pitch: f64, length: f64 }
     Arc(Arc)
     Spline { points: Vec<V3>, closed: bool }
     Path { strokes: Vec<Stroke>, closed: bool }
@@ -48,7 +49,7 @@ pub fn Make.args(make: Make) -> Vec<u64> {
         .Revolve { a, .. } | .Twist { a, .. } => [a],
         .Shrink { a, .. } | .Soften { a, .. } | .Fill { a, .. } => [a],
         .Hull(all) => all.clone(),
-        .Given | .Disc { .. } | .Sphere { .. } | .Arc(_) | .Spline { .. } | .Path { .. } | .Text { .. } => [],
+        .Given | .Disc { .. } | .Sphere { .. } | .Thread { .. } | .Arc(_) | .Spline { .. } | .Path { .. } | .Text { .. } => [],
     }
 }
 priv fn Make.is_round(make: Make) -> bool {

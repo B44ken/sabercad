@@ -12,7 +12,7 @@ pub fn Graph.make(mut g: Graph, what: str, shapes: [u64], numbers: [f64], text: 
 }
 /// what is often made again just the same
 priv fn key_of(what: str, shapes: [u64], numbers: [f64]) -> Vec<u64> {
-    let out: Vec<u64> = match what { "disc" => [1], "line" => [2], "times" => [3], _ => return [] }
+    let out: Vec<u64> = match what { "disc" => [1], "line" => [2], "times" => [3], "thread" => [4], _ => return [] }
     if numbers.len() > 6 { return [] }
     for one in shapes { out.push(one) }
     for x in numbers { out.push(x.to_bits()) }
@@ -34,6 +34,7 @@ priv fn Graph.make_new(mut g: Graph, what: str, shapes: [u64], numbers: [f64], t
         "svg" => g.made(.Path { strokes: strokes_of(n[1..]), closed: n[0] != 0.0 })?,
         "text" => g.made(.Text { letters: letters_of(font, text, n[0])? })?,
         "sphere" => g.made(.Sphere { radius: n[0] })?,
+        "thread" => g.made(.Thread { radius: n[0], pitch: n[1], length: n[2] })?,
         "box" => g.given(Flat { outline: rectangle(n[0], n[1]), plane: ground().moved(v3(0.0, 0.0, -n[2] / 2.0)) }.column(v3(0.0, 0.0, n[2]))),
         "add" => g.add(shapes[0], shapes[1])?,
         "cut" => g.cut(shapes[0], shapes[1], .Cut)?,

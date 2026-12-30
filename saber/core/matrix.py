@@ -1,11 +1,14 @@
 """points, matrices, and clear errors for what is neither. A point is a row, and the matrix stands on its right"""
-import reprlib
-from collections.abc import Iterable
 from math import cos, hypot, isfinite, radians, sin
 
-brief = reprlib.Repr()  # a value for an error message, not longer than a line
-brief.maxlist = brief.maxtuple = 3
-brief.maxother = brief.maxstring = 60
+
+def brief(x):
+    """a value for an error message, not longer than a line"""
+    from reprlib import Repr  # only here: most scripts have no mistake, and it takes time to load
+    short = Repr()
+    short.maxlist = short.maxtuple = 3
+    short.maxother = short.maxstring = 60
+    return short.repr(x)
 
 
 def is_number(x):
@@ -18,7 +21,7 @@ def is_point(x):
 
 def number(x, name, above=None):
     if not is_number(x) or not isfinite(x):
-        raise TypeError(f'{name} has to be a number, not {brief.repr(x)}')
+        raise TypeError(f'{name} has to be a number, not {brief(x)}')
     if above is not None and x <= above:
         raise ValueError(f'{name} has to be more than {above}, not {x}')
     return float(x)
@@ -26,7 +29,7 @@ def number(x, name, above=None):
 
 def is_list(x):
     """anything that holds several, but one point"""
-    return isinstance(x, Iterable) and not isinstance(x, str) and not is_point(x)
+    return hasattr(type(x), '__iter__') and not isinstance(x, str) and not is_point(x)
 
 
 def spread(shapes):
@@ -36,7 +39,7 @@ def spread(shapes):
 
 def point(x, name='a point', sizes=(2, 3)):
     if not is_point(x) or len(x) not in sizes:
-        raise TypeError(f'{name} is a tuple of {" or ".join(map(str, sizes))} numbers, not {brief.repr(x)}')
+        raise TypeError(f'{name} is a tuple of {" or ".join(map(str, sizes))} numbers, not {brief(x)}')
     return (*map(float, x), 0.0)[:3]
 
 
@@ -55,7 +58,7 @@ class Matrix:
         if is_point(rows):
             raise TypeError(f'@ takes a matrix, not a direction. Use @ Facing({rows})')
         if not isinstance(rows, (list, tuple)) or len(rows) != 3 or not all(is_point(r) and len(r) == 3 for r in rows):
-            raise TypeError(f'a matrix is three rows of three numbers, where x, y and z go, not {brief.repr(rows)}')
+            raise TypeError(f'a matrix is three rows of three numbers, where x, y and z go, not {brief(rows)}')
         self.rows = tuple(point(row) for row in rows)
 
     def of(self, point):
@@ -67,7 +70,7 @@ class Matrix:
 
     def __rmatmul__(self, left):
         if not is_point(left):
-            raise TypeError(f'only a shape, a matrix or one point can be turned, not {brief.repr(left)}')
+            raise TypeError(f'only a shape, a matrix or one point can be turned, not {brief(left)}')
         return self.of(point(left))
 
     def __repr__(self):
