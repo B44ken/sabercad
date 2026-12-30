@@ -44,7 +44,7 @@ pub fn Cells.solids(c: Cells, move apart: Vec<(u64, u64)>, inside_out: bool) -> 
         }
         for w in outside { seen[w] = true }
         if pairs.len() == 0 {
-            out.push(c.closed(outside, inside_out))
+            out.push(c.closed(c.without_inner(part, outside, name, owner, other), inside_out))
             continue
         }
         let color = c.colors(part, pairs, name, owner, other)
@@ -122,6 +122,38 @@ priv fn Cells.colors(c: Cells, part: Part, pairs: [(u64, u64)], name: [u64], own
         }
     }
     [if color[cell] == NONE { 0 } else { color[cell] } for cell in part.cells]
+}
+
+/// the walls without those of cells that lie whole inside others. they go through no wall, but in one solid with the others what
+/// they fill would count twice, and a cut turns that inside out
+priv fn Cells.without_inner(c: Cells, part: Part, outside: Vec<u64>, name: [u64], owner: [u64], other: [u64]) -> Vec<u64> {
+    let pairs: Vec<(u64, u64)> = []
+    for cell in part.cells { for w in c.first[cell]..c.first[cell + 1] {
+        if other[w] != NONE && name[owner[other[w]]] == part.name { pairs.push((cell, owner[other[w]])) }
+    } }
+    let body = groups(name.len(), pairs)  // cells side by side are one, with the name of one of them
+    let boxes = Vec.filled<Box>(name.len(), empty_box())
+    for w in outside { for k in 0..3 { boxes[body[owner[w]]] = boxes[body[owner[w]]].with(c.corners[c.walls[w].corner(k)]) } }
+    let bodies = [cell for cell in part.cells if body[cell] == cell]
+    let inner = Vec.filled<bool>(name.len(), false)
+    for one in bodies {
+        let walls = c.walls[c.first[one]..c.first[one + 1]]
+        let middle = V3 {}
+        for t in walls { for k in 0..3 { middle = middle.plus(c.corners[t.corner(k)].times(1.0 / (3 * walls.len()).to_f64())) } }
+        for two in bodies {
+            if one == two || inner[two] || !boxes[two].holds(boxes[one]) { continue }
+            let seen: f64 = 0.0  // how much of all directions the walls of the other one fill, from here
+            for w in outside { if body[owner[w]] == two { seen += c.angle_from(middle, c.walls[w]) } }
+            if seen.abs() > std.f64.TAU { inner[one] = true; break }
+        }
+    }
+    [w for w in outside if !inner[body[owner[w]]]]
+}
+/// the solid angle of a triangle, of 4 pi all around. from its front it is less than 0
+priv fn Cells.angle_from(c: Cells, place: V3, t: Triangle) -> f64 {
+    let (x, y, z) = (c.corners[t.a].minus(place), c.corners[t.b].minus(place), c.corners[t.c].minus(place))
+    let (i, j, k) = (x.length(), y.length(), z.length())
+    2.0 * std.f64.atan2(x.dot(y.cross(z)), i * j * k + x.dot(y) * k + y.dot(z) * i + z.dot(x) * j)
 }
 
 /// the solid with these walls

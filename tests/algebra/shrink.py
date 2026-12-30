@@ -14,5 +14,6 @@ parts = [
     Cube(20) - shrink(Cube(20), 2),  # a cavity that is closed all around
     cut(Sphere(7) - shrink(Sphere(7), 1.5)),
     cut(body - shrink(body, 2)),  # the reference is from Blood: the old engine leaves a skin of no thickness here
+    shrink(Sphere(8) & Square(30) * Line(z=9), 1.5),  # small pieces at its rim lie whole inside others
 ]
 export(part * (60 * (i % 3), 60 * (i // 3), 0) for i, part in enumerate(parts))
