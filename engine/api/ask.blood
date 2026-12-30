@@ -28,8 +28,7 @@ pub fn Graph.ask(mut g: Graph, what: str, shapes: [u64]) needs { Kernel } fails 
         "printable" => printable(g.shape(shapes[0])?)?,
         "stl" => {
             let .Some(solid) = g.shape(shapes[0])?.solid else { return }
-            // corners come off the outline grid, but what moves them doesn't: without this, faces that should meet stay 2e-9 apart
-            g.answer = stl(solid.simplified(TWO_GRID_STEPS).mesh())
+            g.answer = stl(solid.mesh())
         }
         _ => fail Bad { text: "nobody knows its $what" },
     }
