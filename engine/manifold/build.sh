@@ -26,9 +26,10 @@ if [ "$name" = native ]; then
         01598a46c1162c27253a0de0236f520fd8ee8166e9ebb84a4243574f88e6e50a
     export MACOSX_DEPLOYMENT_TARGET=11.0
     cmake "${options[@]}" -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_CXX_VISIBILITY_PRESET=hidden \
-        -DMANIFOLD_PAR=ON -DMANIFOLD_USE_BUILTIN_TBB=ON -DFETCHCONTENT_SOURCE_DIR_TBB="$PWD/tbb"
+        -DMANIFOLD_PAR=ON -DMANIFOLD_USE_BUILTIN_TBB=ON -DFETCHCONTENT_SOURCE_DIR_TBB="$PWD/tbb" \
+        -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded  # on Windows, C++'s library goes into ours
     cmake --build build --config Release --parallel 4
-    find build \( -name 'libmanifold*.a' -o -name libtbb.a -o -name 'manifold*.lib' -o -name 'tbb*.lib' \) -exec cp {} "$out" \;
+    find build \( -name 'libmanifold*.a' -o -name libtbb.a -o -name 'manifold*.lib' -o -name tbb12.lib \) -exec cp {} "$out" \;
     if ls "$out"/*.a > /dev/null 2>&1; then strip -S -x "$out"/*.a; fi
     exit
 fi
