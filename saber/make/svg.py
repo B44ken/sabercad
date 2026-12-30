@@ -1,12 +1,8 @@
 """outlines and curves from the d of an SVG path. here it is read, with every point as it is on the sheet, and the engine draws it"""
-import re
-
 from ..core.matrix import brief
 from ..core.shape import Shape
 
 TAKES = dict(M=2, L=2, H=1, V=1, C=6, S=4, Q=4, T=2, A=7, Z=0)  # numbers after each command
-SKIP = re.compile(r'\s*,?\s*')
-NUMBER = re.compile(r'[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?')
 
 
 def wrong(what, d, at):
@@ -15,7 +11,10 @@ def wrong(what, d, at):
 
 def commands(d):
     """(letter, its numbers, where it stands), with a letter for every repeat"""
-    at, letter = SKIP.match(d).end(), None
+    import re  # only here, as it takes time to load
+    skip = re.compile(r'\s*,?\s*')
+    number = re.compile(r'[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?')
+    at, letter = skip.match(d).end(), None
     while at < len(d):
         start = at
         if d[at].isalpha():
@@ -26,16 +25,16 @@ def commands(d):
             raise wrong('a command is missing', d, at)
         numbers = []
         for i in range(TAKES[letter.upper()]):
-            at = SKIP.match(d, at).end()
+            at = skip.match(d, at).end()
             flag = letter in 'Aa' and i in (3, 4)  # one digit, which need not stand apart from what follows
-            found = re.compile('[01]').match(d, at) if flag else NUMBER.match(d, at)
+            found = re.compile('[01]').match(d, at) if flag else number.match(d, at)
             if not found:
                 raise wrong(f'{letter} needs {"0 or 1" if flag else "a number"}', d, at)
             numbers.append(float(found[0]))
             at = found.end()
         yield letter, numbers, start
         letter = {'M': 'L', 'm': 'l'}.get(letter, letter)
-        at = SKIP.match(d, at).end()
+        at = skip.match(d, at).end()
 
 
 def pieces(d):
@@ -75,7 +74,7 @@ def pieces(d):
 
 def SVGPath(d):
     if not isinstance(d, str):
-        raise TypeError(f'SVGPath takes the d of a path as a string, not {brief.repr(d)}')
+        raise TypeError(f'SVGPath takes the d of a path as a string, not {brief(d)}')
     parts, drawn = pieces(d)
     ends = set()
     for at, closed, points in parts:

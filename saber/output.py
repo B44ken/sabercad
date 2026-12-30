@@ -11,7 +11,7 @@ shown = {'params': [], 'dims': [], 'shape': None, 'title': ''}  # for whoever ru
 
 def text(x, name):
     if not isinstance(x, str):
-        raise TypeError(f'{name} is a text, not {brief.repr(x)}')
+        raise TypeError(f'{name} is a text, not {brief(x)}')
     return x
 
 
