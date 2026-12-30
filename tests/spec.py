@@ -651,6 +651,13 @@ def _():
     same(twist(bar, 0), bar)
     near(twist(Disc(20) * Line(z=5), 300).volume, (Disc(20) * Line(z=5)).volume, 6)
     fails(lambda: twist(Disc(3), 90))
+    plate = Disc(20) - Square(6) * [(9, 0), (-9, 3)]
+    for angle in 200, -200:  # a flat pushed straight up is made layer by layer, with its holes
+        whole = twist(plate * Line(z=30), angle)
+        near(whole.volume, area(plate) * 30, .02 * (40 * pi + 48) * 30)
+        assert whole.solid.genus() == 2 and len(whole.solid.to_mesh64().tri_verts) < 20000
+        near(area(plate), whole.solid.slice(11).area(), .02 * (40 * pi + 48))
+    same(twist(Square(10) * Line(z=20), 90), twist(Square(10) * Line(z=20) @ Mirror(x=True), 90))
 
 
 @says('Takes away everything closer than by to the outside, of a flat or a solid.')
