@@ -1,5 +1,5 @@
 """shapes are made in several threads at once"""
-from threading import Thread
+import threading
 
 from saber import *
 
@@ -11,7 +11,7 @@ def work(thread):
         done[thread, i] = soften(Cube(5 + i) - Disc(1) * Line(z=20)) + Cube(1) * (0, 0, 4)
 
 
-threads = [Thread(target=work, args=(t,)) for t in range(4)]
+threads = [threading.Thread(target=work, args=(t,)) for t in range(4)]
 for thread in threads:
     thread.start()
 for thread in threads:

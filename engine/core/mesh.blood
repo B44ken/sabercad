@@ -9,6 +9,15 @@ pub struct Mesh { pub corners: Vec<V3>, pub triangles: Vec<Triangle> }
 pub fn Mesh.across(m: Mesh, t: Triangle) -> V3 {
     m.corners[t.b].minus(m.corners[t.a]).cross(m.corners[t.c].minus(m.corners[t.a]))
 }
+/// without corners that no triangle has
+pub fn Mesh.without_unused(m: Mesh) -> Mesh {
+    let corners: Vec<V3> = []
+    let place = Vec.filled<u64>(m.corners.len(), std.u64.MAX)
+    for t in m.triangles { for i in [t.a, t.b, t.c] {
+        if place[i] == std.u64.MAX { place[i] = corners.len(); corners.push(m.corners[i]) }
+    } }
+    Mesh { corners, triangles: [Triangle { a: place[t.a], b: place[t.b], c: place[t.c] } for t in m.triangles] }
+}
 /// how many separate pieces it has
 pub fn Mesh.piece_count(m: Mesh) -> u64 {
     let pairs: Vec<(u64, u64)> = Vec.with_capacity(2 * m.triangles.len())

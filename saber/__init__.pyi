@@ -245,6 +245,13 @@ def Cube(size: float) -> Shape: ...
 def RectangularPrism(x: float, y: float, z: float) -> Shape: ...
 
 
+def Thread(radius: float | None = None, *, r: float | None = None, diameter: float | None = None,
+           d: float | None = None, pitch: float, length: float) -> Shape:
+    """The threaded core of a screw, right-handed, from z = 0 up. Metric: M10 is Thread(d=10, pitch=1.5, length=20).
+    A nut is cut with a little more room: part - Thread(d=10.4, pitch=1.5, length=20)."""
+    ...
+
+
 # ---------------------------------------------------------------- what the operators can't say
 
 
