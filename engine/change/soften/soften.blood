@@ -28,8 +28,8 @@ priv fn Solid.softened_inside(body: Solid, size: f64, off: f64) -> Solid needs {
     rest.without(fill, all)
     full.rounded(mut rest, .Cut)
 }
-/// only the net is of the simpler solid: what is not rounded stays as it is
-priv fn Solid.net(body: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel } { net_of(body.simplified(STEP), size, off, how) }
+/// only the net is of the simpler solid, without points that lie on a line: what is not rounded stays as it is
+priv fn Solid.net(body: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel } { net_of(body.simplified(SAME), size, off, how) }
 
 priv fn Solid.rounded(body: Solid, mut net: Net, how: How) -> Solid needs { Kernel } {
     // a part must not come out damaged: where something is wrong the edges get less, then nothing

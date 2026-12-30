@@ -21,7 +21,7 @@ pub fn Net.cutter(mut net: Net) -> Option<Mesh> {
             changed = true
         }
         let less = net.fade()  // first, so that only what stays uneven counts
-        if net.drop_crowded() || less || changed { continue }
+        if less || changed { continue }
         for at in crossed { net.radii[at] = net.radii[at] * 0.7 }
         if crossed.len() == 0 { break }
     }

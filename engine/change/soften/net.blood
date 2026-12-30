@@ -25,7 +25,6 @@ pub struct Net {
 }
 
 priv const SLOPE: f64 = 0.5
-pub const STEP: f64 = 0.002  // lower ones are no edges, shapes that were joined can have them
 pub const SHARP: f64 = 0.45  // radians an edge has to turn to count
 
 /// how: whether edges are cut round, or filled. seen from inside the solid its inward edges are outward ones
