@@ -42,9 +42,9 @@ priv fn fits(mut tried: Vec<Reach>, outline: Outline, corners: Vec<V2>, i: u64, 
         tried.push(Reach { radius, middle: middle.rings(), rest, pieces, corners: on })
     }
     let reach = tried[at]
-    reach.corners.find_index({ all => all.len() == 1 && all[0] == i }).is_some() && distance(corners[i], reach.middle) - radius <= 1.000001 * size
+    reach.corners.find_index({ all => all.len() == 1 && all[0] == i }).is_some() && distance(corners[i], reach.middle) - radius <= size + SAME
 }
-priv fn touched(corners: Vec<V2>, rings: Vec<Vec<V2>>) -> Vec<u64> { [i for i in 0..corners.len() if distance(corners[i], rings) < 1e-6] }
+priv fn touched(corners: Vec<V2>, rings: Vec<Vec<V2>>) -> Vec<u64> { [i for i in 0..corners.len() if distance(corners[i], rings) < SAME] }
 
 /// the ends of sharp turns to the left
 priv fn outward_corners(rings: Vec<Vec<V2>>) -> Vec<V2> {

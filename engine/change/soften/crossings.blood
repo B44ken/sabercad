@@ -13,7 +13,7 @@ pub fn crossings(corners: Vec<V3>, triangles: Vec<Triangle>) -> Vec<V3> {
     for t in triangles {
         let (a, b, c) = (corners[t.a], corners[t.b], corners[t.c])
         let across = b.minus(a).cross(c.minus(a))
-        faces.push(Face { names: t, corners: [a, b, c], normal: across.times(1.0 / across.length().max(1e-12)) })
+        faces.push(Face { names: t, corners: [a, b, c], normal: across.times(1.0 / across.length().max(SAME * SAME)) })
         boxes.push(Box { low: a.low(b).low(c), high: a.high(b).high(c) })
     }
     // manifold has sorted the triangles, so those that follow each other are close together: a box around each block of them.

@@ -7,9 +7,8 @@ pub fn Net.find_room(mut net: Net) {
     for edge in net.edges { for at in [edge.ends.0, edge.ends.1] { meeting[at] += 1 } }
     for i in 0..net.edges.len() {
         let edge = net.edges[i]
-        let half = net.sides[edge.side].turn.min(3.1) / 2.0
-        let reach = half.tan()  // how wide it gets for a radius of 1
-        let tip = 1.0 / half.cos() - 1.0  // how far a pointed edge moves back for a radius of 1: by 0.6 sizes at most
+        let reach = net.sides[edge.side].reach()
+        let tip = 1.0 / (net.sides[edge.side].turn / 2.0).cos() - 1.0  // how far a pointed edge moves back for a radius of 1: by 0.6 sizes at most
         let limit = net.size * (0.6 / tip).min(1.0)
         for share in [0.5f64, 0.1, 0.9] {
             if share != 0.5 && edge.high - edge.low < net.size / 2.0 { continue }
