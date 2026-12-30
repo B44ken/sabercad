@@ -18,7 +18,9 @@ priv fn Flat.covered(flat: Flat, solid: Solid) -> bool needs { Kernel } {
     let back = flat.plane.rows.flipped()
     let seen = solid.placed(Placing { turn: back, move_by: V3 {}.minus(flat.plane.origin.at(back)) })
     let left = boolean_flat([flat.outline, seen.sliced(SAME), seen.sliced(-SAME)], .Cut)
-    left.area() < SHARE * flat.outline.area().max(1.0)
+    let around = 0.0
+    for ring in flat.outline.rings() { for i in 0..ring.len() { around += ring[(i + 1) % ring.len()].minus(ring[i]).length() } }
+    left.area() < SAME * around  // rounding leaves a sliver along the border
 }
 
 /// the file for the printer: of each triangle the way out and the corners. It holds f32, where two corners of a sliver can
