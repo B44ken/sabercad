@@ -42,7 +42,7 @@ priv fn Graph.make_new(mut g: Graph, what: str, shapes: [u64], numbers: [f64], t
         "times" => g.times(shapes[0], shapes[1])?,
         "turned" => {
             let turn = Matrix { x: point_at(n, 0), y: point_at(n, 3), z: point_at(n, 6) }
-            if turn.det().abs() < 1e-12 { fail Bad { text: "this matrix presses everything flat" } }
+            if turn.det().abs() <= SHARE * turn.x.length() * turn.y.length() * turn.z.length() { fail Bad { text: "this matrix presses everything flat" } }
             g.made(.Placed { a: shapes[0], by: Placing { turn, move_by: V3 {} } })?
         }
         "hull" => g.made(.Hull(shapes.to_vec()))?,

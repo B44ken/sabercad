@@ -57,7 +57,7 @@ priv fn without_straight(ring: Vec<V2>) -> Vec<V2> {
     for i in 0..ring.len() {
         let before = if out.len() > 0 { out[out.len() - 1] } else { ring[ring.len() - 1] }
         let way = ring[(i + 1) % ring.len()].minus(before)
-        if ring[i].minus(before).cross(way).abs() > 1e-7 * way.length() { out.push(ring[i]) }
+        if ring[i].minus(before).cross(way).abs() > SAME * way.length() { out.push(ring[i]) }
     }
     out
 }

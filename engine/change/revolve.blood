@@ -9,7 +9,7 @@ pub fn revolved_shape(shape: Shape, angle: f64, off: f64) -> Shape needs { Kerne
     let outline = ground.view(shape.flats[0])
     let (left, right): (f64, f64) = (std.f64.INFINITY, 0.0)
     for p in all_of(outline.rings()) { left = left.min(p.x); right = right.max(p.x) }
-    if left < -1e-6 { fail Bad { text: "the flat has to lie at x >= 0, and this one reaches x = ${short_text(left)}" } }
+    if left < -SAME { fail Bad { text: "the flat has to lie at x >= 0, and this one reaches x = ${short_text(left)}" } }
     let solid = revolved(outline, sides(right, off), angle)
     Shape { solid: .Some(solid.warped() { p => v3(on_grid(p.x), on_grid(p.y), on_grid(p.z)) }) }
 }

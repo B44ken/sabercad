@@ -20,8 +20,8 @@ pub fn hull_shape(shapes: [view Shape]) -> Shape needs { Kernel } fails { Bad } 
         let d = p.minus(middle)
         reach = reach.high(v3(d.dot(ways.x).abs(), d.dot(ways.y).abs(), d.dot(ways.z).abs()))
     }
-    if reach.y < 1e-7 * reach.x.max(1.0) { fail Bad { text: "hull: all of this lies on one line" } }
-    if reach.z > 1e-7 * reach.x { return Shape { solid: .Some(hull_of(corners)) } }
+    if reach.y < SAME { fail Bad { text: "hull: all of this lies on one line" } }
+    if reach.z > SAME { return Shape { solid: .Some(hull_of(corners)) } }
     let out = ways.z
     let most = if out.x.abs() == out.largest() { out.x } else if out.y.abs() == out.largest() { out.y } else { out.z }
     let plane = Plane { rows: frame(out.times(most.signum())), origin: middle }
