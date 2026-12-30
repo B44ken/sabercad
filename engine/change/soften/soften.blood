@@ -23,7 +23,6 @@ priv fn Solid.softened_inside(body: Solid, size: f64, off: f64) -> Solid needs {
     let added = fill.clone()
     let full = round.rounded(mut added, .Add)
     let rest = full.net(size, off, .Cut)
-    rest.find_bed()
     all.leave_out(first)
     rest.without(first, all)
     rest.without(fill, all)

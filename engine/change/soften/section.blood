@@ -4,19 +4,23 @@ namespace engine
 pub const OUT: f64 = 0.01  // how far the cutter reaches out of the part
 
 /// one end of an edge, as it looks from there: left is the side on its left, and its way leads into the edge
-@derive(Copy) pub struct End { pub edge: u64, pub at: u64, pub left: u64, pub way: V3, pub bed: bool, pub radius: f64 }
+@derive(Copy) pub struct End { pub edge: u64, pub at: u64, pub left: u64, pub way: V3, pub radius: f64 }
 
 pub fn Net.end(net: Net, edge: u64, second: bool) -> End {
     let one = net.edges[edge]
     let left = if second { net.sides[one.side].back } else { one.side }
     let at = if second { one.ends.1 } else { one.ends.0 }
-    End { edge, at, left, way: net.sides[left].way, bed: one.bed, radius: net.radii[at].max(1e-4) }
+    End { edge, at, left, way: net.sides[left].way, radius: net.radii[at].max(1e-4) }
 }
+
+/// points around an edge, and the middle of the ball there. bent: whether a face has something between the edge and where the ball
+/// touches it, that the points beside have to go around
+pub struct Section { pub points: Vec<V3>, pub middle: V3, pub bent: bool }
 
 /// the points around a cut square to the edge, seen from its end: the tip, then from its left face to the right one, first two
 /// beside the rounding, then those of the rounding, then two beside it. each reaches a little out. and the middle of the ball
-/// alone: no other edge of the net ends there
-pub fn Net.section(net: Net, end: End, alone: bool) -> (Vec<V3>, V3) {
+/// alone: no other edge of the net ends there. pieces: of the rounding
+pub fn Net.section(net: Net, end: End, pieces: u64, alone: bool) -> Section {
     let place = net.points[end.at]
     let sides = [end.left, net.sides[end.left].back]
     let flat = [net.normals[sides[0] / 3], net.normals[sides[1] / 3]]
@@ -38,18 +42,18 @@ pub fn Net.section(net: Net, end: End, alone: bool) -> (Vec<V3>, V3) {
         if !moved { break }
         middle = ball_between(touch, [touch[0].dot(on[0]), touch[1].dot(on[1])], end.radius)
     }
-    let arc = [middle.plus(n.times(end.radius)) for n in between(touch[0], touch[1], net.pieces, end.bed)]
-    let (near, next) = beside(arc[0], flat[0], touch[0], lines[0])
-    let (far_near, far_next) = beside(arc[net.pieces], flat[1], touch[1], lines[1])
+    let arc = [middle.plus(n.times(end.radius)) for n in between(touch[0], touch[1], pieces)]
+    let (near, next, one) = beside(arc[0], flat[0], touch[0], lines[0])
+    let (far_near, far_next, two) = beside(arc[pieces], flat[1], touch[1], lines[1])
     let out: Vec<V3> = [flat[0].plus(flat[1]).times(OUT / (1.0 + flat[0].dot(flat[1])).max(0.05)), near, next]
     out.append_copy(arc)
     out.push(far_next)
     out.push(far_near)
-    (out, middle)
+    Section { points: out, middle, bent: one.max(two) > 0.0 }
 }
 
 /// two points beside the way from the tip to where the ball touches, so far out that what the face has in between stays below
-priv fn beside(contact: V3, flat: V3, touch: V3, line: Vec<V3>) -> (V3, V3) {
+priv fn beside(contact: V3, flat: V3, touch: V3, line: Vec<V3>) -> (V3, V3, f64) {
     let out = flat.plus(touch).unit()
     let high: f64 = 0.0
     for p in line[1..] {
@@ -57,7 +61,7 @@ priv fn beside(contact: V3, flat: V3, touch: V3, line: Vec<V3>) -> (V3, V3) {
         if share <= 0.0 || share >= 1.0 { continue }
         high = high.max(p.minus(contact.times(share)).dot(out) / (2.0 * share).min(1.0))
     }
-    (contact.times(0.5).plus(out.times(OUT + high)), contact.plus(touch.times(OUT + high)))
+    (contact.times(0.5).plus(out.times(OUT + high)), contact.plus(touch.times(OUT + high)), high)
 }
 /// a way over the faces as it looks along an edge, from a place on it
 priv fn for_section(path: Vec<V3>, place: V3, way: V3) -> Vec<V3> {
@@ -79,16 +83,13 @@ priv fn ball_between(normals: [V3; 2], deep: [f64; 2], radius: f64) -> V3 {
     let (a, b) = (deep[0] - radius, deep[1] - radius)
     one.times(a - c * b).plus(two.times(b - c * a)).times(1.0 / (1.0 - c * c).max(1e-3))
 }
-/// directions from one to another, both of length 1: around, or straight for a bevel
-pub fn between(one: V3, two: V3, pieces: u64, straight: bool) -> Vec<V3> {
+/// directions from one to another, both of length 1
+pub fn between(one: V3, two: V3, pieces: u64) -> Vec<V3> {
     let turn = one.dot(two).clamp(-1.0, 1.0).acos()
     let out: Vec<V3> = []
     for i in 0..=pieces {
         let t = i.to_f64() / pieces.to_f64()
-        let (a, b) = if straight { (1.0 - t, t) } else {
-            (((1.0 - t) * turn).sin() / turn.sin().max(1e-3), (t * turn).sin() / turn.sin().max(1e-3))
-        }
-        out.push(one.times(a).plus(two.times(b)))
+        out.push(one.times(((1.0 - t) * turn).sin()).plus(two.times((t * turn).sin())).times(1.0 / turn.sin().max(1e-3)))
     }
     out
 }

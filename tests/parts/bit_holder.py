@@ -10,7 +10,7 @@ height = floor + depth
 width = 5 * pitch + 15
 length = pitch + 17
 
-# body: rounded corners, softened edges, beveled on the bed
+# body: rounded corners, softened edges
 outline = soften(Rectangle(width, length), 5)
 body = soften(outline * Line((0, 0, height)), 1.2)
 
