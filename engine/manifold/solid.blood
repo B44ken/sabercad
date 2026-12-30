@@ -38,8 +38,8 @@ pub fn Solid.mesh(a: Solid) -> Mesh needs { Kernel } {
     let corners = Vec.filled<V3>(count, V3 {})
     let triangles = Vec.filled<Triangle>(triangle_count, Triangle { a: 0, b: 0, c: 0 })
     if triangle_count > 0 {  // where nothing is it lies nowhere
-        let _ = C.copy_corners(mut corners, C.mesh_corners(mesh), 24 * count)
-        let _ = C.copy_triangles(mut triangles, C.mesh_triangles(mesh), 24 * triangle_count)
+        let _ = C.copy_corners(mut corners, C.mesh_corners(mesh), std.ffi.CSize.from_u64(24 * count))
+        let _ = C.copy_triangles(mut triangles, C.mesh_triangles(mesh), std.ffi.CSize.from_u64(24 * triangle_count))
     }
     C.mesh_delete(mesh)
     Mesh { corners, triangles }

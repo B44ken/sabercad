@@ -25,6 +25,7 @@ pub fn Graph.ask(mut g: Graph, what: str, shapes: [u64]) needs { Kernel } fails 
             g.tell([low.x, low.y, low.z, high.x, high.y, high.z])
         }
         "corners" => for p in g.corners(shapes[0])? { g.tell([p.x, p.y, p.z]) },
+        "picture" => { let shape = g.shape(shapes[0])?; g.tell(picture(shape)) }
         "printable" => printable(g.shape(shapes[0])?)?,
         "stl" => {
             let .Some(solid) = g.shape(shapes[0])?.solid else { return }
@@ -43,4 +44,34 @@ priv fn Graph.corners(mut g: Graph, a: u64) -> Vec<V3> needs { Kernel } fails { 
     let corners = g.shape(a)?.corners()
     if corners.len() == 0 { fail Bad { text: "nothing is left of this shape" } }
     corners
+}
+
+/// all it takes to draw a shape: points, curves, flats, solid, each with how many there are in front. a flat: the way it faces,
+/// its rings and the triangles between their corners. a solid: corners and triangles
+priv fn picture(shape: Shape) -> Vec<f64> needs { Kernel } {
+    let out: Vec<f64> = []
+    corners_into(mut out, shape.points)
+    out.push(shape.curves.len().to_f64())
+    for curve in shape.curves { corners_into(mut out, curve) }
+    out.push(shape.flats.len().to_f64())
+    for flat in shape.flats {
+        let up = flat.plane.rows.z
+        out.append_copy([up.x, up.y, up.z])
+        let rings = flat.outline.neat_rings()
+        out.push(rings.len().to_f64())
+        for ring in rings { corners_into(mut out, [flat.plane.in_space(p) for p in ring]) }
+        triangles_into(mut out, triangulated(rings))
+    }
+    let Mesh { corners, triangles } = if shape.solid is .Some(solid) { solid.mesh() } else { Mesh { corners: [], triangles: [] } }
+    corners_into(mut out, corners)
+    triangles_into(mut out, triangles)
+    out
+}
+priv fn corners_into(mut out: Vec<f64>, corners: [V3]) {
+    out.push(corners.len().to_f64())
+    for p in corners { out.append_copy([p.x, p.y, p.z]) }
+}
+priv fn triangles_into(mut out: Vec<f64>, triangles: [Triangle]) {
+    out.push(triangles.len().to_f64())
+    for t in triangles { out.append_copy([t.a.to_f64(), t.b.to_f64(), t.c.to_f64()]) }
 }
