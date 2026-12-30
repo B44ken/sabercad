@@ -49,7 +49,7 @@ priv fn Parts.of_unlike(mut out: Parts, one: Shape, two: Shape, off: f64) needs 
         for line in one.lines() {
             let start = flat.placed(shift(line.from))
             let way = line.to.minus(line.from)
-            if way.dot(flat.plane.rows.z).abs() > SHARE * way.length() { out.columns.push(start.column(way)) } else { out.flats.push(start.slid(way)) }
+            if way.leads_out(flat.plane) { out.columns.push(start.column(way)) } else { out.flats.push(start.slid(way)) }
         }
     }
     let .Some(solid) = two.solid else { return }

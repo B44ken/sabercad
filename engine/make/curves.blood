@@ -15,6 +15,11 @@ pub fn Arc.points(arc: Arc, off: f64) -> Vec<V3> {
     out
 }
 
+/// the arc, if it is more than a point
+pub fn Arc.checked(arc: Arc) -> Arc fails { Bad } {
+    if arc.x.length() * arc.turn <= SAME { fail Bad { text: "this arc is only a point" } }
+    arc
+}
 pub fn arc_through(a: V3, b: V3, c: V3) -> Arc fails { Bad } {
     let (u, v) = (b.minus(a), c.minus(a))
     let out = u.cross(v)
@@ -58,13 +63,19 @@ pub fn line_through(points: [V3]) -> Vec<V3> fails { Bad } {
     out
 }
 
+/// the points of a spline, if one can go through them
+pub fn spline_points(points: Vec<V3>, closed: bool) -> Vec<V3> fails { Bad } {
+    for i in 0..points.len() - if closed { 0 } else { 1 } {
+        if points[(i + 1) % points.len()].minus(points[i]).length() < SAME { fail Bad { text: "two neighboring points of this spline are the same" } }
+    }
+    points.clone()
+}
 /// a cubic from each point to the next. slope and bend go on smoothly, and at open ends the bend is 0
-pub fn spline_through(given: [V3], closed: bool, off: f64) -> Vec<V3> fails { Bad } {
+pub fn spline_through(given: [V3], closed: bool, off: f64) -> Vec<V3> {
     let p = given.to_vec()
     if closed { p.push(p[0]) }
     let last = p.len() - 1
     let gap = [p[i + 1].minus(p[i]).length().sqrt() for i in 0..last]  // the root keeps it calm between points of uneven distance
-    for one in gap { if one * one < SAME { fail Bad { text: "two neighboring points of this spline are the same" } } }
     let slope = [p[i + 1].minus(p[i]).times(1.0 / gap[i]) for i in 0..last]
     let bend = bends(gap, slope, closed)
     let out: Vec<V3> = [p[0]]

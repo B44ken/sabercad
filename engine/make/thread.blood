@@ -5,11 +5,13 @@ namespace engine
 priv const BEGINS: [f64; 4] = [0.0, 0.125, 0.4375, 0.6875]
 priv const DEPTH: f64 = 0.5412658773652741  // times the pitch: 5/16 * 3 ** 0.5, so that the flanks stand at 60 degrees
 
+pub fn thread_fits(radius: f64, pitch: f64) fails { Bad } {
+    if radius <= DEPTH * pitch { fail Bad { text: "this pitch is too large for so thin a thread" } }
+}
 /// right-handed, from z = 0 up to length. four edges wind around it, where crest, root and flanks meet, with flat strips between
 /// them. the edges go a bit further at first, and what is too low or too high is cut away
-pub fn thread(radius: f64, pitch: f64, length: f64, off: f64) -> Mesh fails { Bad } {
+pub fn thread(radius: f64, pitch: f64, length: f64, off: f64) -> Mesh {
     let root = radius - DEPTH * pitch
-    if root <= 0.0 { fail Bad { text: "this pitch is too large for so thin a thread" } }
     let around = sides(radius, off)
     let turns = (length / pitch).ceil().to_u64() + 1
     let t = Cutting { corners: Vec.with_capacity(4 * (turns + 1) * around + 3 * around), length }
