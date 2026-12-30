@@ -1,12 +1,12 @@
 """A * B: every point of A plus every point of B"""
 import numpy as np
 
-from .again import remember
-from .solids import ADD, CrossSection, Manifold
-from .flat import Flat, union
-from .matrix import frame
-from .shape import Shape, mesh
-from .tube import tube
+from ..core.again import remember
+from ..core.flat import Flat, union
+from ..core.matrix import frame
+from ..core.shape import Shape, mesh
+from ..core.solids import ADD, CrossSection, Manifold
+from ..make.tube import tube
 
 
 @remember

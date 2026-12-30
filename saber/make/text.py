@@ -6,9 +6,9 @@ from struct import iter_unpack, unpack_from
 
 import numpy as np
 
-from .again import off
-from .solids import CrossSection, FillRule
-from .flat import union
+from ..core.again import off
+from ..core.flat import union
+from ..core.solids import CrossSection, FillRule
 
 MAC, LINUX = '/System/Library/Fonts/Supplemental/Arial', '/usr/share/fonts/truetype/'
 FONTS = [(MAC + '.ttf', MAC + ' Bold.ttf'), ('C:/Windows/Fonts/arial.ttf', 'C:/Windows/Fonts/arialbd.ttf')] + [

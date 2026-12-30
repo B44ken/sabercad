@@ -3,7 +3,7 @@ own section and radius, as large as there is room for, and the whole net is take
 from copy import copy
 
 import numpy as np
-from .solids import Manifold, Mesh64, OpType
+from ..core.solids import Manifold, Mesh64, OpType
 
 SHARP = 0.45  # radians an edge has to turn to count
 PIECES = 5  # flat pieces across a rounding

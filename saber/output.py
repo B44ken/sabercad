@@ -4,9 +4,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import operations
-from .matrix import is_number, number, point, vector
-from .shape import NAMES, Shape, mesh
+from .change import operations
+from .core.matrix import is_number, number, point, vector
+from .core.shape import NAMES, Shape, mesh
 
 shown = {'params': [], 'dims': [], 'parts': [], 'title': ''}  # for whoever runs the script
 

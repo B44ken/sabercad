@@ -3,9 +3,9 @@ from math import pi
 
 import numpy as np
 
-from .solids import Manifold, Mesh64
-from .flat import sides
-from .matrix import frame
+from ..core.flat import sides
+from ..core.matrix import frame
+from ..core.solids import Manifold, Mesh64
 
 SMOOTH = np.cos(np.radians(20))  # a curve that turns more than this at a point has a corner there
 

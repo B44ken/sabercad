@@ -3,11 +3,11 @@ from math import ceil, cos, pi, radians, sin, sqrt
 
 import numpy as np
 
-from .again import is_round, off
-from .solids import CrossSection, FillRule, Manifold
-from .flat import Flat, sides
-from .matrix import is_point, number, point
-from .shape import Shape, need
+from ..core.again import is_round, off
+from ..core.flat import Flat, sides
+from ..core.matrix import is_point, number, point
+from ..core.shape import Shape, need
+from ..core.solids import CrossSection, FillRule, Manifold
 from .text import outline_of
 
 __all__ = ['Point', 'Grid', 'Ring', 'Line', 'Arc', 'Circle', 'Spline', 'Disc', 'Rectangle', 'Square', 'Polygon',

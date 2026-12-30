@@ -13,7 +13,7 @@ SEVERAL = dict(electronics_box=2, plant_pot=2, hinge=3, screw_jar=2, snap_box=2)
 def check(script):
     from crossing import crossings
     from saber.output import shown
-    from saber.shape import mesh
+    from saber.core.shape import mesh
     os.chdir(tempfile.mkdtemp())
     start = time.perf_counter()
     said = io.StringIO()

@@ -4,8 +4,8 @@ from math import acos, ceil, pi, radians
 import numpy as np
 
 from .again import off
-from .solids import ADD, CrossSection, JoinType, triangulate
 from .later import LaterOutline
+from .solids import ADD, CrossSection, JoinType, triangulate
 
 GRID = 2.0 ** 27  # manifold's outlines have their corners on this grid
 

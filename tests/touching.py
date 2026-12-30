@@ -3,7 +3,7 @@ import random
 
 from manifold3d import Manifold, OpType
 
-from saber.join import join
+from saber.core.join import join
 
 
 def box(x, y, z, low=(0, 0, 0)):

@@ -4,11 +4,10 @@ from functools import reduce
 import numpy as np
 
 from .again import drawn_again, remember
-from .solids import ADD, COMMON, CUT
-
 from .flat import merged, rings
 from .later import Later
 from .matrix import Matrix, is_number, is_point, point, vector
+from .solids import ADD, COMMON, CUT
 
 NAMES = 'points', 'a curve', 'a flat', 'a solid'
 
@@ -86,7 +85,7 @@ class Shape:
         return cut(other, self, COMMON)
 
     def __mul__(self, other):
-        from .product import product
+        from ..change.product import product
         return product(self, as_shape(other, times=True))
 
     def __rmul__(self, other):

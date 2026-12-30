@@ -13,11 +13,11 @@ import numpy as np
 
 import saber
 from saber import *
-from saber.matrix import vector
+from saber.core.matrix import vector
 from saber.output import shown
-from saber.product import segments, times_pieces
-from saber.shape import mesh
-from saber.tube import tube
+from saber.change.product import segments, times_pieces
+from saber.core.shape import mesh
+from saber.make.tube import tube
 
 SPEC = Path(saber.__file__).with_name('__init__.pyi').read_text()
 OUT = tempfile.mkdtemp() + '/out.stl'

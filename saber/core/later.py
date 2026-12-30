@@ -3,8 +3,8 @@ from itertools import groupby
 
 import numpy as np
 
-from .solids import ADD, CrossSection
 from .join import join
+from .solids import ADD, CrossSection
 
 STAY = np.eye(4)
 
