@@ -1,0 +1,17 @@
+// boxes along the axes, for a quick look at what can meet
+namespace engine
+
+@derive(Copy) pub struct Box { pub low: V3, pub high: V3 }
+
+pub fn empty_box() -> Box {
+    let far = std.f64.INFINITY
+    Box { low: v3(far, far, far), high: v3(-far, -far, -far) }
+}
+pub fn Box.with(a: Box, p: V3) -> Box { Box { low: a.low.low(p), high: a.high.high(p) } }
+pub fn Box.meets(a: Box, b: Box) -> bool {
+    a.low.x <= b.high.x && a.low.y <= b.high.y && a.low.z <= b.high.z && b.low.x <= a.high.x && b.low.y <= a.high.y && b.low.z <= a.high.z
+}
+pub fn Box.wider(a: Box, by: f64) -> Box {
+    let more = v3(by, by, by)
+    Box { low: a.low.minus(more), high: a.high.plus(more) }
+}

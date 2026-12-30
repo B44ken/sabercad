@@ -16,13 +16,13 @@ library.saber_make.argtypes, library.saber_make.restype = [c_uint64, *TEXT, *SHA
 library.saber_ask.argtypes, library.saber_ask.restype = [c_uint64, *TEXT, *SHAPES], c_int64
 library.saber_answer.argtypes, library.saber_answer.restype = [c_uint64, *TEXT], None
 library.saber_drop.argtypes, library.saber_drop.restype = [c_uint64, c_uint64], None
-world = library.saber_open()
+graph = library.saber_open()
 
 
 def make(what, shapes=(), numbers=(), text='', font=b''):
     """the number of a new shape"""
     what, text = what.encode(), text.encode()
-    out = library.saber_make(world, what, len(what), (c_uint64 * len(shapes))(*shapes), len(shapes),
+    out = library.saber_make(graph, what, len(what), (c_uint64 * len(shapes))(*shapes), len(shapes),
                              (c_double * len(numbers))(*numbers), len(numbers), text, len(text), font, len(font))
     return checked(out)
 
@@ -30,7 +30,7 @@ def make(what, shapes=(), numbers=(), text='', font=b''):
 def ask(what, *shapes):
     """something about shapes, as bytes"""
     what = what.encode()
-    out = library.saber_ask(world, what, len(what), (c_uint64 * len(shapes))(*shapes), len(shapes))
+    out = library.saber_ask(graph, what, len(what), (c_uint64 * len(shapes))(*shapes), len(shapes))
     return answer(checked(out))
 
 
@@ -48,9 +48,9 @@ def numbers(what, *shapes):
 
 def answer(size):
     out = create_string_buffer(size)
-    library.saber_answer(world, out, size)
+    library.saber_answer(graph, out, size)
     return out.raw
 
 
 def drop(shape):
-    library.saber_drop(world, shape)
+    library.saber_drop(graph, shape)

@@ -1,0 +1,15 @@
+// how many sides a circle gets, so that it is close enough to round
+namespace engine
+
+pub const ROUND: f64 = 0.02  // mm that a curve may be off at its final size
+
+/// how many sides a circle gets that may be this much off. a multiple of four, so that its width is exact. with fewer
+/// than 16 soften would take them for faces with sharp edges between them
+pub fn sides(radius: f64, off: f64) -> u64 {
+    4 * ((std.f64.PI / (1.0 - off / radius.max(off)).acos()).max(16.0) / 4.0).ceil().to_u64()
+}
+
+/// how much larger a circle can get before it needs more
+pub fn fine_up_to(radius: f64, off: f64) -> f64 {
+    ROUND / radius / (1.0 - (std.f64.PI / sides(radius, off).to_f64()).cos()) * (1.0 - 1e-9)
+}

@@ -1,3 +1,4 @@
+// solids, as manifold makes them
 namespace engine
 
 @repr(i32) @derive(Copy, Eq) pub enum How { Add, Cut, Common }

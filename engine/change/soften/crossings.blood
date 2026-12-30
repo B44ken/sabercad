@@ -1,8 +1,8 @@
+// where a surface goes through itself
 namespace engine
 
 priv const FOLD: f64 = 1e-3  // crossings that are less deep than this are noise
 
-/// where a surface goes through itself
 pub fn crossings(corners: Vec<V3>, triangles: Vec<Triangle>) -> Vec<V3> {
     let all: Vec<(Box, Triangle)> = []
     for t in triangles {

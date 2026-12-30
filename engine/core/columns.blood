@@ -1,12 +1,36 @@
+// what a flat leaves behind when it moves straight out of its plane. columns that stand side by side and start and end
+// together, or a cut that goes all the way through one, are worked out in the plane, which is much less work
 namespace engine
 
-/// what a flat leaves behind when it moves straight out of its plane. columns that stand side by side and start and end
-/// together, or a cut that goes all the way through one, are worked out in the plane, which is much less work
 @derive(Copy) pub struct Column { pub flat: Flat, pub way: V3 }
 
 pub fn Flat.column(flat: Flat, way: V3) -> Shape needs { Kernel } {
     let column = Column { flat, way }
     Shape { solid: .Some(flat.pushed(way)), column: if column.is_straight() { .Some(column) } else { .None } }
+}
+
+/// the solid a flat leaves behind when it moves along `way`, which leads out of its plane
+pub fn Flat.pushed(f: Flat, way: V3) -> Solid needs { Kernel } {
+    let rings = f.outline.neat_rings()
+    let corners = [f.plane.in_space(p) for p in all_of(rings)]
+    let count = corners.len()
+    for i in 0..count { corners.push(corners[i].plus(way)) }
+    let triangles: Vec<Triangle> = []
+    for t in triangulated(rings) {
+        triangles.push(Triangle { a: t.a, b: t.c, c: t.b })
+        triangles.push(Triangle { a: t.a + count, b: t.b + count, c: t.c + count })
+    }
+    let first: u64 = 0
+    for ring in rings {
+        for i in 0..ring.len() {
+            let (a, b) = (first + i, first + (i + 1) % ring.len())
+            triangles.push(Triangle { a, b, c: a + count })
+            triangles.push(Triangle { a: b, b: b + count, c: a + count })
+        }
+        first += ring.len()
+    }
+    if way.dot(f.plane.rows.z) < 0.0 { for t in mut triangles { t = Triangle { a: t.a, b: t.c, c: t.b } } }
+    Mesh { corners, triangles }.solid()
 }
 priv fn Column.is_straight(c: Column) -> bool { c.way.cross(c.flat.plane.rows.z).length() < 1e-12 * c.way.length() }
 pub fn Column.placed(c: Column, by: Placing) -> Option<Column> needs { Kernel } {

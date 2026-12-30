@@ -1,3 +1,4 @@
+// a smooth curve times a ball
 namespace engine
 
 /// a smooth curve times a ball, as one mesh: rings along the curve and half a ball at each end. all of this happens where the

@@ -1,44 +1,13 @@
+// triangles that share their corners
 namespace engine
 
 /// the numbers of its three corners, counterclockwise from outside
 @repr(C) @derive(Copy, Eq) pub struct Triangle { pub a: u64, pub b: u64, pub c: u64 }
 pub struct Mesh { pub corners: Vec<V3>, pub triangles: Vec<Triangle> }
-@derive(Copy) pub struct Box { pub low: V3, pub high: V3 }
-
-pub fn empty_box() -> Box {
-    let far = std.f64.INFINITY
-    Box { low: v3(far, far, far), high: v3(-far, -far, -far) }
-}
-pub fn Box.with(a: Box, p: V3) -> Box { Box { low: a.low.low(p), high: a.high.high(p) } }
-pub fn Box.meets(a: Box, b: Box) -> bool {
-    a.low.x <= b.high.x && a.low.y <= b.high.y && a.low.z <= b.high.z && b.low.x <= a.high.x && b.low.y <= a.high.y && b.low.z <= a.high.z
-}
-pub fn Box.wider(a: Box, by: f64) -> Box {
-    let more = v3(by, by, by)
-    Box { low: a.low.minus(more), high: a.high.plus(more) }
-}
 
 /// twice the area of a triangle, along the way out
 pub fn Mesh.across(m: Mesh, t: Triangle) -> V3 {
     m.corners[t.b].minus(m.corners[t.a]).cross(m.corners[t.c].minus(m.corners[t.a]))
-}
-/// for each of so many things the name of its group, one of the things in it. pairs: those that hang together
-pub fn groups(count: u64, pairs: [(u64, u64)]) -> Vec<u64> {
-    let name = [i for i in 0..count]
-    for pair in pairs {
-        let (a, b) = (first_name(mut name, pair.0), first_name(mut name, pair.1))
-        name[a] = b
-    }
-    for i in 0..count { name[i] = first_name(mut name, i) }
-    name
-}
-priv fn first_name(mut name: Vec<u64>, of: u64) -> u64 {
-    let at = of
-    while name[at] != at {
-        name[at] = name[name[at]]
-        at = name[at]
-    }
-    at
 }
 /// how many separate pieces it has
 pub fn Mesh.piece_count(m: Mesh) -> u64 {

@@ -1,4 +1,62 @@
+// draws a node of the graph: when something needs it, with curves as fine as its final size asks for
 namespace engine
+
+/// the shape itself, worked out
+pub fn Graph.shape(mut g: Graph, id: u64) -> view Shape needs { Kernel } fails { Bad } {
+    g.draw(id, 1.0)?
+    g.drawn(id, 1.0)
+}
+/// what it is made from first. by hand and not by recursion, as a loop can make thousands of steps
+pub fn Graph.draw(mut g: Graph, id: u64, larger: f64) needs { Kernel } fails { Bad } {
+    let todo: Vec<(u64, f64)> = [(id, larger)]
+    while todo.len() > 0 {
+        let (id, larger) = todo[todo.len() - 1]
+        let missing: Vec<(u64, f64)> = if g.is_drawn(id, larger) { [] } else { [one for one in g.needed(id, larger) if !g.is_drawn(one.0, one.1)] }
+        if missing.len() > 0 {
+            todo.append_copy(missing)
+            continue
+        }
+        let _ = todo.try_pop()
+        if g.is_drawn(id, larger) { continue }
+        let shape = g.worked_out(id, larger)?
+        g.keep(id, larger, g.fine_up_to(id, larger), shape)
+        if !g.nodes[id].round { g.forget_make(id) }
+    }
+}
+pub fn Graph.keep(mut g: Graph, id: u64, larger: f64, fine: f64, s: Shape) needs { C } {
+    let shape = Shape {
+        points: s.points.clone(), curves: s.curves.clone(), ball: s.ball
+        flats: [Flat { outline: flat.outline.kept(), plane: flat.plane } for flat in s.flats]
+        solid: if s.solid is .Some(solid) { .Some(solid.kept()) } else { .None }
+        column: if s.column is .Some(Column { flat, way }) { .Some(Column { flat: Flat { outline: flat.outline.kept(), plane: flat.plane }, way }) } else { .None }
+    }
+    g.nodes[id].drawn.push(Drawn { larger, fine, shape })
+}
+
+pub fn Graph.drawn_at(g: Graph, id: u64, larger: f64) -> Option<u64> { g.nodes[id].drawn.find_index({ one => one.larger <= larger && larger <= one.fine }) }
+pub fn Graph.is_drawn(g: Graph, id: u64, larger: f64) -> bool { g.drawn_at(id, larger).is_some() }
+pub fn Graph.drawn(g: Graph, id: u64, larger: f64) -> view Shape {
+    let at = g.drawn_at(id, larger) ?? std.u64.MAX
+    g.nodes[id].drawn[at].shape
+}
+/// for how much larger a shape is drawn when what it is part of gets this much larger
+pub fn Graph.fine(g: Graph, id: u64, larger: f64) -> f64 { if g.nodes[id].round && larger > 1.001 { larger } else { 1.0 } }
+
+/// how much larger it can get before one of the circles in it needs more sides
+priv fn Graph.fine_up_to(g: Graph, id: u64, larger: f64) -> f64 {
+    let node = g.nodes[id]
+    let out = match node.make {
+        .Disc { radius } | .Sphere { radius } => fine_up_to(radius, ROUND / larger)
+        .Arc(arc) => fine_up_to(arc.x.length(), ROUND / larger)
+        .Times { a, b } => if (g.nodes[a].kind.curves || g.nodes[b].kind.curves) && (g.nodes[a].kind.solid || g.nodes[b].kind.solid) { larger } else { std.f64.INFINITY }
+        .Given | .Add { .. } | .Cut { .. } | .Placed { .. } | .Hull(_) => std.f64.INFINITY
+        _ => larger
+    }
+    for one in g.needed(id, larger) {
+        if g.nodes[one.0].round { out = out.min(g.nodes[one.0].drawn[g.drawn_at(one.0, one.1) ?? 0].fine * larger / one.1) }
+    }
+    out.max(larger)
+}
 
 /// a shape made from others that are drawn already, at most this much off
 pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape needs { Kernel } fails { Bad } {
@@ -31,13 +89,4 @@ pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape needs { Ker
         .Soften { by, .. } => softened(args[0], by, off),
         .Given | .Cut { .. } => Shape {},  // these are never drawn from here
     }
-}
-pub fn flat_shape(outline: Outline) -> Shape { Shape { flats: [Flat { outline, plane: ground() }] } }
-
-priv fn softened(shape: Shape, by: f64, off: f64) -> Shape needs { Kernel } {
-    if shape.solid is .Some(solid) { return Shape { solid: .Some(solid.softened(by, off)) } }
-    Shape { flats: [flat.with_round_corners(by, off) for flat in shape.flats] }
-}
-priv fn Flat.with_round_corners(flat: Flat, by: f64, off: f64) -> Flat needs { Kernel } {
-    Flat { outline: boolean_flat([part.rounded(by, off) for part in flat.outline.pieces()], .Add), plane: flat.plane }
 }

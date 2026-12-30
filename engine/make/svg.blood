@@ -1,3 +1,4 @@
+// outlines and curves from the path of an SVG file
 namespace engine
 
 /// a part of an SVG path: where it starts, and lines, curves and arcs from there

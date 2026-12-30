@@ -1,3 +1,4 @@
+// what goes at an edge of the net, cut square to it
 namespace engine
 
 pub const OUT: f64 = 0.01  // how far the cutter reaches out of the part

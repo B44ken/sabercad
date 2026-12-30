@@ -1,0 +1,61 @@
+// the piece of a ball where three edges of the net meet
+namespace engine
+
+pub fn Cutter.add_ball(mut out: Cutter, net: Net, place: V3, here: Vec<u64>, ends: Vec<End>) -> bool {
+    let one = [net.normals[ends[i].left / 3] for i in here]
+    let two = [net.normals[net.sides[ends[i].left].back / 3] for i in here]
+    // the right side of one is the left one of the next. on the bed the one across has to be the round one
+    let order: [u64; 3] = if two[0].dot(one[2]) > two[0].dot(one[1]) { [0, 2, 1] } else { [0, 1, 2] }
+    let first: u64 = 0
+    for k in 0..3 { if ends[here[order[k]]].bed && ends[here[order[(k + 2) % 3]]].bed { first = k; break } }
+    let turned = [order[(first + k) % 3] for k in 0..3u64]
+    let normals: Vec<V3> = []
+    for k in 0..3 {
+        let (before, own) = (two[turned[(k + 2) % 3]], one[turned[k]])
+        if before.dot(own) <= 0.98 { return false }  // a face that bends is none
+        normals.push(before.plus(own).unit())
+    }
+    let matrix = Matrix { x: normals[0], y: normals[1], z: normals[2] }
+    if matrix.det().abs() <= 0.1 { return false }
+    let n = net.pieces
+    let radius = ends[here[0]].radius
+    let tip = v3(1.0, 1.0, 1.0).at(matrix.inverse().flipped())  // as far out along each normal as the others
+    let middle = place.minus(tip.times(radius))
+    let on = [middle.plus(normal.times(radius)) for normal in normals]
+    let tip_name = out.add_points([place.plus(tip.times(OUT))])[0]
+    let touch = out.add_points(on)
+    let beside = out.add_points([on[k].plus(normals[k].times(OUT)) for k in 0..3u64])
+    let halfway = out.add_points([place.plus(on[k]).times(0.5).plus(normals[k].times(OUT)) for k in 0..3u64])
+    let along: Vec<Vec<u64>> = []
+    for k in 0..3 {
+        let next = (k + 1) % 3
+        let arc = between(normals[k], normals[next], n, ends[here[turned[k]]].bed)
+        let names: Vec<u64> = [touch[k]]
+        names.append_move(out.add_points([middle.plus(arc[i].times(radius)) for i in 1..n]))
+        names.push(touch[next])
+        let ring: Vec<u64> = [tip_name, halfway[k], beside[k]]
+        ring.append_copy(names)
+        ring.push(beside[next])
+        ring.push(halfway[next])
+        out.rings[here[turned[k]]] = move ring
+        along.push(move names)
+    }
+    // rows of points from the first of the three to the arc across
+    let above: Vec<u64> = [touch[0]]
+    for i in 1..=n {
+        let below = along[1].clone()
+        if i < n {
+            let (a, b) = (out.points[along[0][i]].minus(middle), out.points[along[2][n - i]].minus(middle))
+            below = [along[0][i]]
+            below.append_move(out.add_points([middle.plus(a.times(1.0 - t).plus(b.times(t)).unit().times(a.length()))
+                for t in [k.to_f64() / i.to_f64() for k in 1..i]]))
+            below.push(along[2][n - i])
+        }
+        for k in 0..i {
+            out.triangles.push(Triangle { a: above[k], b: below[k], c: below[k + 1] })
+            if k + 1 < i { out.triangles.push(Triangle { a: above[k], b: below[k + 1], c: above[k + 1] }) }
+        }
+        above = move below
+    }
+    true
+}

@@ -1,0 +1,46 @@
+// what Python can ask about a shape, by name
+namespace engine
+
+pub fn Graph.ask(mut g: Graph, what: str, shapes: [u64]) needs { Kernel } fails { Bad } {
+    match what {
+        "name" => { let name = g.nodes[shapes[0]].kind.name(); g.answer = std.bytes.of_str(name) }
+        "dimension" => { let dimension = g.nodes[shapes[0]].kind.dimension(); g.tell([dimension.to_f64()]) }
+        "volume" => { let volume = g.shape(shapes[0])?.volume(); g.tell([volume]) }
+        "area" => {
+            let area: f64 = 0.0
+            for flat in g.shape(shapes[0])?.flats { area += flat.outline.area() }
+            g.tell([area])
+        }
+        "triangles" => {
+            let .Some(solid) = g.shape(shapes[0])?.solid else { return }
+            for t in solid.mesh().triangles { g.tell([t.a.to_f64(), t.b.to_f64(), t.c.to_f64()]) }
+        }
+        "size" => {
+            let Box { low, high } = g.box(shapes[0])?
+            let volume = g.shape(shapes[0])?.volume()
+            g.tell([high.x - low.x, high.y - low.y, high.z - low.z, volume])
+        }
+        "box" => {
+            let Box { low, high } = g.box(shapes[0])?
+            g.tell([low.x, low.y, low.z, high.x, high.y, high.z])
+        }
+        "corners" => for p in g.corners(shapes[0])? { g.tell([p.x, p.y, p.z]) },
+        "printable" => printable(g.shape(shapes[0])?)?,
+        "stl" => {
+            let .Some(solid) = g.shape(shapes[0])?.solid else { return }
+            g.answer = stl(solid.mesh())
+        }
+        _ => fail Bad { text: "nobody knows its $what" },
+    }
+}
+priv fn Graph.box(mut g: Graph, a: u64) -> Box needs { Kernel } fails { Bad } {
+    let box = empty_box()
+    for p in g.corners(a)? { box = box.with(p) }
+    box
+}
+priv fn Graph.tell(mut g: Graph, numbers: [f64]) { for x in numbers { g.answer.push_u64_le(x.to_bits()) } }
+priv fn Graph.corners(mut g: Graph, a: u64) -> Vec<V3> needs { Kernel } fails { Bad } {
+    let corners = g.shape(a)?.corners()
+    if corners.len() == 0 { fail Bad { text: "nothing is left of this shape" } }
+    corners
+}

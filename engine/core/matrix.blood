@@ -1,6 +1,7 @@
+// points, 3x3 matrices, and where they put things
 namespace engine
 
-/// points and 3x3 matrices. a point is a row, and the matrix stands on its right
+/// a point is a row, and the matrix stands on its right
 @repr(C) @derive(Copy, Eq) pub struct V3 { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0 }
 @repr(C) @derive(Copy, Eq, Show) pub struct V2 { pub x: f64 = 0.0, pub y: f64 = 0.0 }
 /// where x, y and z go

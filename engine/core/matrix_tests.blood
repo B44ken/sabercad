@@ -1,3 +1,4 @@
+// whether matrices do what they say
 namespace engine
 
 test "matrices" {

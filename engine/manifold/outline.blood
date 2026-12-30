@@ -1,3 +1,4 @@
+// outlines in the plane, as manifold makes them
 namespace engine
 
 @derive(Copy, Eq) pub enum Corners { Round { sides: u64 }, Sharp }

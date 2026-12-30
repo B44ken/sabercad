@@ -1,7 +1,11 @@
+// soften for solids, and which of the two it is. a ball rolls along the net of all sharp outward edges: each corner of the net
+// gets its own section and radius, as large as there is room for, and the whole net is taken away in one go
 namespace engine
 
-/// rounds every sharp outward edge. a ball rolls along the net of these edges: each corner of the net gets its own section and
-/// radius, as large as there is room for, and the whole net is taken away in one go
+pub fn softened(shape: Shape, by: f64, off: f64) -> Shape needs { Kernel } {
+    if shape.solid is .Some(solid) { return Shape { solid: .Some(solid.softened(by, off)) } }
+    Shape { flats: [flat.with_round_corners(by, off) for flat in shape.flats] }
+}
 pub fn Solid.softened(solid: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
     let done = [body.body_softened(size, off) for body in solid.pieces()]
     if done.len() == 0 { solid } else if done.len() == 1 { done[0] } else { boolean(done, .Add) }

@@ -1,4 +1,9 @@
+// soften for flats: outlines with round corners
 namespace engine
+
+pub fn Flat.with_round_corners(flat: Flat, by: f64, off: f64) -> Flat needs { Kernel } {
+    Flat { outline: boolean_flat([part.rounded(by, off) for part in flat.outline.pieces()], .Add), plane: flat.plane }
+}
 
 /// what a disc of one radius inside the outline cannot reach
 priv struct Reach { radius: f64, middle: Vec<Vec<V2>>, rest: Outline, pieces: Vec<Outline>, corners: Vec<Vec<u64>> }  // corners: on each piece

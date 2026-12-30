@@ -1,3 +1,4 @@
+// whether the triangles fill an outline exactly
 namespace engine
 
 priv fn next(mut seed: u64, below: u64) -> f64 {

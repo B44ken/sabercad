@@ -1,0 +1,32 @@
+// straight on over the faces of a solid, to see how much room there is
+namespace engine
+
+/// where a walk ended: how far that was, the sharp side in its way if any, the triangle, the place and the direction there
+@derive(Copy) pub struct Walk { pub gone: f64, pub hit: Option<u64>, pub face: u64, pub place: V3, pub way: V3 }
+
+/// straight on over the faces from a place on a side, up to a sharp edge or as far as asked
+pub fn Net.walk(net: Net, side: u64, place: V3, far: f64) -> Walk {
+    let out = Walk { gone: 0.0, hit: .None, face: side / 3, place, way: net.sides[side].inward }
+    let came = side
+    for _ in 0..40 {
+        let (to, next) = (std.f64.INFINITY, came)
+        for i in 3 * out.face..3 * out.face + 3 {
+            let one = net.sides[i]
+            let speed = -one.inward.dot(out.way)
+            if i == came || speed <= 1e-9 { continue }
+            let there = out.place.minus(net.points[one.from]).dot(one.inward).max(0.0) / speed
+            if there < to { to = there; next = i }
+        }
+        let stop = out.gone + to >= far
+        if stop { to = far - out.gone }
+        out.gone += to
+        out.place = out.place.plus(out.way.times(to))
+        if stop { return out }
+        if net.sides[next].sharp { return Walk { hit: .Some(next), ..out } }
+        came = net.sides[next].back
+        out.face = came / 3
+        let normal = net.normals[out.face]
+        out.way = out.way.minus(normal.times(out.way.dot(normal))).unit()
+    }
+    out
+}

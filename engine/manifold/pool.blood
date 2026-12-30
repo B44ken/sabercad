@@ -1,6 +1,6 @@
+// what manifold makes during a call is thrown away at its end. what stays is a copy, which costs nothing: both share the mesh
 namespace engine
 
-/// what manifold makes during a call is thrown away at its end. what stays is a copy, which costs nothing: both share the mesh
 pub service Pool {
     fn solid(a: Solid) -> Solid
     fn outline(a: Outline) -> Outline

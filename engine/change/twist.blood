@@ -1,3 +1,4 @@
+// a solid turned more and more the higher it is
 namespace engine
 
 /// the corners turn, so there have to be enough of them. at the distance r from the axis a straight line that turns by a is off by

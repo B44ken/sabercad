@@ -1,3 +1,4 @@
+// the outline of a text
 namespace engine
 
 /// a point of a letter's outline: on it, or beside it and only pulling it

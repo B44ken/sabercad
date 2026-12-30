@@ -1,4 +1,7 @@
+// what the user is told when something cannot be made
 namespace engine
+
+@derive(Show) pub struct Bad { pub text: str }
 
 /// a number for a message, with four digits
 pub fn short_text(x: f64) -> str {
@@ -11,4 +14,3 @@ pub fn short_text(x: f64) -> str {
     }
     out[0..end].clone()
 }
-pub fn one_if(yes: bool) -> u64 { if yes { 1 } else { 0 } }

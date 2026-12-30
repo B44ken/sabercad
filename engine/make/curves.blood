@@ -1,3 +1,4 @@
+// lines, arcs and splines
 namespace engine
 
 /// from center + x towards y, both as long as the radius. first and last: its ends, exactly
@@ -107,21 +108,4 @@ priv fn solved(move rows: Vec<Vec<f64>>, move right: Vec<V3>) -> Vec<V3> {
         }
     }
     [right[i].times(1.0 / rows[i][i]) for i in 0..n]
-}
-
-pub fn polygon(corners: Vec<V3>) -> Outline needs { Kernel } fails { Bad } {
-    if corners.len() < 3 { fail Bad { text: "a polygon needs three corners" } }
-    let ring: Vec<V2> = []
-    let area: f64 = 0.0
-    for i in 0..corners.len() {
-        let (p, next) = (corners[i], corners[(i + 1) % corners.len()])
-        if p.z.abs() > 1e-9 { fail Bad { text: "the corners of a polygon all have z = 0. @ and * put it elsewhere" } }
-        ring.push(v2(p.x, p.y))
-        area += (p.x * next.y - p.y * next.x) / 2.0
-    }
-    if area < 0.0 { ring.reverse() }
-    let outline = outline_of([ring])
-    if outline.area() < 1e-9 { fail Bad { text: "this polygon has no area" } }
-    if (outline.area() - area.abs()).abs() > 1e-6 * outline.area() { fail Bad { text: "the outline of this polygon crosses itself" } }
-    outline
 }

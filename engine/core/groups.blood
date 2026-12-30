@@ -1,0 +1,21 @@
+// which things hang together
+namespace engine
+
+/// for each of so many things the name of its group, one of the things in it. pairs: those that hang together
+pub fn groups(count: u64, pairs: [(u64, u64)]) -> Vec<u64> {
+    let name = [i for i in 0..count]
+    for pair in pairs {
+        let (a, b) = (first_name(mut name, pair.0), first_name(mut name, pair.1))
+        name[a] = b
+    }
+    for i in 0..count { name[i] = first_name(mut name, i) }
+    name
+}
+priv fn first_name(mut name: Vec<u64>, of: u64) -> u64 {
+    let at = of
+    while name[at] != at {
+        name[at] = name[name[at]]
+        at = name[at]
+    }
+    at
+}

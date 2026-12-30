@@ -1,3 +1,4 @@
+// a * b: every point of a plus every point of b
 namespace engine
 
 /// what a product has of each dimension, before all of it goes together
@@ -131,6 +132,21 @@ pub fn times_pieces(solid: Solid, pieces: Vec<Vec<V3>>) -> Vec<Solid> needs { Ke
             for piece in pieces { for t in mesh.triangles {
                 out.push(hull_of(sums([mesh.corners[t.a], mesh.corners[t.b], mesh.corners[t.c]], piece) { a, b => a.plus(b) }))
             } }
+        }
+    }
+    out
+}
+
+/// convex pieces, as corners in the plane
+pub fn Outline.convex_pieces(a: Outline) -> Vec<Vec<V2>> needs { Kernel } {
+    let out: Vec<Vec<V2>> = []
+    for part in a.pieces() {
+        let rings = part.neat_rings()
+        if part.convex_hull().area() - part.area() < 1e-9 * part.area().max(1.0) {
+            for ring in rings { out.push(ring.clone()) }
+        } else {
+            let corners = all_of(rings)
+            for t in triangulated(rings) { out.push([corners[t.a], corners[t.b], corners[t.c]]) }
         }
     }
     out

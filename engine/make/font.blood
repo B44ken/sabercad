@@ -1,6 +1,6 @@
+// what is needed of a TrueType font, from the bytes of its file
 namespace engine
 
-/// what is needed of a TrueType font, from the bytes of its file
 priv fn word_at(font: [u8], at: u64) -> u64 { std.bytes.load_u16_be(font, at).to_u64() }
 priv fn long_at(font: [u8], at: u64) -> u64 { std.bytes.load_u32_be(font, at).to_u64() }
 priv fn share_at(font: [u8], at: u64) -> f64 { short_at(font, at) / 16384.0 }

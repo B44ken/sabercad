@@ -1,3 +1,4 @@
+// cuts outlines into triangles
 namespace engine
 
 /// triangles between the corners of all rings, counted one ring after the other. counterclockwise rings are filled, the others
@@ -52,7 +53,7 @@ pub fn swept(rings: Vec<Vec<V2>>) -> Option<Vec<Triangle>> {
     }
     for i in 0..s.corners.len() {
         let Corner { before, after, .. } = s.corners[i]
-        s.corners[i].begins = one_if(s.is_below(before, i)) + one_if(s.is_below(after, i))
+        for next in [before, after] { if s.is_below(next, i) { s.corners[i].begins += 1 } }
     }
     let order = [i for i in 0..s.corners.len()]
     order.sort_unstable_by() { a, b =>

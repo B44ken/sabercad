@@ -1,6 +1,6 @@
+// the C functions of manifold 3.5.2 that are used here. everything that is made gets the place it is made in first
 namespace engine
 
-/// the C functions of manifold 3.5.2 that are used here. everything that is made gets the place it is made in first
 @repr(transparent) @derive(Copy) pub struct Solid { priv raw: u64 }
 @repr(transparent) @derive(Copy) pub struct Outline { priv raw: u64 }
 @repr(transparent) @derive(Copy) priv struct Solids { priv raw: u64 }
