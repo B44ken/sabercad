@@ -33,7 +33,7 @@ A point is a tuple, and a list of points is a set of points. So with *
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Literal, overload
 
 Vec2 = tuple[float, float]  # z = 0
@@ -263,9 +263,9 @@ def shrink(shape: Shape, by: float) -> Shape:
     ...
 
 
-def soften(shape: Shape, by: float) -> Shape:
+def soften(shape: Shape | Zero, by: float = 1) -> Shape:
     """Rounds the outward corners of a flat, or every sharp outward edge of a solid, and bevels those on the bed.
-    The size stays. Where by doesn't fit it takes less.
+    The size stays. Where by doesn't fit it takes less. Without by it is 1 mm.
     What must stay sharp is added or cut afterwards: soften(body, 2) - holes."""
     ...
 
@@ -291,8 +291,9 @@ def dim(label: str, *what: object) -> None:
     ...
 
 
-def export(*parts: Shape | Zero, title: str = "", file: str | None = None) -> None:
+def export(*parts: Shape | Zero | Iterable[Shape | Zero], title: str = "", file: str | None = None) -> None:
     """The last line of a model. Several parts are printed as separate pieces.
+    Lists of parts work too: export(map(soften, parts)).
     An error if there is nothing solid, or something flat is left over.
     Writes file, or without it an STL named after the script: gear.py gives gear.stl."""
     ...

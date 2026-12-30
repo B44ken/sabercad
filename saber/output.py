@@ -1,5 +1,6 @@
 """params, dimensions, and the finished model as an STL file"""
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -37,9 +38,10 @@ def dim(label, *what):
 
 def export(*parts, title='', file=None, **other):
     if other:
-        raise TypeError(f'export takes title and file, not {", ".join(other)}. Edges are rounded before: export(soften(part, 1))')
+        raise TypeError(f'export has no {", ".join(other)}, only title and file. Rounding comes before: export(soften(part, 1))')
     text(title, 'title')
-    parts = [part for part in parts if not (is_number(part) and part == 0)]
+    groups = [part if isinstance(part, Iterable) else [part] for part in parts]
+    parts = [part for group in groups for part in group if not (is_number(part) and part == 0)]
     if not parts:
         raise ValueError('nothing solid to print: export needs a part')
     for part in parts:

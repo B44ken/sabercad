@@ -6,7 +6,7 @@ import numpy as np
 from ..core.again import is_round, off, remember
 from ..core.flat import Flat, on_grid, rounded, sides
 from ..core.join import join
-from ..core.matrix import frame, number
+from ..core.matrix import frame, is_number, number
 from ..core.shape import Shape, as_shape, bodies, mesh, need
 from ..core.solids import ADD, CUT, CrossSection, JoinType, Manifold
 from .soften import soften as soften_solid
@@ -105,7 +105,9 @@ def close_to_surface(solid, by):
 
 
 @is_round
-def soften(shape, by):
+def soften(shape, by=1):
+    if is_number(shape) and shape == 0:
+        return Shape()
     need(shape, 'soften', 2, 3)
     number(by, 'by', 0)
     if shape.dimension == 3:

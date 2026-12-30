@@ -661,6 +661,14 @@ def _():
     fails(lambda: export(Cube(20), soften=2, file=OUT), 'export(soften(part, 1))')
 
 
+@says('Without by it is 1 mm.')
+def _():
+    same(soften(L), soften(L, 1))
+    assert soften(Cube(9)).volume == soften(Cube(9), 1).volume
+    fails(lambda: shrink(Cube(9)))
+    assert not any(soften(sum([])).parts)
+
+
 @says("Where by doesn't fit it takes less.")
 def _():
     arms = soften(L, 3)  # they are 2 wide: round ends, and as long as before
@@ -705,9 +713,20 @@ def _():
     assert len(shown['parts']) == 2 and shown['title'] == 'Two'
 
 
+@says('Lists of parts work too: export(map(soften, parts)).')
+def _():
+    cubes = [Cube(9), Cube(8) * (20, 0)]
+    for parts, count in ((cubes,), 2), ((tuple(cubes),), 2), ((map(soften, cubes),), 2), ((Cube(1), (c for c in cubes)), 3), \
+                        ((cubes, 0, Cube(1), [0]), 3):
+        export(*parts, file=OUT)
+        assert len(shown['parts']) == count
+    export(map(soften, cubes), file=OUT)
+    near(shown['parts'][1].volume, soften(cubes[1], 1).volume)
+
+
 @says('An error if there is nothing solid, or something flat is left over.')
 def _():
-    for wrong in (Disc(4),), (), (Cube(2), Disc(4)), ([Cube(2)],), (Cube(2) - Cube(3),):
+    for wrong in (Disc(4),), (), (Cube(2), Disc(4)), ([],), (iter(()),), ([[Cube(2)]],), ([Cube(2), 5],), (Cube(2) - Cube(3),):
         fails(lambda: export(*wrong, file=OUT))
     for left in Disc(4), Line((9, 9)), (9, 9):
         fails(lambda: export(Cube(2) + left, file=OUT), 'left over')
