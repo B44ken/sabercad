@@ -9,9 +9,9 @@ export function sizesOf(dims: Ran['dims'], box: number[]): Size[] {
   const low = box.slice(0, 3) as V3, high = box.slice(3) as V3, room = 0.07 * long(plus(high, low, -1))
   return dims.map(([label, ...what]) => {
     let [from, to] = what as [V3, V3]
-    if (typeof what[0] === 'string') {  // beside the box: x in front, y to the left, z at the corner between them
+    if (typeof what[0] === 'string') {  // beside the box: x in front, y to the left, z in front at the right
       const axis = 'xyz'.indexOf(what[0])
-      from = [low[0] - (axis === 0 ? 0 : room), low[1] - (axis === 1 ? 0 : room), low[2]]
+      from = axis === 0 ? [low[0], low[1] - room, low[2]] : axis === 1 ? [low[0] - room, low[1], low[2]] : [high[0] + room, low[1], low[2]]
       to = [...from]
       to[axis] = high[axis]
     }

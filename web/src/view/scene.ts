@@ -25,6 +25,8 @@ export interface Item {
   /** how strong the sharp edges are, and whether there is only them */
   edges?: number
   hollow?: boolean
+  /** it is drawn first, below all others */
+  below?: boolean
   warp?: Warp
 }
 /** a shape on its way to what it will be */
@@ -91,12 +93,14 @@ export class Scenes {
   private async waiting(i: number): Promise<Item[]> {
     const made = new Map<number, number>()
     this.steps.slice(0, i).forEach((step, k) => step.times.forEach(time => made.set(time.out, k)))
-    const now = new Set(this.steps[i].times.flatMap(time => [...shapesIn(time.args), time.out]))
+    // what is turned or moved now may be needed again where it was
+    const goes = ['@', '*'].includes(this.steps[i].name)
+    const now = new Set(this.steps[i].times.flatMap(time => [...goes ? [] : shapesIn(time.args), time.out]))
     const next = new Map<number, string>()
     for (const step of this.steps.slice(i + 1)) for (const time of step.times) {
       for (const shape of shapesIn(time.args)) if (!next.has(shape)) next.set(shape, step.name)
     }
-    const all = [...made.keys()].filter(shape => ['+', '-', '&', 'sum', 'hull', 'export'].includes(next.get(shape) ?? '') && !now.has(shape))
+    const all = [...made.keys()].filter(shape => ['+', '-', '&', 'sum', 'hull', 'soften', 'shrink', 'export'].includes(next.get(shape) ?? '') && !now.has(shape))
     return Promise.all(all.map(shape => this.item(shape, 'rest', GHOST)))
   }
 
@@ -154,6 +158,10 @@ export class Scenes {
   private async become(value: Value, input: Item, out: Item, sign: number, reach: number, ghost = false): Promise<Scene> {
     const [before] = shapesIn([value]), start = before === undefined ? undefined : await this.shapes.start(before, Number(out.key), sign, reach)
     if (!start) return t => t >= 1 ? [out] : [{ ...input, seen: 1 - part(t, 0.4, 1) }, { ...out, seen: part(t, 0, 0.6) }]
+    if (out.picture.flat && !ghost && sign > 0) {  // what goes away stays below in red for a moment
+      return t => t >= 1 ? [out] : [{ ...out, was: input.key, edges: part(t, 0.5, 1), warp: { kind: 'from', ...start, t: part(t, 0, 0.7) } },
+        { ...input, key: 'before', tone: 'tool', below: true, edges: 0, seen: 0.9 * Math.min(1, 9 * t, 3 * (1 - t)) }]
+    }
     return t => t >= 1 ? [out] : [
       { ...out, was: input.key, edges: ghost ? 1 : part(t, 0.7, 1), warp: { kind: 'from', ...start, t: smooth(t), glow: ghost ? 0 : Math.min(1, 6 * t, 5 * (1 - t)) } },
       ghost ? { ...input, key: 'before', tone: 'rest', seen: GHOST * 1.6 * Math.min(1, 6 * t, 4 * (1 - t)) }

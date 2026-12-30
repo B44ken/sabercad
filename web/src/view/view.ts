@@ -102,7 +102,7 @@ class Body {
     for (const { mesh, before, material, first, flat } of this.skins) {
       const seen = item.seen * (flat ? 0.9 * (item.filled ?? 1) : 1), solid = seen > 0.995
       mesh.visible = seen > 0.004 && !item.hollow
-      before.visible = mesh.visible && !solid && !this.guide
+      before.visible = mesh.visible && !solid && !flat
       if (material.transparent === solid) { material.transparent = !solid; material.needsUpdate = true }
       material.opacity = seen
       material.depthWrite = solid
@@ -214,9 +214,10 @@ export class View {
     this.items = items
     const left = new Set(this.bodies.keys())
     // half seen things go from back to front, by where they begin, so that what is inside comes before what is around it
-    const near = ({ picture: { low, high }, pose }: Item) => {
+    const near = ({ picture: { low, high }, pose, tone, below }: Item) => {
+      if (below) return Infinity
       const [a, b] = [new Vector3(...low), new Vector3(...high)], place = matrix(pose)
-      return a.clone().add(b).multiplyScalar(0.5).applyMatrix4(place).distanceTo(this.camera.position) - a.distanceTo(b) / 2
+      return a.clone().add(b).multiplyScalar(0.5).applyMatrix4(place).distanceTo(this.camera.position) - a.distanceTo(b) / 2 * (tone === 'part' ? 1.001 : 1)
     }
     const order = new Map(items.map(item => [item, near(item)] as const).sort((a, b) => b[1] - a[1]).map(([item], i) => [item, i + 1]))
     for (const item of items) {

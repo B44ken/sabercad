@@ -62,12 +62,12 @@ canvas:active { cursor: grabbing }
 .controls { display: flex; gap: 12px; align-items: center; padding: 0 20px 8px }
 .controls button { min-width: 72px }
 input[type=range] { flex: 1; min-width: 0; margin: 0; accent-color: light-dark(#4a86c9, #6c9ddb) }
-.facts { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 4px 20px 14px; color: var(--soft); min-height: 46px }
+.facts { white-space: nowrap; font-variant-numeric: tabular-nums; display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 4px 20px 14px; color: var(--soft); min-height: 46px }
 
 @media (max-width: 760px) {
   body { grid-template: minmax(0, 11fr) minmax(0, 9fr) / 1fr }
   .model { order: -1; border-bottom: 1px solid var(--line) }
   .script { border-right: 0 }
-  .facts { padding-bottom: 8px }
+  .facts { padding-bottom: 8px; font-size: 13px }
   .cm-editor { font-size: 14px }
 }
