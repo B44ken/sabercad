@@ -19,10 +19,10 @@ def Bolt(d=4, pitch=0.7, length=16):
 
     # a 45 degree cone makes the end pointed, so that it finds its way into the nut, and another one takes the corners off the head
     top = head + length
-    wide = 0.6 * d  # wider than the thread
-    point = hull(Disc(r=wide), Disc(r=wide) * (0, 0, top - depth - 0.1 * d), Disc(r=d / 2 - depth) * (0, 0, top))
+    tip = d / 2 - depth  # as narrow as between its turns
+    point = Cylinder(h=top, r=tip + top, r2=tip)
     hexagon = RegularPolygon(6, flats=1.75 * d) * Line(z=head)
-    bevel = hull(Disc(d=1.7 * d), Disc(d=2.1 * d) * (0, 0, 0.12 * d), Disc(d=2.1 * d) * (0, 0, head))
+    bevel = Cylinder(h=head, d=1.7 * d, d2=4 * d)
 
     return (hexagon & bevel) + (thread & point)
 

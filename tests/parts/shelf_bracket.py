@@ -19,8 +19,8 @@ body = legs * Line((0, 0, width)) + gusset * Line((0, 0, web))
 
 # 90° countersunk hole, head face at z = 0, screw pointing down
 sink = (head - hole) / 2
-screw = (hull(Disc(d=head), Disc(d=hole) * (0, 0, -sink))
-         + Disc(d=head) * Line((0, 0, 1))              # clears the face
+screw = (Cylinder(h=sink, d=hole, d2=head) * (0, 0, -sink)
+         + Cylinder(h=1, d=head)                       # clears the face
          + Disc(d=hole) * Line((0, 0, -(t + 1))))      # goes through
 
 z = web + (width - web) / 2    # centred in the space beside the gusset

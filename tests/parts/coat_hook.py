@@ -27,8 +27,8 @@ body = soften(profile * Line((0, 0, width)), 1.5)
 # countersunk hole (90 degrees), built along z with the plate's front face at z = 0
 sink = (head - screw) / 2
 hole = (Disc(d=screw) * Line((0, 0, -plate_t - 1), (0, 0, 0))
-        + hull(Disc(d=screw) * (0, 0, -sink), Disc(d=head))
-        + Disc(d=head) * Line((0, 0, 1)))
+        + Cylinder(h=sink, d=screw, d2=head) * (0, 0, -sink)
+        + Cylinder(h=1, d=head))
 
 holes = hole @ Facing((1, 0, 0)) * [(plate_t, height - 12, width / 2),
                                     (plate_t, height - 40, width / 2)]

@@ -17,7 +17,7 @@ plate = soften(outline * Line((0, 0, thick)), 0.8)
 
 # Hole goes right through; its centre sits just outside the plate's end
 hole_at = (-width / 2 - 1.5, 0, -1)
-plate = plate - Disc(d=hole) * Line((0, 0, thick + 2)) * hole_at
+plate = plate - Cylinder(h=thick + 2, d=hole) * hole_at
 
 # Letters are added after softening, so they stay crisp
 letters = word * Line((0, 0, raised)) * (0, 0, thick)
