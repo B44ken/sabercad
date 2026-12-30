@@ -1,6 +1,6 @@
 """a set of points of any dimension, and the operators"""
 import numpy as np
-from manifold3d import Manifold, OpType
+from manifold3d import OpType
 
 from .flat import merged, rings
 from .join import join
@@ -143,6 +143,11 @@ def cut(a, b, how):
         raise ValueError('- and & need two flats in the same plane, and these lie in different ones')
     other = one.view(more[0])
     return Shape(flats=[one.with_outline(one.outline - other if how == OpType.Subtract else one.outline ^ other)])
+
+
+def bodies(solid):
+    """its separate pieces, without crumbs that a boolean left"""
+    return [body for body in solid.decompose() if body.volume() > 1e-6]
 
 
 def mesh(solid):

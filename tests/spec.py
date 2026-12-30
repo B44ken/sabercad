@@ -67,7 +67,7 @@ def same(a, b, off=1e-6):
         near(area(a - b) + area(b - a), 0, 1e-3)
 
 
-def bodies(shape):
+def count(shape):
     return len(shape.solid.decompose())
 
 
@@ -129,11 +129,11 @@ def touching_is_one_piece():
     rib = Rectangle(5, 4) * (9, 0) * Line(z=3) * (0, 0, 2.4)
     for z in range(0, 360, 21):
         both = dish + rib @ Turn(z=z)
-        assert bodies(both) == 1
+        assert count(both) == 1
         near(both.volume, dish.volume + 60, 1e-3)
     for turn in Turn(x=90), Facing((0, -1, 0)), Turn(20, 30, 40), Facing((1, 2, 3)):
         both = (Square(4) * Line(z=1.3)) @ turn + (Square(2) * Line(z=1) * (0, 0, 1.3)) @ turn
-        assert bodies(both) == 1
+        assert count(both) == 1
 
 
 @says('A + B       union')
@@ -253,7 +253,7 @@ def _():
     exec(inspect.cleandoc(code).replace('soften=1', 'soften=1, file=OUT'), dict(OUT=OUT))
     cup, = shown['parts']
     box(cup, (-46, -46, 0), (46, 85, 100), .1)
-    assert bodies(cup) == 1
+    assert count(cup) == 1
 
 
 @says('z = 0')

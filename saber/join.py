@@ -11,37 +11,36 @@ NEAR = 1e-7
 _WAY = np.array((0.5377, 0.6391, 0.5492))  # a direction no model is square to
 
 
-def join(solids, how, flat=False):
-    """`solids` as for Manifold.batch_boolean. `flat`: they are sketches, thin prisms along z, which only grow sideways"""
+def join(solids, how):
     plain = Manifold.batch_boolean(solids, how)
     if how == OpType.Intersect or len(solids) < 2:
         return plain
-    met = _met(solids, how, flat)
+    met = _met(solids, how)
     if not met:
         return plain
     if max(met.values()) == 1:  # all of it along the axes: a fine grid makes the numbers the same, which leaves no slivers
-        snapped = [solid.warp_batch(lambda points: points.round(9)) if at in met else solid for at, solid in enumerate(solids)]
-        if not _met(snapped, how, flat):
+        snapped = [solid.warp_batch(lambda p: p.round(9)) if at in met else solid for at, solid in enumerate(solids)]
+        if not _met(snapped, how):
             return Manifold.batch_boolean(snapped, how).simplify(1e-7)
     if how == OpType.Subtract:
         fat = Manifold.batch_boolean(
-            [solids[0], *(_grown(solid, 1e-8, flat) if at in met else solid for at, solid in enumerate(solids[1:], 1))], how)
+            [solids[0], *(_grown(solid, 1e-8) if at in met else solid for at, solid in enumerate(solids[1:], 1))], how)
         return plain if _same(plain, fat) else fat.simplify(1e-7)
     # first a cheap look: does it change anything if all but the largest are a hair bigger
     largest = max(met, key=lambda at: solids[at].num_tri())
-    probe = [_grown(solid, 3e-8, flat) if at in met and at != largest else solid for at, solid in enumerate(solids)]
+    probe = [_grown(solid, 3e-8) if at in met and at != largest else solid for at, solid in enumerate(solids)]
     if _same(plain, Manifold.batch_boolean(probe, how)):
         return plain
     # all of them, and the result then that much smaller: the larger hair, to reach the floor that a cut left
-    fat = Manifold.batch_boolean([_grown(solid, 3e-8, flat) for solid in solids], how)
-    return _grown(fat, -3e-8, flat).simplify(1e-7)
+    fat = Manifold.batch_boolean([_grown(solid, 3e-8) for solid in solids], how)
+    return _grown(fat, -3e-8).simplify(1e-7)
 
 
 def _same(one, two):
     return abs(one.surface_area() - two.surface_area()) < 1e-3 and len(one.decompose()) == len(two.decompose())
 
 
-def _met(solids, how, flat):
+def _met(solids, how):
     """which solids have a flat face in a plane of another, where the two boxes meet and the numbers are not exact: for each
     of them 1 if that plane is square to an axis, and 2 if not"""
     boxes = np.array([solid.bounding_box() for solid in solids])
@@ -54,7 +53,7 @@ def _met(solids, how, flat):
             continue
         for at in (one, two):
             if at not in seen:
-                seen[at] = _planes(solids[at], flat)
+                seen[at] = _planes(solids[at])
         found = _same_plane(seen[one], seen[two])
         if found:
             for at in one, two:
@@ -62,7 +61,7 @@ def _met(solids, how, flat):
     return met
 
 
-def _planes(solid, flat):
+def _planes(solid):
     """of each triangle the plane, as normal and distance from 0, turned so that two sides of a plane are the same, a number
     to search by, and the corners; all in the order of that number"""
     mesh = solid.to_mesh64()
@@ -72,8 +71,6 @@ def _planes(solid, flat):
     across = one[:, [1, 2, 0]] * two[:, [2, 0, 1]] - one[:, [2, 0, 1]] * two[:, [1, 2, 0]]
     size = np.sqrt((across * across).sum(1))
     keep = size > 1e-9
-    if flat:  # the two faces that all sketches have in common do not count
-        keep &= np.abs(across[:, 2]) < 0.5 * size
     normal, corners = across[keep] / size[keep, None], corners[keep]
     turn = np.where(normal @ _WAY < 0, -1.0, 1.0)
     normal = normal * turn[:, None]
@@ -112,8 +109,8 @@ def _same_plane(one, two):
     return found
 
 
-def _grown(solid, by, flat):
-    """`solid` with every face moved out by `by`, a sketch only sideways"""
+def _grown(solid, by):
+    """`solid` with every face moved out by `by`"""
     mesh = solid.to_mesh64()
     points, triangles = mesh.vert_properties[:, :3], mesh.tri_verts.astype('i8')
     a, b, c = points[triangles].transpose(1, 0, 2)
@@ -125,6 +122,4 @@ def _grown(solid, by, flat):
     lean = summed((ways[:, :, None] * ways[:, None, :]).reshape(-1, 9)).reshape(-1, 3, 3) + 1e-9 * np.eye(3)
     move = np.linalg.solve(lean, summed(ways)[..., None])[..., 0]
     move /= np.maximum(np.linalg.norm(move, axis=1) / 10, 1)[:, None]
-    if flat:
-        move[:, 2] = 0
     return solid.warp_batch(lambda corners: corners + by * move)

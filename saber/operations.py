@@ -7,7 +7,7 @@ from manifold3d import CrossSection, JoinType, Manifold, OpType
 from .flat import ROUND, Flat, on_grid, rounded, sides
 from .join import join
 from .matrix import frame, number
-from .shape import Shape, as_shape, mesh, need
+from .shape import Shape, as_shape, bodies, mesh, need
 from .soften import soften as soften_solid
 
 
@@ -66,9 +66,8 @@ def shrink(shape, by):
         out = Shape(flats=[flat.with_outline(flat.outline.offset(-by, JoinType.Round, 2, sides(by))) for flat in shape.flats])
         left = any(flat.outline.area() > 1e-9 for flat in out.flats)
     else:
-        rest = join([shape.solid, join(close_to_surface(shape.solid, by), OpType.Add)], OpType.Subtract)
-        bodies = [body for body in rest.decompose() if body.volume() > 1e-9]
-        out, left = Shape(solids=bodies), bodies
+        left = bodies(join([shape.solid, join(close_to_surface(shape.solid, by), OpType.Add)], OpType.Subtract))
+        out = Shape(solids=left)
     if not left:
         raise ValueError(f'nothing is left: the shape is nowhere thicker than {2 * by:g}')
     return out
@@ -104,6 +103,6 @@ def soften(shape, by):
     need(shape, 'soften', 2, 3)
     number(by, 'by', 0)
     if shape.dimension == 3:
-        return Shape(solids=[soften_solid(shape.solid, by)])
+        return Shape(solids=[soften_solid(body, by) for body in bodies(shape.solid)])
     return Shape(flats=[flat.with_outline(sum((rounded(part, by) for part in flat.outline.decompose()), CrossSection()))
                         for flat in shape.flats])

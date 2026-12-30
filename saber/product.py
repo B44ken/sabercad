@@ -94,7 +94,8 @@ def times_pieces(solid, pieces):
         corners, triangles = mesh(body)
         if body.hull().volume() - body.volume() < 1e-6 * body.volume():
             hulls = [Manifold.hull_points(sums(corners, piece)) for piece in pieces]
-            out.append(Manifold.batch_boolean(hulls, OpType.Add))  # neighbors overlap, so this needs no careful join
+            # neighbors overlap, so this needs no careful join, and it is one body: anything else is a crumb without volume
+            out.append(max(Manifold.batch_boolean(hulls, OpType.Add).decompose(), key=Manifold.volume))
         else:  # its surface reaches everything new
             out += [body.translate(piece[0]) for piece in pieces]
             out += [Manifold.hull_points(sums(corners[triangle], piece)) for piece in pieces for triangle in triangles]
