@@ -1,0 +1,211 @@
+// solid * straight line: the solid itself, plus what the faces that look along the line pass through on the way
+namespace engine
+
+/// every point of the solid plus every point from none to `way`. the faces that look along the way are sorted into groups of
+/// which no two pass through the same space. each group, the same moved by `way` and walls along its edge are then one closed
+/// solid, however many pieces the group is in, and all that is left is to join those to the solid
+pub fn pushed_along(solid: Solid, way: V3) -> Solid needs { Kernel } {
+    let mesh = solid.mesh()
+    let front: Vec<Triangle> = []
+    for t in mesh.triangles {
+        let across = mesh.across(t)
+        if across.dot(way) > 1e-9 * across.length() * way.length() { front.push(t) }
+    }
+    if front.len() == 0 { return solid }
+    let sweeps = [prisms(mesh.corners, group, way).solid() for group in apart_along(mesh.corners, front, way)]
+    // the sweeps first and the solid then: so manifold leaves fewer of the walls that two groups share in the result
+    without_crumbs(boolean([solid, boolean(sweeps, .Add)], .Add))
+}
+
+/// a triangle as seen along the way, and from how far to how far along it goes
+@derive(Copy) priv struct Seen { a: V2, b: V2, c: V2, low: V2, high: V2, near: f64, far: f64 }
+
+/// the number of an edge from one corner to another
+@inline priv fn edge(a: u64, b: u64) -> u64 { (a << 32) | b }
+@inline priv fn corner_of(t: Triangle, i: u64) -> u64 { match i { 0 => t.a, 1 => t.b, _ => t.c } }
+
+/// the front triangles in groups, within which what they pass through does not overlap
+priv fn apart_along(corners: [V3], front: [Triangle], way: V3) -> Vec<Vec<Triangle>> {
+    let axes = frame(way)
+    let long = way.length()
+    let seen: Vec<Seen> = Vec.with_capacity(front.len())
+    let all = empty_box()
+    let extent = 0.0
+    for t in front {
+        let (p, q, r) = (corners[t.a], corners[t.b], corners[t.c])
+        let (a, b, c) = (v2(axes.x.dot(p), axes.y.dot(p)), v2(axes.x.dot(q), axes.y.dot(q)), v2(axes.x.dot(r), axes.y.dot(r)))
+        let (u, v, w) = (axes.z.dot(p), axes.z.dot(q), axes.z.dot(r))
+        let one = Seen {
+            a, b, c
+            low: v2(a.x.min(b.x).min(c.x), a.y.min(b.y).min(c.y))
+            high: v2(a.x.max(b.x).max(c.x), a.y.max(b.y).max(c.y))
+            near: u.min(v).min(w)
+            far: u.max(v).max(w)
+        }
+        all = all.with(v3(one.low.x, one.low.y, 0.0)).with(v3(one.high.x, one.high.y, 0.0))
+        extent += (one.high.x - one.low.x).max(one.high.y - one.low.y)
+        seen.push(one)
+    }
+    let span = all.high.minus(all.low).largest()
+    let off = 1e-9 * span
+    // a grid to find what can overlap: cells about twice as wide as a triangle, but not too many of them
+    let cell = (2.0 * extent / front.len().to_f64()).max(span / 256.0).max(1e-9)
+    let across = ((all.high.x - all.low.x) / cell).to_u64() + 1
+    let down = ((all.high.y - all.low.y) / cell).to_u64() + 1
+    let grid: Vec<Vec<u64>> = [[] for _ in 0..across * down]
+    let group = Vec.filled<u64>(front.len(), 0)
+    let out: Vec<Vec<Triangle>> = []
+    let taken: Vec<bool> = []
+    for i in neighbors_first(front) {
+        let one = seen[i]
+        let (left, right) = (((one.low.x - all.low.x) / cell).to_u64(), ((one.high.x - all.low.x) / cell).to_u64())
+        let (bottom, top) = (((one.low.y - all.low.y) / cell).to_u64(), ((one.high.y - all.low.y) / cell).to_u64())
+        for k in 0..taken.len() { taken[k] = false }
+        for y in bottom..=top { for x in left..=right {
+            for k in grid[y * across + x] {
+                if taken[group[k]] { continue }
+                let two = seen[k]
+                // neighbors never cover each other, as both face the same way
+                if one.near <= two.far + long + off && two.near <= one.far + long + off && !neighbors(front[i], front[k]) && meet(one, two, off) {
+                    taken[group[k]] = true
+                }
+            }
+        } }
+        let free: u64 = 0
+        while free < taken.len() && taken[free] { free += 1 }
+        if free == out.len() { out.push([]); taken.push(false) }
+        group[i] = free
+        out[free].push(front[i])
+        for y in bottom..=top { for x in left..=right { grid[y * across + x].push(i) } }
+    }
+    out
+}
+/// the numbers of the triangles, each soon after one that it shares an edge with, so that a group gets few edges
+priv fn neighbors_first(triangles: [Triangle]) -> Vec<u64> {
+    let beside: Map<u64, u64> = Map.new()
+    for i in 0..triangles.len() {
+        let t = triangles[i]
+        for k in 0..3 { beside.insert(edge(corner_of(t, k), corner_of(t, (k + 1) % 3)), i) }
+    }
+    let out: Vec<u64> = Vec.with_capacity(triangles.len())
+    let found = Vec.filled<bool>(triangles.len(), false)
+    let next: u64 = 0
+    for first in 0..triangles.len() {
+        if found[first] { continue }
+        found[first] = true
+        out.push(first)
+        while next < out.len() {
+            let t = triangles[out[next]]
+            next += 1
+            for k in 0..3 {
+                let i = beside.get(edge(corner_of(t, (k + 1) % 3), corner_of(t, k))) ?? triangles.len()
+                if i < triangles.len() && !found[i] {
+                    found[i] = true
+                    out.push(i)
+                }
+            }
+        }
+    }
+    out
+}
+priv fn neighbors(one: Triangle, two: Triangle) -> bool {
+    let shared: u64 = 0
+    for a in [one.a, one.b, one.c] { if a == two.a || a == two.b || a == two.c { shared += 1 } }
+    shared == 2
+}
+/// whether two counterclockwise triangles cover common ground, or have part of an edge in common: there their walls would lie on
+/// each other, which is only right between neighbors
+priv fn meet(one: Seen, two: Seen, off: f64) -> bool {
+    if one.low.x > two.high.x + off || two.low.x > one.high.x + off || one.low.y > two.high.y + off || two.low.y > one.high.y + off { return false }
+    // not if all of one lies beyond an edge of the other
+    let apart = false
+    for pair in [(one, two), (two, one)] {
+        let (from, other) = pair
+        for edge in [(from.a, from.b), (from.b, from.c), (from.c, from.a)] {
+            let along = edge.1.minus(edge.0)
+            let long = along.length()
+            if long <= off { continue }
+            let way = along.times(1.0 / long)
+            let (u, v, w) = (way.cross(other.a.minus(edge.0)), way.cross(other.b.minus(edge.0)), way.cross(other.c.minus(edge.0)))
+            if u > off || v > off || w > off { continue }
+            apart = true
+            // two corners of the other on this line, and these reach along the edge
+            for side in [(u, other.a, v, other.b), (v, other.b, w, other.c), (w, other.c, u, other.a)] {
+                if side.0 < -off || side.2 < -off { continue }
+                let (p, q) = (way.dot(side.1.minus(edge.0)), way.dot(side.3.minus(edge.0)))
+                if p.max(q).min(long) - p.min(q).max(0.0) > off { return true }
+            }
+        }
+    }
+    !apart
+}
+
+/// what triangles pass through on their way: themselves turned over, themselves moved, and walls along their edge
+priv fn prisms(corners: [V3], triangles: [Triangle], way: V3) -> Mesh {
+    // where triangles only meet in a corner, each side needs one of its own
+    let beside: Map<u64, u64> = Map.new()
+    for i in 0..triangles.len() {
+        let t = triangles[i]
+        for k in 0..3 { beside.insert(edge(corner_of(t, k), corner_of(t, (k + 1) % 3)), 3 * i + k) }
+    }
+    let count = 3 * triangles.len()
+    let rim = Vec.filled<bool>(count, false)
+    let pairs: Vec<(u64, u64)> = []
+    for i in 0..count {
+        let t = triangles[i / 3]
+        let (a, b) = (corner_of(t, i % 3), corner_of(t, (i + 1) % 3))
+        let other = beside.get(edge(b, a)) ?? count
+        if other < count { pairs.push((i, other - other % 3 + (other + 1) % 3)) } else { rim[i] = true }
+    }
+    let name = groups(count, pairs)
+    let number = Vec.filled<u64>(count, 0)
+    let own: Vec<u64> = []  // which corner of the solid each new one is
+    for i in 0..count { if name[i] == i {
+        number[i] = own.len()
+        own.push(corner_of(triangles[i / 3], i % 3))
+    } }
+    let q = own.len()
+    let made: Vec<V3> = [corners[i] for i in own]
+    for i in own { made.push(corners[i].plus(way)) }
+    let out: Vec<Triangle> = Vec.with_capacity(2 * triangles.len())
+    for i in 0..triangles.len() {
+        let (a, b, c) = (number[name[3 * i]], number[name[3 * i + 1]], number[name[3 * i + 2]])
+        out.push(Triangle { a, b: c, c: b })
+        out.push(Triangle { a: a + q, b: b + q, c: c + q })
+    }
+    for i in 0..count {
+        if !rim[i] { continue }
+        let (a, b) = (number[name[i]], number[name[i - i % 3 + (i + 1) % 3]])
+        // the diagonal of a wall depends only on the edge, so that the walls of two groups are the same triangles
+        if own[a] < own[b] {
+            out.push(Triangle { a, b, c: b + q })
+            out.push(Triangle { a, b: b + q, c: a + q })
+        } else {
+            out.push(Triangle { a, b, c: a + q })
+            out.push(Triangle { a: b, b: b + q, c: a + q })
+        }
+    }
+    Mesh { corners: made, triangles: out }
+}
+
+/// without the pieces that have no volume, which joining faces that lie on each other leaves behind
+priv fn without_crumbs(solid: Solid) -> Solid needs { Kernel } {
+    let mesh = solid.mesh()
+    let pairs: Vec<(u64, u64)> = Vec.with_capacity(2 * mesh.triangles.len())
+    for t in mesh.triangles { pairs.push((t.a, t.b)); pairs.push((t.a, t.c)) }
+    let name = groups(mesh.corners.len(), pairs)
+    let volume = Vec.filled<f64>(mesh.corners.len(), 0.0)
+    for t in mesh.triangles {
+        let about = mesh.corners[name[t.a]]
+        volume[name[t.a]] += mesh.corners[t.a].minus(about).dot(mesh.corners[t.b].minus(about).cross(mesh.corners[t.c].minus(about))) / 6.0
+    }
+    let left = [t for t in mesh.triangles if volume[name[t.a]].abs() > 1e-6]
+    if left.len() == mesh.triangles.len() { return solid }
+    let number = Vec.filled<u64>(mesh.corners.len(), std.u64.MAX)
+    let kept: Vec<V3> = []
+    for t in mut left {
+        for i in [t.a, t.b, t.c] { if number[i] == std.u64.MAX { number[i] = kept.len(); kept.push(mesh.corners[i]) } }
+        t = Triangle { a: number[t.a], b: number[t.b], c: number[t.c] }
+    }
+    without_crumbs(Mesh { corners: kept, triangles: left }.solid())  // making it splits pinched corners, which can set more crumbs free
+}

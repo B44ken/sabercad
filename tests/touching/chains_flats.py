@@ -41,7 +41,7 @@ def chain(seed):
     return shape
 
 
-parts = [chain(seed) for seed in [s for s in range(2, 300, 3)[:40] if s != 20]]
+parts = [chain(seed) for seed in range(2, 300, 3)[:40]]
 if FLAT:
     parts = [part * Line(z=2) for part in parts]
 export(part * (70 * (i % 6), 70 * (i // 6), 0) for i, part in enumerate(parts))
