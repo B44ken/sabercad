@@ -28,6 +28,7 @@ extern service C {
     fn simplify(a: Solid, off: f64) -> Solid = "manifold_simplify"
     fn minkowski(a: Solid, b: Solid) -> Solid = "manifold_minkowski_sum"
     fn slice(a: Solid, height: f64) -> Rings = "manifold_slice"
+    fn with_precision(a: Solid, share: f64) -> Solid = "manifold_with_precision"
     fn volume(a: Solid) -> f64 = "manifold_volume"
     fn genus(a: Solid) -> i32 = "manifold_genus"
     fn triangle_count(a: Solid) -> u64 = "manifold_num_tri"
