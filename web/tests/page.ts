@@ -1,4 +1,7 @@
 // bun tests/page.ts: opens the page in Chrome and checks what a user does with it. The camera has to stay where it is
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { deflateRawSync } from 'node:zlib'
 import puppeteer from 'puppeteer-core'
 
 const dist = `${import.meta.dir}/../dist`
@@ -98,6 +101,45 @@ await page.goto('about:blank')
 await page.goto(`${server.url}${edited.hash}`)
 await ready()
 check('the address brings the script back', (await state()).script === lines.join('\n'))
+
+console.log('param, dim and STL')
+const link = (script: string) => deflateRawSync(script).toString('base64url')
+await open(link('from saber import *\n\nsize = param("size", 20, 10, 40)\nbox = Cube(size)\ndim("width", "x")\nexport(box - Disc(d=5) * Line(z=50) * (0, 0, -25))\n'))
+await slide(99)
+await wait(300)
+const small = await state()
+check('dim is shown', await page.evaluate(() => /width 20/.test(document.querySelector('.sizes')!.textContent!)))
+const folder = mkdtempSync(`${tmpdir()}/saber-`)
+await (await browser.target().createCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: folder })
+await page.evaluate(() => [...document.querySelectorAll('button')].find(one => one.textContent === 'Download STL')!.click())
+await wait(1200)
+const file = readdirSync(folder).find(name => name.endsWith('.stl')), stl = file && readFileSync(`${folder}/${file}`)
+check('the STL is whole', stl && stl.length > 84 && stl.length === 84 + 50 * stl.readUInt32LE(80), file)
+rmSync(folder, { recursive: true })
+await page.evaluate(() => {
+  const input = document.querySelector<HTMLInputElement>('.params input')!
+  input.value = '30'
+  input.dispatchEvent(new Event('input'))
+})
+await wait(600)
+const large = await state()
+check('a param slider writes into the script', /param\("size", 30, 10, 40\)/.test(large.script), large.script)
+check('and makes the part anew', /^30\.0/.test(large.facts), large.facts)
+check('and the camera stays', large.camera === small.camera)
+
+console.log('a script without end')
+await behind('box = Cube(size)')
+await page.keyboard.press('End')
+await page.keyboard.type('\nwhile True: pass')
+await page.waitForFunction(() => /Stop/.test(document.querySelector('.status')!.textContent!), { timeout: 8000 })
+await page.evaluate(() => document.querySelector<HTMLButtonElement>('.status button')!.click())
+await wait(300)
+check('Stop stops it', (await state()).off && !await page.evaluate(() => document.querySelector('.status')!.textContent))
+for (let i = 0; i < 'while True: pass'.length; i++) await page.keyboard.press('Backspace')
+await wait(2500)
+const again = await state()
+check('and the script runs again', !again.off && /^30\.0/.test(again.facts), again)
+check('with the camera where it was', again.camera === small.camera)
 
 console.log(bad ? `${bad} bad` : 'all right')
 await browser.close()
