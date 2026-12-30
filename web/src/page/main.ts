@@ -148,6 +148,7 @@ function stop() {
   runner.stop()
   pause()
   forget()
+  complain()
   show({ waiting: false })
 }
 
