@@ -210,7 +210,7 @@ def _():
 def _():
     band = Line((10, 0)) * Disc(r=2)
     assert band.dimension == 2
-    near(area(band), 40 + 4 * pi, .1)
+    near(area(band), 40 + 4 * pi, .02 * 4 * pi)
 
 
 @says('curve * Sphere(r=2)     is a rod with round ends; band and rod reach 2 past the ends of the curve')
@@ -236,7 +236,7 @@ def a_tube_is_what_the_capsules_of_its_lines_are():
 @says('flat * Disc(r=2)        grows it by 2 and rounds its corners')
 def _():
     grown = Square(10) * Disc(r=2)
-    near(area(grown), 180 + 4 * pi, .1)
+    near(area(grown), 180 + 4 * pi, .02 * 4 * pi)
     near(area(grown - soften(Square(14), 2)), 0, .01)
 
 
@@ -431,13 +431,14 @@ def _():
 # ---------- 0D and 1D
 
 @says('Round things have as many sides as it takes to be at most 0.02 mm off at the final size, also after @ Scale, and '
-      'at least 32.')
+      'at least 16.')
 def _():
     for r in .5, 4, 46, 300:
         ring = Circle(r).curves[0]
-        assert len(ring) >= 33 and (len(ring) - 1) % 4 == 0
+        assert len(ring) >= 17 and (len(ring) - 1) % 4 == 0
         assert r - np.linalg.norm((ring[1:] + ring[:-1]) / 2, axis=1).min() <= .02
         near(Disc(r).max, (r, r, 0))
+        near((soften(Disc(r) * Line(z=9), .2)).max[:2], (r, r))  # its sides are no sharp edges
         points, triangles = mesh(Sphere(r).solid)
         a, b, c = points[triangles].transpose(1, 0, 2)
         out = np.cross(b - a, c - a)
@@ -446,7 +447,7 @@ def _():
         for size in 1.5, 2, 2.05, 2.1, 7:
             for shape in Disc(r=r) @ Scale(size), Disc(r=r) @ Scale(size / 2) @ Scale(2), Disc(r=r) * (9, 0) @ Scale(size) * (1, 0):
                 ring, = shape.flats[0].outline.to_polygons()
-                assert len(ring) >= 32 and r * size * (1 - cos(pi / len(ring))) < .02 + 1e-6, (r, size, len(ring))
+                assert len(ring) >= 16 and r * size * (1 - cos(pi / len(ring))) < .02 + 1e-6, (r, size, len(ring))
 
 
 @says()
@@ -460,7 +461,7 @@ def also_what_is_scaled():
     near((cup(1) @ Scale(2) @ Turn(10, 20, 30) @ Scale(23)).volume, cup(46).volume, 1)
     near((twist(small * (1, 0) * Line(z=2), 90) @ up).volume, 2 * pi * 46 ** 3, .02 * 2 * pi * 46 * 92)
     assert small.recipe and not (Cube(1) @ up).recipe
-    assert len((small @ Turn(z=5)).corners) == 32
+    assert len((small @ Turn(z=5)).corners) == 16
     for _ in range(3000):  # no recursion
         small = small + (0, 0)
     small @ up
@@ -538,7 +539,7 @@ def _():
 def _():
     assert Circle(5).dimension == 1 and Disc(5).dimension == 2
     near(length(Circle(5)), 10 * pi, .1)
-    near(area(Circle(5) * Disc(1)), pi * 20, .3)
+    near(area(Circle(5) * Disc(1)), pi * 20, .02 * 20 * pi)
 
 
 @says('A smooth curve through the points.')
@@ -607,7 +608,7 @@ def solids():
       'hull(Disc(r=5), Disc(r=2) * (0, 0, 3)) is a cone, and this cuts a countersunk hole from the top at z = 0: '
       'Disc(d=4.5) * Line(z=-20) + hull(Disc(d=9), Disc(d=4.5) * (0, 0, -2.25))')
 def _():
-    near(hull(Disc(r=5), Disc(r=2) * (0, 0, 3)).volume, pi * 39, .6)
+    near(hull(Disc(r=5), Disc(r=2) * (0, 0, 3)).volume, pi * 39, .02 * 21 * pi)
     near(hull(Cube(2), (0, 0, 7)).volume, 16)
     near(hull([Cube(2), (0, 0, 7)]).volume, 16)
     near(hull(cube * (0, 0, z) for cube, z in ((Cube(2), 0), (Cube(2), 7))).volume, 36)
@@ -616,7 +617,7 @@ def _():
     hole = Disc(d=4.5) * Line(z=-20) + hull(Disc(d=9), Disc(d=4.5) * (0, 0, -2.25))
     plate = Square(20) * Line(z=-6)
     cone = pi * 2.25 / 3 * (4.5 ** 2 + 4.5 * 2.25 + 2.25 ** 2)
-    near((plate & hole).volume, pi * 2.25 ** 2 * 3.75 + cone, .8)
+    near((plate & hole).volume, pi * 2.25 ** 2 * 3.75 + cone, 2)
     near(area(hull(Disc(2), Disc(2) * (9, 0)) - Slot(Line((9, 0)), 4)), 0, 1e-3)
     assert hull(Disc(2) @ SKEW, (Disc(2) * (9, 0)) @ SKEW).dimension == 2
     fails(lambda: hull((0, 0), (1, 1)))
@@ -679,7 +680,7 @@ def _():
 def _():
     round_ = soften(L, .5)
     box(round_, (0, 0, 0), (10, 10, 0), 1e-3)
-    near(area(L) - area(round_), 5 * (1 - pi / 4) * .25, .02)  # five outward corners, the inward one stays
+    near(area(L) - area(round_), 5 * (1 - pi / 4) * .25, .02 * 1.25 * pi)  # five outward corners, the inward one stays
     near(area(soften(Square(20) - Square(10), 2)), 300 - (4 - pi) * 4, .2)
     same(soften(Disc(9), 2), Disc(9))
     cube = soften(Cube(20) * (0, 0, 10), 2)
@@ -828,7 +829,7 @@ def sentences_without_a_test():
     text = [ast.get_docstring(node) or '' for node in ast.walk(tree) if isinstance(node, kinds)]
     tokens = tokenize.generate_tokens(io.StringIO(SPEC).readline)
     text += [token.string.lstrip('# ') for token in tokens if token.type == tokenize.COMMENT and '----' not in token.string]
-    text = re.sub(r'\s+', ' ', ' | '.join(text)).replace('also after | @', 'also after @').replace('at least 32. They', 'at least 32. | They')
+    text = re.sub(r'\s+', ' ', ' | '.join(text)).replace('also after | @', 'also after @').replace('at least 16. They', 'at least 16. | They')
     quotes = sorted({re.sub(r'\s+', ' ', quote) for group, _ in tests for quote in group}, key=len, reverse=True)
     for quote in quotes:
         assert quote in text, f'not in the spec: {quote}'

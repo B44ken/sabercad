@@ -11,9 +11,10 @@ GRID = 2.0 ** 27  # manifold's outlines have their corners on this grid
 
 
 def sides(radius):
-    """how many sides a circle gets. A multiple of four, so that its width is exact"""
+    """how many sides a circle gets. A multiple of four, so that its width is exact. With fewer than 16 soften would take them
+    for faces with sharp edges between them, and round those"""
     off = again.ROUND / again.larger
-    count = 4 * ceil(max(32, pi / acos(1 - off / max(radius, off))) / 4)
+    count = 4 * ceil(max(16, pi / acos(1 - off / max(radius, off))) / 4)
     again.fine_up_to(again.ROUND / max(radius, 1e-9) / (1 - cos(pi / count)))
     return count
 

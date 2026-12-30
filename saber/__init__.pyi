@@ -120,7 +120,7 @@ def Scale(*size: float | Vec3, **axes: float) -> Matrix:
 
 
 # Round things have as many sides as it takes to be at most 0.02 mm off at the final size, also after
-# @ Scale, and at least 32. They take exactly one of radius, r, diameter, d. The first plain number is the radius.
+# @ Scale, and at least 16. They take exactly one of radius, r, diameter, d. The first plain number is the radius.
 
 # ---------------------------------------------------------------- 0D
 
