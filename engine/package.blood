@@ -3,9 +3,9 @@ Package {
     version: "0.1.0"
     ffi: Ffi {
         symbols: ["manifold_*", "memcpy", "saber_*"]
-        common: Link { libs: ["manifoldc", "manifold"], lib_dirs: ["manifold/lib/native"] }
-        macos: Link { libs: ["tbb", "c++"] }
-        linux: Link { libs: ["tbb", "stdc++", "m", "dl", "pthread"] }
-        windows: Link { libs: ["tbb12"] }
+        common: Link { libs: ["manifoldc", "manifold"], ld_flags: ["-Lmanifold/lib/wasm32"] }  // the other systems look in their own place first
+        macos: Link { lib_dirs: ["manifold/lib/native"], libs: ["tbb", "c++"] }
+        linux: Link { lib_dirs: ["manifold/lib/native"], libs: ["tbb", "stdc++", "m", "dl", "pthread"] }
+        windows: Link { lib_dirs: ["manifold/lib/native"], libs: ["tbb12"] }
     }
 }

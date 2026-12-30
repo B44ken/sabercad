@@ -1,8 +1,10 @@
 [project]
-name = "saber"
+name = "sabercad"
 version = "0.1.0"
 description = "3D models for printing, as algebra on sets of points"
+readme = "readme.md"
 requires-python = ">=3.10"
+urls = {Repository = "https://github.com/B44ken/sabercad"}
 license-files = ["engine/manifold/lib/license-*.txt"]  # of what is inside libsaber
 
 [project.optional-dependencies]
