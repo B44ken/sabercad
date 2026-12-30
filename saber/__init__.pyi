@@ -279,7 +279,8 @@ def shrink(shape: Shape, by: float) -> Shape:
 
 def soften(shape: Shape | Zero, by: float = 1) -> Shape:
     """Rounds the outward corners of a flat, or every sharp outward edge of a solid, and bevels those on the bed.
-    The size stays. Where by doesn't fit it takes less. Without by it is 1 mm.
+    Flat sides stay where they are, edges move back: a size that ends in an edge, not a side, gets a little smaller.
+    Where by doesn't fit it takes less. Without by it is 1 mm.
     What must stay sharp is added or cut afterwards: soften(body, 2) - holes."""
     ...
 
