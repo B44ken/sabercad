@@ -8,15 +8,16 @@ from .font import font_file
 from .svg import SAME
 
 __all__ = ['Point', 'Grid', 'Ring', 'Line', 'Arc', 'Circle', 'Spline', 'Curve', 'Disc', 'Rectangle', 'Square', 'Polygon',
-           'RegularPolygon', 'Slot', 'Text', 'Sphere', 'Cube', 'RectangularPrism', 'Thread']
+           'RegularPolygon', 'Slot', 'Text', 'Sphere', 'Cylinder', 'Cube', 'RectangularPrism', 'Thread']
 
 
-def radius_of(name, radius, **more):
+def radius_of(name, radius, zero=False, **more):
     given = {key: value for key, value in dict(radius=radius, **more).items() if value is not None}
     if len(given) != 1:
         raise TypeError(f'{name} takes exactly one of radius, {", ".join(more)}, not {len(given)}')
     (key, value), = given.items()
-    return number(value, key, 0) / (1 if key in ('radius', 'r') else 2)
+    least = None if zero and number(value, key) == 0 else 0
+    return number(value, key, least) / (1 if key[0] == 'r' else 2)
 
 
 def whole(x, name, least=1):
@@ -192,6 +193,26 @@ def Text(text, size, *, bold=False):
 
 def Sphere(radius=None, *, r=None, diameter=None, d=None):
     return Shape('sphere', numbers=[radius_of('Sphere', radius, r=r, diameter=diameter, d=d)])
+
+
+def Cylinder(*by_place, h=None, r=None, d=None, r2=None, d2=None, radius=None, diameter=None, height=None):
+    if by_place:
+        raise TypeError('Cylinder takes them by name, as Cylinder(h=10, r=5): programs differ in what comes first')
+    if (h is None) == (height is None):
+        raise TypeError('Cylinder takes exactly one of h, height')
+    h = number(height if h is None else h, 'h')
+    if h < 0:
+        raise ValueError(f'h has to be more than 0, not {h:g}. To go down, move it: Cylinder(h={-h:g}, ...) * (0, 0, {h:g})')
+    h = number(h, 'h', 0)
+    r = radius_of('Cylinder', radius, True, r=r, diameter=diameter, d=d)
+    if r2 is not None and d2 is not None:
+        raise TypeError('Cylinder takes one of r2, d2, not both')
+    r2 = r if r2 is None and d2 is None else radius_of('Cylinder', None, True, r2=r2, d2=d2)
+    if r == 0 and r2 == 0:
+        raise ValueError('a Cylinder cannot be a point at both ends: r or r2 has to be more than 0')
+    if r != r2:
+        return Shape('cone', numbers=[r, r2, h])
+    return Disc(r=r) * Line(z=h)  # this way it is a column, which is fast to add and cut
 
 
 def Cube(size):
