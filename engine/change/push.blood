@@ -12,9 +12,9 @@ pub fn pushed_along(solid: Solid, way: V3) -> Solid needs { Kernel } {
         if across.dot(way) > 1e-9 * across.length() * way.length() { front.push(t) }
     }
     if front.len() == 0 { return solid }
-    let all: Vec<Solid> = [solid]
-    for group in apart_along(mesh.corners, front, way) { all.push(prisms(mesh.corners, group, way).solid()) }
-    without_crumbs(boolean(all, .Add))
+    let sweeps = [prisms(mesh.corners, group, way).solid() for group in apart_along(mesh.corners, front, way)]
+    // the sweeps first and the solid then: so manifold leaves fewer of the walls that two groups share in the result
+    without_crumbs(boolean([solid, boolean(sweeps, .Add)], .Add))
 }
 
 /// a triangle as seen along the way, and from how far to how far along it goes
