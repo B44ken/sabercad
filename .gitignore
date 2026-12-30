@@ -5,3 +5,4 @@ stl/
 .DS_Store
 *.egg-info/
 libsaber.*
+!tests/**/*.stl

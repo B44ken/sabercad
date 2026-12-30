@@ -45,4 +45,4 @@ dim("Bolt spacing", (0, -(r + 9), H/2 - bolts/2), (0, -(r + 9), H/2 + bolts/2))
 dim("Height", "z")
 dim("Width", "x")
 
-export(body, title="Bottle cage")
+export(body @ Scale(.14), title="Bottle cage")

@@ -1,0 +1,17 @@
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: only a shape, a matrix or one point can be turned, not [<a solid 2 x 2 x 2>, <a solid 2 x 2 x 2>, <a solid 2 x 2 x 2>, ...]
+TypeError: - and & take a shape on both sides, not [(1, 2), (3, 4)]
+TypeError: this has to be a shape, a point or a list of points, not [5, 5, 5, ...]
+TypeError: x has to be a number, not 'xxxxxxxxxxxxxxxxxxxxxxxxxxx...xxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+TypeError: only a shape, a matrix or one point can be turned, not [5, 5, 5, ...]

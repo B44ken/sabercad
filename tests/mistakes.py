@@ -1,0 +1,36 @@
+"""python3 tests/mistakes.py: shows that the comparison finds mistakes"""
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from surface import compare, read
+
+HERE = Path(__file__).resolve().parent
+PLATE = 'Square(20) * Line(z=4)'
+CUP = 'Disc(10) * Line(z=12) - Disc({}) * Line(z=12) * (0, 0, 2)'
+TWO = PLATE + ' + Cube(5) * (20, 0, {})'
+CASES = [
+    ('nothing changed', PLATE, PLATE),
+    ('a hole of 1 mm is missing', PLATE + ' - Disc(d=1) * Line(z=9) * (3, 4, -2)', PLATE),
+    ('a part is moved by 0.1', TWO.format(0), TWO.format(.1)),
+    ('a wall is 0.1 thinner', CUP.format(8), CUP.format(8.1)),
+    ('an inner cavity is left out', 'Cube(10) - Cube(4)', 'Cube(10)'),
+]
+
+
+def mesh(shape, folder):
+    code = f'from saber import *\nexport({shape}, file="a.stl")'
+    env = os.environ | {'PYTHONPATH': os.environ.get('PYTHONPATH') or str(HERE.parent)}
+    subprocess.run([sys.executable, '-B', '-c', code], cwd=folder, env=env, check=True, capture_output=True)
+    return read(Path(folder, 'a.stl'))
+
+
+bad = 0
+with tempfile.TemporaryDirectory() as folder:
+    for what, right, wrong in CASES:
+        found = compare(mesh(wrong, folder), mesh(right, folder))
+        bad += bool(found) == (what == 'nothing changed')
+        print(f'{what}: {", ".join(found) or "no difference"}')
+sys.exit(bool(bad))

@@ -10,14 +10,14 @@ def crossings(points, triangles, least=1e-3):
     order = np.argsort(sum(((where[:, axis] >> bit) & 1) << (3 * bit + axis) for axis in range(3) for bit in range(10)))
     corners, triangles = corners[order], triangles[order]  # neighbors in space are neighbors in the list
     low, high = corners.min(1), corners.max(1)
-    blocks = np.arange(0, len(corners), 32)
+    blocks = np.arange(0, len(corners), 16)
     block_low, block_high = np.minimum.reduceat(low, blocks), np.maximum.reduceat(high, blocks)
     found = []
     for i, start in enumerate(blocks):
         near = np.flatnonzero((block_low[i:] <= block_high[i]).all(1) & (block_high[i:] >= block_low[i]).all(1)) + i
-        others = (blocks[near][:, None] + np.arange(32)).ravel()
+        others = (blocks[near][:, None] + np.arange(16)).ravel()
         others = others[others < len(corners)]
-        own = np.arange(start, min(start + 32, len(corners)))
+        own = np.arange(start, min(start + 16, len(corners)))
         meet = (low[own][:, None] <= high[others]).all(2) & (high[own][:, None] >= low[others]).all(2)
         a, b = np.nonzero(meet)
         a, b = own[a], others[b]

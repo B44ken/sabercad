@@ -1,0 +1,17 @@
+ValueError: nothing solid to print: nothing has no volume. flat * Line(z=5) has
+ValueError: nothing solid to print: nothing has no volume. flat * Line(z=5) has
+ValueError: nothing solid to print: a flat has no volume. flat * Line(z=5) has
+ValueError: a flat is left over next to the solid. It has no volume, so it cannot be printed
+ValueError: nothing solid to print: nothing has no volume. flat * Line(z=5) has
+ValueError: nothing solid to print: nothing has no volume. flat * Line(z=5) has
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: 5 is not a shape: only shapes and points can be added
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: 5 is not a shape: only shapes and points can be added
+ValueError: nothing solid to print: a solid has no volume. flat * Line(z=5) has
+ValueError: a flat is left over next to the solid. It has no volume, so it cannot be printed
+ValueError: a curve is left over next to the solid. It has no volume, so it cannot be printed
+ValueError: points is left over next to the solid. It has no volume, so it cannot be printed
+ValueError: a flat is left over next to the solid. It has no volume, so it cannot be printed
+TypeError: export has no soften, only title and file. Rounding comes before: export(soften(part, 1))
+TypeError: submit is called export now
