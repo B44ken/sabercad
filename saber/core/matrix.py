@@ -77,15 +77,18 @@ class Matrix:
         return f'Matrix({[tuple(round(x, 4) for x in row) for row in self.rows]})'
 
 
+SHARE = 1e-9  # as in engine/core/fineness.blood
+
+
 def Facing(direction, up=None):
     direction = point(direction, 'direction', (3,))
     up = None if up is None else point(up, 'up', (3,))
     if not any(direction) or up is not None and not any(up):
         raise ValueError('(0, 0, 0) is no direction')
     z = tuple(x / hypot(*direction) for x in direction)
-    up = up or ((0, 0, 1) if hypot(z[0], z[1]) > 1e-9 else (0, 1, 0))
+    up = up or ((0, 0, 1) if hypot(z[0], z[1]) > SHARE else (0, 1, 0))
     y = tuple(a - dot(up, z) * b for a, b in zip(up, z))
-    if hypot(*y) < 1e-9 * hypot(*up):
+    if hypot(*y) < SHARE * hypot(*up):
         raise ValueError('up lies along direction, so it does not say which way is up')
     y = tuple(x / hypot(*y) for x in y)
     return Matrix([cross(y, z), y, z])
@@ -100,7 +103,7 @@ def Turn(x=0, y=0, z=0):
         turn[a][a] = turn[b][b] = cos(angle)
         turn[a][b], turn[b][a] = sin(angle), -sin(angle)
         out = out @ [tuple(row) for row in turn]
-    return Matrix([tuple(0.0 if abs(x) < 1e-15 else x for x in row) for row in out.rows])  # 90 degrees are exact
+    return Matrix([tuple(0.0 if abs(x) < SHARE else x for x in row) for row in out.rows])  # 90 degrees are exact
 
 
 def Mirror(x=False, y=False, z=False):

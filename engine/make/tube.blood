@@ -8,12 +8,12 @@ pub fn tube(line: Vec<V3>, ball: Ball, off: f64) -> Option<Mesh> {
     let curve = [p.plus(ball.center).at(back) for p in line]
     let last = curve.len() - 1
     let ways = [curve[i + 1].minus(curve[i]).unit() for i in 0..last]
-    let closed = curve[0].minus(curve[last]).length() < 1e-9
+    let closed = curve[0].minus(curve[last]).length() < SAME
     let along: Vec<V3> = []
     for i in 0..=last {
         let before = if i > 0 { ways[i - 1] } else if closed { ways[last - 1] } else { ways[0] }
         let after = if i < last { ways[i] } else if closed { ways[0] } else { ways[last - 1] }
-        if before.dot(after) < (std.f64.PI / 9.0).cos() { return .None }  // a turn of more than 20 degrees is a corner
+        if before.dot(after) < (std.f64.TAU / FEWEST.to_f64()).cos() - SHARE { return .None }  // a larger turn than in a circle is a corner
         along.push(before.plus(after).unit())
     }
     if comes_near_itself(curve, closed) { return .None }

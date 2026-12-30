@@ -5,7 +5,7 @@ namespace engine
 
 /// a number for a message, with four digits
 pub fn short_text(x: f64) -> str {
-    let digits = (3.0 - x.abs().max(1e-9).log10().floor()).clamp(0.0, 12.0).to_u64()
+    let digits = (3.0 - x.abs().max(TINY).log10().floor()).clamp(0.0, 12.0).to_u64()
     let out = std.text.fmt_f64_fixed(x, digits)
     let end = out.len()
     if digits > 0 {

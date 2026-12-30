@@ -1,7 +1,6 @@
 // cells that go through each other are taken apart, into a few closed solids
 namespace engine
 
-priv const DEEP: f64 = 1e-5  // mm. crossings that are less deep than this are noise
 priv const NONE: u64 = std.u64.MAX
 
 /// one of the solids to be
@@ -144,7 +143,7 @@ priv fn Cells.closed(c: Cells, walls: [u64], inside_out: bool) -> Solid needs { 
 priv fn flat_of(c: Cells, t: Triangle) -> Facet {
     let corners = [c.corners[t.a], c.corners[t.b], c.corners[t.c]]
     let across = corners[1].minus(corners[0]).cross(corners[2].minus(corners[0]))
-    let normal = across.times(1.0 / across.length().max(1e-300))
+    let normal = across.times(1.0 / across.length().max(TINY))
     Facet { corners, normal, far: normal.dot(corners[0]), box: empty_box().with(corners[0]).with(corners[1]).with(corners[2]) }
 }
 priv fn cross(one: Facet, two: Facet) -> bool { goes_through(one, two) || goes_through(two, one) }
@@ -159,13 +158,13 @@ priv fn goes_through(one: Facet, two: Facet) -> bool {
     let above = [two.normal.dot(p) - two.far for p in one.corners]
     for k in 0..3 {
         let (from, to) = (above[k], above[(k + 1) % 3])
-        if from * to >= 0.0 || from.abs().min(to.abs()) <= DEEP { continue }
+        if from * to >= 0.0 || from.abs().min(to.abs()) <= SAME { continue }
         let (p, q) = (one.corners[k], one.corners[(k + 1) % 3])
         let place = p.plus(q.minus(p).times(from / (from - to)))
         let inside = true
         for j in 0..3 {
             let inward = two.normal.cross(two.corners[(j + 1) % 3].minus(two.corners[j]))
-            if place.minus(two.corners[j]).dot(inward) <= -DEEP / 10.0 * inward.length() { inside = false }
+            if place.minus(two.corners[j]).dot(inward) <= -SAME * inward.length() { inside = false }
         }
         if inside { return true }
     }

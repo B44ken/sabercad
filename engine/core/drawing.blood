@@ -40,14 +40,14 @@ pub fn Graph.drawn(g: Graph, id: u64, larger: f64) -> view Shape {
     g.nodes[id].drawn[at].shape
 }
 /// for how much larger a shape is drawn when what it is part of gets this much larger
-pub fn Graph.fine(g: Graph, id: u64, larger: f64) -> f64 { if g.nodes[id].round && larger > 1.001 { larger } else { 1.0 } }
+pub fn Graph.fine(g: Graph, id: u64, larger: f64) -> f64 { if g.nodes[id].round && larger > 1.0 + SHARE { larger } else { 1.0 } }
 
 /// how much larger it can get before one of the circles in it needs more sides
 priv fn Graph.fine_up_to(g: Graph, id: u64, larger: f64) -> f64 {
     let node = g.nodes[id]
     let out = match node.make {
-        .Disc { radius } | .Sphere { radius } | .Thread { radius, .. } => fine_up_to(radius, ROUND / larger)
-        .Arc(arc) => fine_up_to(arc.x.length(), ROUND / larger)
+        .Disc { radius } | .Sphere { radius } | .Thread { radius, .. } => fine_up_to(radius, g.off, larger)
+        .Arc(arc) => fine_up_to(arc.x.length(), g.off, larger)
         .Times { a, b } => if (g.nodes[a].kind.curves || g.nodes[b].kind.curves) && (g.nodes[a].kind.solid || g.nodes[b].kind.solid) { larger } else { std.f64.INFINITY }
         .Given | .Add { .. } | .Cut { .. } | .Placed { .. } | .Hull(_) => std.f64.INFINITY
         _ => larger
@@ -63,7 +63,7 @@ pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape needs { Ker
     match make {
         .Disc { radius } => flat_shape(circle(radius, sides(radius, off))),
         .Sphere { radius } => Shape {
-            solid: .Some(sphere(radius, 4 * (0.4 * sides(radius, off).to_f64()).ceil().to_u64()))  // its triangles lie deeper than the sides of a circle
+            solid: .Some(sphere(radius, 4 * (0.4 * sides(radius, off).to_f64()).ceil().to_u64()))  // lies up to 8/3 as deep as a circle: 1.6 ~ sqrt(8/3) more sides
             ball: .Some(Ball { matrix: identity().scaled(radius), center: V3 {} })
         },
         .Thread { radius, pitch, length } => Shape { solid: .Some(thread(radius, pitch, length, off)?.solid()) },

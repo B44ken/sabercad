@@ -36,9 +36,9 @@ pub struct Node {
     pub key: Vec<u64> = []  // under which it is known, if it is
 }
 
-/// nodes: the first is the empty shape. free: places of nodes that are gone. answer: what the last call has to say.
-/// known: simple shapes by what makes them, so that 400 equal holes are one
-pub struct Graph { pub nodes: Vec<Node>, pub free: Vec<u64> = [], pub answer: Vec<u8> = [], pub known: Map<Vec<u64>, u64> = Map.new() }
+/// off: mm that a curve may be off. nodes: the first is the empty shape. free: places of nodes that are gone. answer: what
+/// the last call has to say. known: simple shapes by what makes them, so that 400 equal holes are one
+pub struct Graph { pub off: f64 = ROUND, pub nodes: Vec<Node>, pub free: Vec<u64> = [], pub answer: Vec<u8> = [], pub known: Map<Vec<u64>, u64> = Map.new() }
 
 pub fn Make.args(make: Make) -> Vec<u64> {
     match make {
