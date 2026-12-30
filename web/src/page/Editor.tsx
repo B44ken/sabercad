@@ -1,7 +1,7 @@
 // a code editor for b44ui: a real textarea with clear text, over <Code>, over the marks.
 // All of them lie in one cell of a grid that is as large as the text, and what is around it scrolls. So nothing has to be kept in step
 import { Code, D, type Props } from 'b44ui'
-import { type CSSProperties, type KeyboardEvent, memo, type PointerEvent, useLayoutEffect, useRef } from 'react'
+import { type CSSProperties, type KeyboardEvent, memo, useLayoutEffect, useRef } from 'react'
 
 export interface Mark { from: number; to: number; tone?: 'accent' | 'bad' }
 
@@ -21,16 +21,14 @@ const looks: Record<string, CSSProperties> = {
   accent: { background: 'color-mix(in srgb, var(--accent) 32%, transparent)' },
   bad: { textDecoration: 'underline wavy var(--bad) 1px', textUnderlineOffset: 3 },
 }
-const INDENT = 4, MOVES = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']
+const INDENT = 4
 
-/** state: a text that comes from outside can be undone too. clickAt, hoverAt: the letter under the mouse, if there is one.
- *  cursorAt: where the cursor went with the keyboard. All other props go to the box that scrolls */
-export function Editor({ state: [text, setText], lang, marks = [], label, clickAt, hoverAt, cursorAt, ...props }: Props & {
+/** state: a text that comes from outside can be undone too. All other props go to the box that scrolls */
+export function Editor({ state: [text, setText], lang, marks = [], label, ...props }: Props & {
   state: [string, (text: string) => void], lang?: string, marks?: Mark[], label?: string
-  clickAt?: (at: number) => void, hoverAt?: (at: number | undefined) => void, cursorAt?: (at: number) => void
 }) {
-  const box = useRef<HTMLDivElement>(null), area = useRef<HTMLTextAreaElement>(null), plain = useRef<HTMLPreElement>(null)
-  const mine = useRef(false), over = useRef<number>(undefined), leave = useRef(false)
+  const box = useRef<HTMLDivElement>(null), area = useRef<HTMLTextAreaElement>(null)
+  const mine = useRef(false), leave = useRef(false)
   const last = useRef({ from: -1, time: 0 })  // the last change from outside
 
   // the browser's own undo only knows what looks like typing
@@ -57,24 +55,6 @@ export function Editor({ state: [text, setText], lang, marks = [], label, clickA
     mine.current = false
     box.current!.scrollTo(scrollLeft, scrollTop)
   }, [text])
-
-  /** the letter at a place on the screen */
-  function letter(x: number, y: number) {
-    const node = plain.current!.firstChild as Text, range = document.createRange()
-    const row = Math.floor((y - plain.current!.getBoundingClientRect().top - PAD) / LINE), lines = text.split('\n')
-    if (row < 0 || row >= lines.length) return
-    const begin = lines.slice(0, row).reduce((sum, one) => sum + one.length + 1, 0)
-    const right = (i: number) => { range.setStart(node, begin); range.setEnd(node, begin + i); return range.getBoundingClientRect().right }
-    let low = 0, high = lines[row].length
-    if (!high || x < plain.current!.getBoundingClientRect().left + PAD || x >= right(high)) return
-    while (low < high) { const mid = (low + high) >> 1; if (right(mid + 1) > x) high = mid; else low = mid + 1 }
-    return begin + low
-  }
-  function hover(event: PointerEvent) {
-    if (!hoverAt || event.pointerType !== 'mouse') return
-    const at = event.type === 'pointerleave' || event.buttons ? undefined : letter(event.clientX, event.clientY)
-    if (at !== over.current) hoverAt(over.current = at)
-  }
 
   function keys(event: KeyboardEvent<HTMLTextAreaElement>) {
     const at = event.currentTarget, { value, selectionStart: from, selectionEnd: to } = at
@@ -110,17 +90,12 @@ export function Editor({ state: [text, setText], lang, marks = [], label, clickA
       {marks.map(({ from, to, tone = 'plain' }, i) => <pre key={i} aria-hidden style={{ ...layer, color: 'transparent' }}>
         {text.slice(0, from)}<span data-tone={tone} style={{ borderRadius: 3, boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone', ...looks[tone] }}>{text.slice(from, to)}</span>
       </pre>)}
-      <pre ref={plain} aria-hidden style={{ ...layer, visibility: 'hidden' }}>{`${text}\n`}</pre>
+      <pre aria-hidden style={{ ...layer, visibility: 'hidden' }}>{`${text}\n`}</pre>
       <Colored lang={lang ?? 'text'} background="none" aria-hidden style={fill}>{text}</Colored>
       <textarea ref={area} className="b44-code" aria-label={label} wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
         style={{ ...layer, position: 'relative', width: '100%', height: '100%', minWidth: 0, resize: 'none', outline: 'none', overflow: 'hidden', background: 'none', color: 'transparent', WebkitTextFillColor: 'transparent', caretColor: 'var(--ink)', borderRadius: 0 }}
         onInput={event => { if (!mine.current) { last.current.from = -1; setText(event.currentTarget.value) } }}
-        onKeyDown={keys} onPointerMove={hover} onPointerLeave={hover}
-        onKeyUp={event => { const { selectionStart, selectionEnd } = event.currentTarget; if (MOVES.includes(event.key) && selectionStart === selectionEnd) cursorAt?.(selectionStart) }}
-        onClick={event => {
-          const { selectionStart, selectionEnd } = event.currentTarget, at = letter(event.clientX, event.clientY)
-          if (at !== undefined && selectionStart === selectionEnd) clickAt?.(at)
-        }} />
+        onKeyDown={keys} />
     </div>
   </D>
 }

@@ -30,15 +30,6 @@ const does = {
   stop: () => { runs++; stop() },
   save: download, param: setParam,
   type: (text: string) => { write(text); soon() },
-  clickAt: (at: number) => {
-    const step = spots.at(at)
-    if (step !== undefined) calm.matches ? (pause(), go(step + 1)) : play(step, step + 1)
-  },
-  hoverAt: (at: number | undefined) => { if (spots.hover(at)) show({ marks: spots.marks }) },
-  cursorAt: (at: number) => {
-    const step = spots.at(at, false)
-    if (step !== undefined) { pause(); go(step + 1) }
-  },
 }
 const parts = { stage, slider: (at: HTMLInputElement | null) => { slider = at; if (at) at.value = `${time}` } }
 /** changes what the controls show, at once */
@@ -49,7 +40,7 @@ function show(changes: Partial<Shown>) {
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 const spots = new Spots()
-let time = 0, until = 0, last = 0, drawing = 0
+let time = 0, until = 0, last = 0, rest = 0, drawing = 0
 show({})
 narrow.addEventListener('change', () => show({ narrow: narrow.matches }))
 
@@ -64,7 +55,7 @@ const runner = new Runner(text => {
 // ---------- running the script
 
 let steps: Step[] = [], scenes: Scenes | undefined, ran: Ran | undefined, shapes: Shapes | undefined, dims: Size[] = []
-let timer: ReturnType<typeof setTimeout>, runs = 0, running = 0
+let timer: ReturnType<typeof setTimeout>, runs = 0, running = 0, played = ''  // the script that the steps are from
 
 function soon(wait = 350) {
   clearTimeout(timer)
@@ -111,6 +102,7 @@ async function run() {
   if (error && steps.length) return
 
   const old = steps.length ? spots.all[current()].chip.from : undefined, atEnd = time >= steps.length, part = time - current()
+  played = source
   ran = now.ran
   shapes = now.shapes
   steps = stepsOf(ran.notes, places)
@@ -197,11 +189,13 @@ function go(to: number) {
   if (slider) slider.value = `${time}`
   draw()
 }
+const REST = 400  // ms between two steps
 /** how long a step takes, in ms */
 const long_ = (step: Step) => Math.min(5200, 1500 + 90 * (step.times.length - 1)) * (step.name === 'export' ? 0.5 : 1)
 
 function play(from: number, to: number) {
   until = to
+  rest = 0
   go(from)
   if (shown.playing) return
   show({ playing: true })
@@ -212,7 +206,10 @@ function pause() { if (shown.playing) show({ playing: false }) }
 function tick(now: number) {
   if (!shown.playing) return
   const step = steps[Math.min(steps.length - 1, Math.floor(time))]
-  if (!drawing && scenes && step) go(Math.min(until, Math.min(Math.floor(time) + 1, time + Math.min(50, now - last) / long_(step))))
+  if (now >= rest && !drawing && scenes && step) {
+    go(Math.min(until, Math.min(Math.floor(time) + 1, time + Math.min(50, now - last) / long_(step))))
+    if (Number.isInteger(time)) rest = now + REST
+  }
   last = now
   if (steps.length && time >= until) return pause()
   requestAnimationFrame(tick)
@@ -262,11 +259,21 @@ async function download() {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
-document.addEventListener('keydown', event => {
-  if ((event.target as Element).closest('textarea, input') || event.metaKey || event.ctrlKey || event.altKey) return
-  const step = { ArrowLeft: Math.ceil(time) - 1, ArrowRight: Math.floor(time) + 1 }[event.key]
-  if (step !== undefined) { pause(); go(Math.min(steps.length, Math.max(0, step))) }
-  else if (event.key === ' ' && [document.body, canvas].includes(event.target as HTMLElement)) { if (steps.length && !shown.dead) does.play() }
+document.addEventListener('keydown', async event => {
+  const at = event.target as HTMLElement, command = event.metaKey || event.ctrlKey, writes = at.matches('textarea, input') && at !== slider
+  if (event.altKey || event.shiftKey) return
+  if (event.key === 'Enter' && command) {
+    event.preventDefault()
+    at.blur()
+    if (shown.text !== played && !await run()) return  // what was typed just now
+    if (steps.length && !shown.dead && !(shown.playing && at.tagName === 'TEXTAREA')) does.play()
+    return
+  }
+  const to = { ArrowLeft: command ? 0 : Math.ceil(time) - 1, ArrowRight: command ? steps.length : Math.floor(time) + 1 }[event.key]
+  if (event.key === 'Escape' && at.tagName !== 'TEXTAREA') document.querySelector<HTMLElement>('.editor textarea')!.focus()
+  else if (writes) return
+  else if (to !== undefined) { pause(); go(Math.min(steps.length, Math.max(0, to))) }
+  else if (event.key === ' ' && !command && [document.body, canvas].includes(at)) { if (steps.length && !shown.dead) does.play() }
   else return
   event.preventDefault()
 })

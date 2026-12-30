@@ -27,9 +27,6 @@ export interface Shown {
 }
 interface Does {
   type(text: string): void
-  clickAt(at: number): void
-  hoverAt(at: number | undefined): void
-  cursorAt(at: number): void
   open(example: string): void
   play(): void
   slide(to: number): void
@@ -44,8 +41,7 @@ export function Page({ shown, does, parts }: { shown: Shown; does: Does; parts: 
   const { narrow, said, params, steps, dead, waiting, failed } = shown
   const script = <Card key="script" p={0} gap={0} grow={narrow} minWd={0} overflow="hidden">
     <D row p={8}><Segmented as="nav" aria-label="Examples" state={[shown.example, does.open]} options={shown.examples} /></D>
-    <Editor className="editor" grow borderRadius={0} label="the script" lang="python" state={[shown.text, does.type]} marks={shown.marks}
-      clickAt={does.clickAt} hoverAt={does.hoverAt} cursorAt={does.cursorAt} />
+    <Editor className="editor" grow borderRadius={0} label="the script" lang="python" state={[shown.text, does.type]} marks={shown.marks} />
     {shown.mistake && <D p={8}><Alert className="mistake">{shown.mistake}</Alert></D>}
     {params.length > 0 && <Grid className="params" cols={2} p="12px 16px" borderRadius={0} borderTop="1px solid var(--line)">
       {params.map(param => <Slider key={param.place} {...param} change={value => does.param(param.place, value)} />)}
@@ -59,7 +55,7 @@ export function Page({ shown, does, parts }: { shown: Shown; does: Does; parts: 
       {failed && <Alert>{failed}</Alert>}
     </D>
     <D className="controls" row align="mid" gap={12} p="8px 16px">
-      <Btn minWd={72} click={does.play} disabled={!steps || dead}>{shown.playing ? 'Pause' : 'Play'}</Btn>
+      <Btn minWd={72} title="Ctrl+Enter" click={does.play} disabled={!steps || dead}>{shown.playing ? 'Pause' : 'Play'}</Btn>
       <input ref={parts.slider} type="range" min={0} max={steps || 1} step={0.01} defaultValue={0} disabled={!steps || dead} aria-label="position in the steps"
         onInput={event => does.slide(Number(event.currentTarget.value))} />
     </D>
