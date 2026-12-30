@@ -86,7 +86,8 @@ pub fn Net.expected(net: Net) -> f64 {
     for edge in net.edges {
         let half = net.sides[edge.side].turn.min(2.8) / 2.0
         let size = net.radii[edge.ends.0].max(net.radii[edge.ends.1])
-        let area = if edge.bed { half.sin() * half.sin() * half.tan() } else { half.tan() - half }
+        let count = if edge.bed { 1.0 } else { net.pieces.to_f64() }  // flat pieces take away more than a true arc
+        let area = half.tan() - count / 2.0 * (2.0 * half / count).sin()
         sum += size * size * area * (edge.high - edge.low)
     }
     sum

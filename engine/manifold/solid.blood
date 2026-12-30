@@ -22,11 +22,15 @@ pub fn revolved(outline: Outline, sides: u64, angle: f64) -> Solid needs { Kerne
     Pool.solid(out)
 }
 
+priv const PRECISE: f64 = 1.2e-7  // of its size, as manifold's own cubes and hulls
+
+/// corners of outlines lie on a grid, others don't, so the same corner can be there twice, a hair apart. manifold makes one of
+/// them if it knows how far numbers can be trusted. for a mesh of 64 bits it would take them for exact
 pub fn Mesh.solid(m: Mesh) -> Solid needs { Kernel } {
     let mesh = C.mesh_new(m.corners, m.corners.len(), 3, m.triangles, m.triangles.len())
     let out = C.solid_of(mesh)
     C.mesh_delete(mesh)
-    Pool.solid(out)
+    Pool.solid(C.with_precision(Pool.solid(out), PRECISE))
 }
 pub fn Solid.mesh(a: Solid) -> Mesh needs { Kernel } {
     let mesh = C.mesh_of(a)

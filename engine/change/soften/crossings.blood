@@ -18,8 +18,8 @@ pub fn crossings(corners: Vec<V3>, triangles: Vec<Triangle>) -> Vec<V3> {
         let size = space.high.minus(space.low)
         let way: V3 = if size.x == size.largest() { v3(1.0, 0.0, 0.0) } else if size.y == size.largest() { v3(0.0, 1.0, 0.0) } else { v3(0.0, 0.0, 1.0) }
         let middle = space.low.plus(space.high).dot(way) / 2.0
-        let first = [one for one in some if one.0.low.dot(way) <= middle]
-        let second = [one for one in some if one.0.high.dot(way) >= middle]
+        let first = [one for one in some if one.0.low.dot(way).min(one.0.high.dot(way)) <= middle]
+        let second = [one for one in some if one.0.low.dot(way).max(one.0.high.dot(way)) >= middle]
         if some.len() <= 16 || size.largest() < 0.01 || first.len() + second.len() > some.len() * 3 / 2 {
             all_with_all(corners, some, mut out)
             continue
