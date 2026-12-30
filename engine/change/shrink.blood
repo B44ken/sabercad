@@ -11,6 +11,6 @@ pub fn shrunk(shape: Shape, by: f64, off: f64) -> Shape needs { Kernel } fails {
     }
     let area: f64 = 0.0
     for flat in out.flats { area += flat.outline.area() }
-    if out.solid.is_none() && area < 1e-9 { fail Bad { text: "nothing is left: the shape is nowhere thicker than ${short_text(2.0 * by)}" } }
+    if out.solid.is_none() && area < SAME * SAME { fail Bad { text: "nothing is left: the shape is nowhere thicker than ${short_text(2.0 * by)}" } }
     out
 }

@@ -2,6 +2,7 @@
 from ..core.matrix import brief
 from ..core.shape import Shape
 
+SAME = 1e-6  # as in engine/core/fineness.blood
 TAKES = dict(M=2, L=2, H=1, V=1, C=6, S=4, Q=4, T=2, A=7, Z=0)  # numbers after each command
 
 
@@ -79,7 +80,7 @@ def SVGPath(d):
     ends = set()
     for at, closed, points in parts:
         if len(set(points)) > 1:  # SVG draws nothing for one point
-            ends.add(closed or all(abs(a - b) < 1e-6 for a, b in zip(points[0], points[-1])))
+            ends.add(closed or all(abs(a - b) < SAME for a, b in zip(points[0], points[-1])))
         if len(ends) > 1:
             raise wrong('some parts are closed and some are not (Z closes one)', d, at)
     if not ends:

@@ -17,7 +17,7 @@ pub fn product(a: Shape, b: Shape, off: f64) -> Shape needs { Kernel } {
         }
     }
     for one in a.flats { for two in b.flats {
-        if one.plane.rows.z.dot(two.plane.rows.z).abs() > 1.0 - 1e-9 {
+        if one.plane.rows.z.dot(two.plane.rows.z).abs() > 1.0 - SHARE {
             let seen = one.plane.view(Flat { outline: two.outline, plane: Plane { rows: two.plane.rows, origin: one.plane.origin } })
             let others = seen.convex_pieces()
             let hulls: Vec<Outline> = []
@@ -49,7 +49,7 @@ priv fn Parts.of_unlike(mut out: Parts, one: Shape, two: Shape, off: f64) needs 
         for line in one.lines() {
             let start = flat.placed(shift(line.from))
             let way = line.to.minus(line.from)
-            if way.dot(flat.plane.rows.z).abs() > 1e-9 * way.length() { out.columns.push(start.column(way)) } else { out.flats.push(start.slid(way)) }
+            if way.dot(flat.plane.rows.z).abs() > SHARE * way.length() { out.columns.push(start.column(way)) } else { out.flats.push(start.slid(way)) }
         }
     }
     let .Some(solid) = two.solid else { return }
@@ -89,7 +89,7 @@ priv fn Line.longer(a: Line, b: Line) -> Line {
 priv fn parallelogram(one: Line, two: Line) -> Option<Flat> needs { Kernel } {
     let (a, b) = (one.to.minus(one.from), two.to.minus(two.from))
     let out = a.cross(b)
-    if out.length() < 1e-9 * a.length() * b.length() { return .None }
+    if out.length() < SHARE * a.length() * b.length() { return .None }
     let plane = Plane { rows: frame(out), origin: one.from.plus(two.from) }
     let corners = [plane.seen(p) for p in [V3 {}, a, a.plus(b), b]]
     .Some(Flat { outline: hull_outline(corners), plane })
@@ -109,11 +109,14 @@ priv fn lies_in_one(line: Line, flats: Vec<Flat>) -> bool needs { Kernel } {
     for flat in flats {
         let (from, to) = (line.from.minus(flat.plane.origin), line.to.minus(flat.plane.origin))
         let out = flat.plane.rows.z
-        if from.dot(out).abs().max(to.dot(out).abs()) > 1e-6 { continue }
+        if from.dot(out).abs().max(to.dot(out).abs()) > SAME { continue }
         let (a, b) = (flat.plane.seen(from), flat.plane.seen(to))
-        let beside = v2(a.y - b.y, b.x - a.x).times(1e-4 / b.minus(a).length())
+        // a line on the border of the flat has half of the strip inside. a hair less is allowed, and so wide a strip has that
+        // when the line lies SAME outside
+        let hair = 0.01
+        let beside = v2(a.y - b.y, b.x - a.x).times(SAME / (2.0 * hair) / b.minus(a).length())
         let strip = hull_outline([a.plus(beside), a.minus(beside), b.plus(beside), b.minus(beside)])
-        if boolean_flat([strip, flat.outline], .Common).area() > 0.49 * strip.area() { return true }
+        if boolean_flat([strip, flat.outline], .Common).area() > (0.5 - hair) * strip.area() { return true }
     }
     false
 }
@@ -122,7 +125,7 @@ priv fn lies_in_one(line: Line, flats: Vec<Flat>) -> bool needs { Kernel } {
 pub fn times_pieces(solid: Solid, pieces: Vec<Vec<V3>>) -> Vec<Solid> needs { Kernel } {
     let out: Vec<Solid> = []
     let bodies = solid.pieces()
-    let convex = [body.convex_hull().volume() - body.volume() < 1e-6 * body.volume() for body in bodies]
+    let convex = [body.convex_hull().volume() - body.volume() < SHARE * body.volume() for body in bodies]
     if convex.contains(false) && pieces.all({ piece => piece.len() == 2 }) {  // lines, and dents
         return [pushed_along(solid.placed(shift(piece[0])), piece[1].minus(piece[0])) for piece in pieces]
     }
@@ -150,7 +153,7 @@ pub fn Outline.convex_pieces(a: Outline) -> Vec<Vec<V2>> needs { Kernel } {
     let out: Vec<Vec<V2>> = []
     for part in a.pieces() {
         let rings = part.neat_rings()
-        if part.convex_hull().area() - part.area() < 1e-9 * part.area().max(1.0) {
+        if part.convex_hull().area() - part.area() < SHARE * part.area().max(1.0) {
             for ring in rings { out.push(ring.clone()) }
         } else {
             let corners = all_of(rings)

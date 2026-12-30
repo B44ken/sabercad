@@ -60,7 +60,7 @@ priv fn Cells.upright(mut c: Cells, a: u64, b: u64, over_b: u64, over_a: u64) {
 priv fn Cells.arc(mut c: Cells, mut arcs: Map<(u64, u64), Vec<u64>>, p: Pushed, base: u64, corner: u64, from: u64, to: u64, bend: f64, by: f64, count: u64) -> Vec<u64> {
     if arcs.lookup((from, to)) is .Some(known) { return known }
     if from == to { return [base + from] }
-    let pieces = std.num.max((bend * count.to_f64() / std.f64.TAU - 1e-6).ceil(), 1.0).to_u64()
+    let pieces = std.num.max((bend * count.to_f64() / std.f64.TAU - SHARE).ceil(), 1.0).to_u64()
     let out: Vec<u64> = [base + from]
     for i in 1..pieces {
         let t = bend * i.to_f64() / pieces.to_f64()

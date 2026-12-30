@@ -32,7 +32,7 @@ pub fn Flat.pushed(f: Flat, way: V3) -> Solid needs { Kernel } {
     if way.dot(f.plane.rows.z) < 0.0 { for t in mut triangles { t = Triangle { a: t.a, b: t.c, c: t.b } } }
     Mesh { corners, triangles }.solid()
 }
-priv fn Column.is_straight(c: Column) -> bool { c.way.cross(c.flat.plane.rows.z).length() < 1e-12 * c.way.length() }
+priv fn Column.is_straight(c: Column) -> bool { c.way.cross(c.flat.plane.rows.z).length() < SHARE * c.way.length() }
 pub fn Column.placed(c: Column, by: Placing) -> Option<Column> needs { Kernel } {
     let out = Column { flat: c.flat.placed(by), way: c.way.at(by.turn) }
     if out.is_straight() { .Some(out) } else { .None }
@@ -42,11 +42,11 @@ pub fn Column.placed(c: Column, by: Placing) -> Option<Column> needs { Kernel } 
 priv fn Column.fits(a: Column, b: Column, how: How) -> bool {
     let height = a.way.length()
     let out = a.way.times(1.0 / height)
-    if b.way.cross(out).length() > 1e-9 * b.way.length() { return false }
+    if b.way.cross(out).length() > SHARE * b.way.length() { return false }
     let start = b.flat.plane.origin.minus(a.flat.plane.origin).dot(out)
     let end = start + b.way.dot(out)
     let (low, high) = (start.min(end), start.max(end))
-    if how == .Add { low.abs() < 1e-7 && (high - height).abs() < 1e-7 } else { low < 1e-7 && high > height - 1e-7 }
+    if how == .Add { low.abs() < SAME && (high - height).abs() < SAME } else { low < SAME && high > height - SAME }
 }
 
 /// the solids of all these shapes. first in the plane what can be, then the rest
