@@ -9,28 +9,38 @@ import { View } from '../view/view'
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { Editor, type Mistake } from './editor'
 import { Page, type Param, type Shown } from './page'
 import { EXAMPLES, first, keep } from './script'
+import { type Mistake, Spots } from './spots'
 
 const make = <T extends keyof HTMLElementTagNameMap>(tag: T, className: string) => Object.assign(document.createElement(tag), { className })
 const canvas = Object.assign(make('canvas', ''), { tabIndex: 0, role: 'img', ariaLabel: 'the model', ondblclick: () => fit(false) })
 const sizes = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
 sizes.setAttribute('class', 'sizes')
-const stage = make('div', 'stage'), script = make('div', 'editor')
+const stage = make('div', 'stage')
 stage.append(canvas, sizes)
 let slider: HTMLInputElement | null = null
 
 const root = createRoot(document.querySelector('#page')!), narrow = matchMedia('(max-width: 760px)')
-let shown: Shown = { examples: Object.keys(EXAMPLES), said: '', params: [], steps: 0, playing: false, dead: false, size: '', canSave: false, waiting: false, failed: '', narrow: narrow.matches }
+let shown: Shown = { text: '', marks: [], examples: Object.keys(EXAMPLES), said: '', params: [], steps: 0, playing: false, dead: false, size: '', canSave: false, waiting: false, failed: '', narrow: narrow.matches }
 const does = {
   open: (name: string) => { open(EXAMPLES[name]) },
   play: () => shown.playing ? pause() : play(time >= steps.length ? 0 : time, steps.length),
   slide: (to: number) => { pause(); go(to) },
   stop: () => { runs++; stop() },
   save: download, param: setParam,
+  type: (text: string) => { write(text); soon() },
+  clickAt: (at: number) => {
+    const step = spots.at(at)
+    if (step !== undefined) calm.matches ? (pause(), go(step + 1)) : play(step, step + 1)
+  },
+  hoverAt: (at: number | undefined) => { if (spots.hover(at)) show({ marks: spots.marks }) },
+  cursorAt: (at: number) => {
+    const step = spots.at(at, false)
+    if (step !== undefined) { pause(); go(step + 1) }
+  },
 }
-const parts = { editor: script, stage, slider: (at: HTMLInputElement | null) => { slider = at; if (at) at.value = `${time}` } }
+const parts = { stage, slider: (at: HTMLInputElement | null) => { slider = at; if (at) at.value = `${time}` } }
 /** changes what the controls show, at once */
 function show(changes: Partial<Shown>) {
   shown = { ...shown, ...changes }
@@ -38,12 +48,12 @@ function show(changes: Partial<Shown>) {
 }
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
+const spots = new Spots()
 let time = 0, until = 0, last = 0, drawing = 0
 show({})
 narrow.addEventListener('change', () => show({ narrow: narrow.matches }))
 
 const view = new View(canvas)
-const editor = new Editor(script, () => soon(), (step, clicked) => clicked && !calm.matches ? play(step, step + 1) : (pause(), go(step + 1)))
 let said = '', saying = 0
 const runner = new Runner(text => {
   if (/\.stl: size /.test(text)) return
@@ -61,10 +71,17 @@ function soon(wait = 350) {
   timer = setTimeout(run, wait)
 }
 
+/** another text, with the marks where they belong in it */
+function write(text: string) {
+  spots.move(shown.text, text)
+  show({ text, marks: spots.marks })
+}
+
 async function open(text: string) {
   pause()
-  editor.text = text
-  steps = []
+  steps = spots.all = []
+  spots.mistake = undefined
+  write(text)
   if (!await run()) return
   await fit(true)
   calm.matches ? go(steps.length) : play(0, steps.length)
@@ -73,7 +90,7 @@ async function open(text: string) {
 /** true if there is something new to see */
 async function run() {
   clearTimeout(timer)
-  const source = editor.text, { code, places } = translate(source), id = ++runs
+  const source = shown.text, { code, places } = translate(source), id = ++runs
   if (running && performance.now() - running > 700) stop()  // what still runs is for an older script
   running ||= performance.now()
   const waiting = setTimeout(() => { if (id === runs) show({ waiting: true }) }, 1500)
@@ -90,9 +107,10 @@ async function run() {
   const { error, left } = now.ran, mistake = error ? mistakeOf(error, places, source) : undefined
   if (left === 'nothing') forget()
   // after a mistake the last model stays, and all of its steps too
-  if (error && steps.length) return editor.complain(mistake)
+  complain(mistake)
+  if (error && steps.length) return
 
-  const old = steps.length ? editor.placeOf(current()) : undefined, atEnd = time >= steps.length, part = time - current()
+  const old = steps.length ? spots.all[current()].chip.from : undefined, atEnd = time >= steps.length, part = time - current()
   ran = now.ran
   shapes = now.shapes
   steps = stepsOf(ran.notes, places)
@@ -103,7 +121,8 @@ async function run() {
     steps: steps.length, dead: false, canSave: !!ran.shape, params: paramsOf(ran, places),
     size: ran.size ? `${ran.size.slice(0, 3).map(x => x.toFixed(1)).join(' × ')} mm, ${(ran.size[3] / 1000).toFixed(1)} cm³` : '',
   })
-  editor.show(steps.map((step, i) => ({ chip: step.chip, whole: step.place, step: i })), mistake)
+  spots.all = steps.map(({ chip, place }) => ({ chip, whole: place }))
+  show({ marks: spots.marks })
   if (old) {
     pause()
     go(atEnd ? steps.length : nearest(old) + part)
@@ -132,6 +151,15 @@ function stop() {
   show({ waiting: false })
 }
 
+function complain(mistake?: Mistake) {
+  spots.mistake = undefined
+  if (mistake) {
+    const lines = shown.text.split('\n'), line = lines[mistake.line - 1] ?? '', from = lines.slice(0, mistake.line - 1).join('\n').length + +(mistake.line > 1)
+    spots.mistake = mistake.at ?? { from: from + line.length - line.trimStart().length, to: from + line.trimEnd().length }
+  }
+  show({ marks: spots.marks, mistake: mistake && `line ${mistake.line}: ${mistake.text}` })
+}
+
 function mistakeOf({ kind, text, trace, place }: NonNullable<Ran['error']>, places: Place[], source: string): Mistake {
   const line = Number([...trace.matchAll(/"model\.py", line (\d+)/g)].at(-1)?.[1] ?? 1)
   const at = place === null ? undefined : places[place]
@@ -152,9 +180,9 @@ function paramsOf({ params }: Ran, places: Place[]): Param[] {
   })
 }
 function setParam(place: number, value: string) {
-  const at = valueAt(translate(editor.text).places[place])  // other sliders may have moved it
+  const at = valueAt(translate(shown.text).places[place])  // other sliders may have moved it
   if (!at) return
-  editor.replace({ from: at.from, to: at.to }, value)
+  write(shown.text.slice(0, at.from) + value + shown.text.slice(at.to))
   soon(60)
 }
 
@@ -189,6 +217,12 @@ function tick(now: number) {
   requestAnimationFrame(tick)
 }
 
+/** what stands in the script for a step, for those who can't see it */
+function wordsOf(step: number) {
+  const { from, to } = spots.all[step].whole
+  return shown.text.slice(from, Math.min(to, from + 80))
+}
+
 async function draw() {
   const own = scenes, id = ++drawing
   if (!own || !steps.length) { drawing = 0; return }
@@ -199,10 +233,10 @@ async function draw() {
   drawing = 0
   if (own !== scenes) return
   if (steps[i + 1]) own.scene(i + 1).catch(() => {})
-  const words = `step ${i + 1}: ${editor.wordsOf(i)}`
+  const words = `step ${i + 1}: ${wordsOf(i)}`
   canvas.ariaLabel = words
   if (slider) slider.ariaValueText = words
-  editor.step(i)
+  if (spots.now !== i) { spots.now = i; show({ marks: spots.marks }) }
   view.show(scene(t))
 }
 view.drawn = place => drawSizes(sizes, time > steps.length - 0.5 ? dims : [], place)
@@ -222,13 +256,13 @@ async function fit(anew: boolean) {
 async function download() {
   if (!ran?.shape || !shapes) return
   const url = URL.createObjectURL(new Blob([await shapes.stl(ran.shape)], { type: 'model/stl' }))
-  const name = Object.keys(EXAMPLES).find(name => EXAMPLES[name] === editor.text) ?? 'model'
+  const name = Object.keys(EXAMPLES).find(name => EXAMPLES[name] === shown.text) ?? 'model'
   Object.assign(document.createElement('a'), { href: url, download: `${name}.stl` }).click()
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
 document.addEventListener('keydown', event => {
-  if ((event.target as Element).closest('.cm-editor, input') || event.metaKey || event.ctrlKey || event.altKey) return
+  if ((event.target as Element).closest('textarea, input') || event.metaKey || event.ctrlKey || event.altKey) return
   const step = { ArrowLeft: Math.ceil(time) - 1, ArrowRight: Math.floor(time) + 1 }[event.key]
   if (step !== undefined) { pause(); go(Math.min(steps.length, Math.max(0, step))) }
   else if (event.key === ' ' && [document.body, canvas].includes(event.target as HTMLElement)) { if (steps.length && !shown.dead) does.play() }

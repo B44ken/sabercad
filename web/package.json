@@ -7,11 +7,6 @@
     "check": "tsc"
   },
   "devDependencies": {
-    "@codemirror/commands": "^6",
-    "@codemirror/lang-python": "^6",
-    "@codemirror/language": "^6",
-    "@codemirror/state": "^6",
-    "@codemirror/view": "^6",
     "@lezer/common": "^1.5.7",
     "@lezer/highlight": "^1",
     "@lezer/python": "^1",

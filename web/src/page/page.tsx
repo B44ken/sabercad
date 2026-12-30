@@ -1,9 +1,14 @@
 // what is around the script and the model: b44ui's controls. React only draws them again when something in Shown changes
 import { Alert, App, Btn, Card, D, Field, Grid, Muted, Resize, Segmented } from 'b44ui'
+import { Editor, type Mark } from './Editor'
 import { type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from 'react'
 
 export interface Param { place: number; label: string; min: number; max: number; step: number; value: number }
 export interface Shown {
+  text: string
+  marks: Mark[]
+  /** what is wrong with the script */
+  mistake?: string
   examples: string[]
   example?: string
   /** what the script printed */
@@ -21,6 +26,10 @@ export interface Shown {
   narrow: boolean
 }
 interface Does {
+  type(text: string): void
+  clickAt(at: number): void
+  hoverAt(at: number | undefined): void
+  cursorAt(at: number): void
   open(example: string): void
   play(): void
   slide(to: number): void
@@ -29,13 +38,15 @@ interface Does {
   param(place: number, value: string): void
 }
 /** these are not React's: it only gives them their place. slider: moves 60 times a second */
-interface Parts { editor: HTMLElement; stage: HTMLElement; slider: Ref<HTMLInputElement> }
+interface Parts { stage: HTMLElement; slider: Ref<HTMLInputElement> }
 
 export function Page({ shown, does, parts }: { shown: Shown; does: Does; parts: Parts }) {
   const { narrow, said, params, steps, dead, waiting, failed } = shown
   const script = <Card key="script" p={0} gap={0} grow={narrow} minWd={0} overflow="hidden">
-    <D row p="12px 12px 4px"><Segmented as="nav" aria-label="Examples" state={[shown.example, does.open]} options={shown.examples} /></D>
-    <Own node={parts.editor} />
+    <D row p={8}><Segmented as="nav" aria-label="Examples" state={[shown.example, does.open]} options={shown.examples} /></D>
+    <Editor className="editor" grow borderRadius={0} label="the script" lang="python" state={[shown.text, does.type]} marks={shown.marks} fontSize={narrow ? 16 : 13}
+      clickAt={does.clickAt} hoverAt={does.hoverAt} cursorAt={does.cursorAt} />
+    {shown.mistake && <D p={8}><Alert className="mistake">{shown.mistake}</Alert></D>}
     {params.length > 0 && <Grid className="params" cols={2} p="12px 16px" borderRadius={0} borderTop="1px solid var(--line)">
       {params.map(param => <Slider key={param.place} {...param} change={value => does.param(param.place, value)} />)}
     </Grid>}
