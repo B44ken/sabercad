@@ -4,7 +4,6 @@ import io
 import json
 import sys
 
-import js
 import saber
 from saber import Matrix, Shape, export, hull, param
 from saber.core.matrix import is_point, point
@@ -142,11 +141,6 @@ def told_error(wrong, place):
 def run(code):
     """everything there is to know about a script, as JSON"""
     global path
-    try:
-        code = compile(code, 'model.py', 'exec')
-    except SyntaxError as wrong:
-        return json.dumps(dict(error=told_error(wrong, None), kept=True))  # the shapes of the run before are still there
-    js.saber.forget()
     path = ()
     for one in notes, params, paths, running, shown['params'], shown['dims']:
         one.clear()
@@ -154,7 +148,7 @@ def run(code):
     error = None
     space = dict(__name__='__main__', _saber_op=op, _saber_call=call, _saber_update=update)
     try:
-        exec(code, space)
+        exec(compile(code, 'model.py', 'exec'), space)
     except SystemExit:
         pass
     except BaseException as wrong:

@@ -1,6 +1,6 @@
 // what there is to see at each moment of a step. Nothing here knows how it is drawn, see view.ts
-import type { Value } from '../run/runner'
-import { shapesIn, type Step, type Time } from '../steps/steps'
+import type { Shapes, Value } from '../run/runner'
+import { shapesIn, type Step, type Time } from './steps'
 import { between, dot, HOME, long, moved, type Part, partsOf, placed, plus, type Pose, spin, stiff, then, unit, type V3 } from './matrix'
 import type { Picture } from './picture'
 
@@ -22,13 +22,14 @@ export interface Item {
   drawn?: number
   /** how much of the faces of a flat is seen */
   filled?: number
-  /** how strong the sharp edges are */
+  /** how strong the sharp edges are, and whether there is only them */
   edges?: number
+  hollow?: boolean
   warp?: Warp
 }
 /** a shape on its way to what it will be */
 export type Warp =
-  | { kind: 'from'; corners: Float32Array; edges: Float32Array; t: number }  // each corner comes from another place
+  | { kind: 'from'; corners: Float32Array; edges: Float32Array; t: number; glow?: number }  // each corner comes from another place, and glows while it moves
   | { kind: 'along'; corners: Float32Array; edges: Float32Array; t: number }  // only what lies before t on some way
   | { kind: 'around'; t: number }  // only what lies within an angle around z
   | { kind: 'twist'; angle: number; low: number; high: number }
@@ -52,7 +53,7 @@ export class Scenes {
   private pictures = new Map<number, Promise<Picture>>()
   private scenes = new Map<number, Promise<Scene>>()
 
-  constructor(readonly steps: Step[], private load: (shape: number) => Promise<Picture>) {
+  constructor(readonly steps: Step[], private shapes: Pick<Shapes, 'picture' | 'start'>) {
     for (const step of steps) for (const time of step.times) {
       const [a, b] = time.args, pose = poseOf(step.name, time)
       const shape = [a, b].find(one => one && typeof one === 'object' && 'shape' in one) as { shape: number } | undefined
@@ -63,7 +64,7 @@ export class Scenes {
   }
 
   private picture(shape: number) {
-    if (!this.pictures.has(shape)) this.pictures.set(shape, this.load(shape))
+    if (!this.pictures.has(shape)) this.pictures.set(shape, this.shapes.picture(shape))
     return this.pictures.get(shape)!
   }
 
@@ -143,8 +144,21 @@ export class Scenes {
       const angle = Number(args[1] ?? more.angle), { low, high } = out.picture
       return t => [{ ...out, was: input.key, warp: { kind: 'twist', angle: -angle * (1 - smooth(t)), low: low[2], high: high[2] } }]
     }
-    if (input && (name === 'soften' || name === 'shrink')) return t => t >= 1 ? [out] : [{ ...input, seen: 1 - part(t, 0.3, 1) }, { ...out, seen: part(t, 0, 0.5) }]
+    const by = Number(args[1] ?? more.by ?? 1)
+    if (input && name === 'soften') return this.become(args[0], input, out, 1, 2 * by)
+    if (input && name === 'shrink') return this.become(args[0], input, out, 1, 6 * by, true)
     return draw(out)
+  }
+
+  /** the surface goes to where it is afterwards. ghost: what was there before is seen a little longer */
+  private async become(value: Value, input: Item, out: Item, sign: number, reach: number, ghost = false): Promise<Scene> {
+    const [before] = shapesIn([value]), start = before === undefined ? undefined : await this.shapes.start(before, Number(out.key), sign, reach)
+    if (!start) return t => t >= 1 ? [out] : [{ ...input, seen: 1 - part(t, 0.4, 1) }, { ...out, seen: part(t, 0, 0.6) }]
+    return t => t >= 1 ? [out] : [
+      { ...out, was: input.key, edges: ghost ? 1 : part(t, 0.7, 1), warp: { kind: 'from', ...start, t: smooth(t), glow: ghost ? 0 : Math.min(1, 6 * t, 5 * (1 - t)) } },
+      ghost ? { ...input, key: 'before', tone: 'rest', seen: GHOST * 1.6 * Math.min(1, 6 * t, 4 * (1 - t)) }
+        : { ...input, key: 'before', hollow: true, seen: 1 - part(t, 0.2, 0.7) },
+    ]
   }
 
   private async turn([a, matrix]: Value[], out: Item): Promise<Scene> {
@@ -166,7 +180,10 @@ export class Scenes {
     if (!a || !b) return draw(out)
     const kinds = [a, b].map(one => dimensionOf(one.picture))
     const [thing, way] = kinds[1] === 0 ? [a, b] : kinds[0] === 0 ? [b, a] : kinds[1] === 1 ? [a, b] : kinds[0] === 1 ? [b, a] : [a, undefined]
-    if (!way) return t => t >= 1 ? [out] : [{ ...thing, seen: 1 - part(t, 0.4, 1) }, { ...out, seen: part(t, 0, 0.6) }]
+    if (!way) {  // both have a size in the same directions: the larger one grows by the other
+      const large = reach(a) >= reach(b) ? a : b
+      return this.become(args[large === a ? 0 : 1], large, out, -1, 2 * reach(large === a ? b : a))
+    }
     const kind = dimensionOf(way.picture)
     if (kind === 0) {
       const points = Array.from({ length: way.picture.points.length / 3 }, (_, i) => placed(way.picture.points.slice(3 * i, 3 * i + 3) as unknown as V3, way.pose))
@@ -191,12 +208,12 @@ export class Scenes {
     if (sign === '+') {
       const away = all.map(one => long(plus(middle(one), center, -1)) > 1e-6 * size ? unit(plus(middle(one), center, -1)) : [0, 0, 1] as V3)
       return t => t >= 1 ? [out] : [...base ? [base] : [], ...all.map((one, i) => {
-        const own = turnOf(t, i, all.length)
-        return { ...one, edges: 1 - part(t, 0.8, 1), pose: then(one.pose, moved(away[i].map(x => x * 0.22 * size * Math.sin(Math.PI * smooth(own))) as V3)) }
+        const own = base ? turnOf(t, i, all.length) : t
+        return { ...one, edges: 1 - part(t, 0.8, 1), pose: then(one.pose, moved(away[i].map(x => x * 0.16 * size * Math.sin(Math.PI * smooth(own))) as V3)) }
       })]
     }
     if (!base) return () => [out]
-    const from = all.map(one => outOf(one, base))
+    const from = all.map(one => outOf(one, base)), within = from.every(way => long(way) === 0)
     return t => {
       if (t >= 1) return [out]
       const gone = part(t, 0.58, 1), cut = t > 0.55
@@ -205,7 +222,8 @@ export class Scenes {
         return { ...one, seen: sign === '&' ? cut ? 0 : 0.4 * come : 0.75 * (cut ? 1 - gone : come), pose: then(one.pose, moved(from[i].map(x => x * off) as V3)) }
       })
       if (sign === '&') return cut ? [out, { ...base, key: 'off', tone: 'tool', seen: 0.5 * (1 - gone) }] : [base, ...tools.map(one => ({ ...one, tone: 'rest' as Tone }))]
-      return [cut ? { ...out, was: base.key } : base, ...tools]
+      const seen = within ? 1 - 0.7 * part(t, 0, 0.25) * (1 - part(t, 0.75, 1)) : 1  // or one wouldn't see what happens inside
+      return [cut ? { ...out, was: base.key, seen } : { ...base, seen }, ...tools]
     }
   }
 }
@@ -234,7 +252,7 @@ function chain(times: Time[]) {
 function blend(before: Item[], now: Item[], t: number): Item[] {
   if (t >= 1) return now
   const left = new Map(before.map(one => [one.key, one]))
-  const out = now.map(one => {
+  const out = now.map((one): Item => {
     const old = left.get(one.key) ?? left.get(one.was ?? '')
     if (old) left.delete(old.key)
     return { ...one, seen: old ? old.seen + (one.seen - old.seen) * t : one.seen * t, from: old && old.tone !== one.tone ? { tone: old.tone, t } : undefined }

@@ -118,6 +118,14 @@ export class Editor {
     this.view.dispatch({ effects: setMarks.of({ buttons: [...places.values()], now: this.now, mistake: this.mistake }) })
   }
 
+  /** where a step begins, also after typing */
+  placeOf(step: number) { return this.buttons[step].chip.from }
+  /** what stands in the script for a step, for those who can't see it */
+  wordsOf(step: number) {
+    const { from, to } = this.buttons[step].whole
+    return this.view.state.sliceDoc(from, Math.min(to, from + 80))
+  }
+
   /** the smallest step around a place in the text */
   private around(at: number) {
     const all = this.buttons.filter(({ whole }) => whole.from <= at && at <= whole.to)

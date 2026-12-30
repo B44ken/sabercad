@@ -17,7 +17,7 @@ await page.evaluate(() => {
   const worker = new Worker('/worker.js', { type: 'module' }), page = globalThis as any
   let said: string[] = [], done: (answer: unknown) => void
   worker.onmessage = ({ data }) => data.print !== undefined ? said.push(data.print) : data.id && done({ ...data, said })
-  page.go = (code: string) => new Promise(ready => { said = []; done = ready; worker.postMessage({ id: 1, what: 'run', code }) })
+  page.go = (code: string) => new Promise(ready => { said = []; done = ready; worker.postMessage({ id: 1, what: 'run', code, anew: true }) })
 })
 
 /** in python3: what is printed, and the size and volume at the end */

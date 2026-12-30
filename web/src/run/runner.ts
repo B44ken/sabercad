@@ -1,16 +1,24 @@
 // the page's side of the worker
 import type { Picture } from '../view/picture'
+import type { Start } from '../view/start'
 
-export type Question =
-  | { id: number; what: 'run'; code: string }
-  | { id: number; what: 'picture' | 'stl'; shape: number }
+/** run: the shapes of which run, by the id of its question */
+type Wish =
+  | { what: 'run'; code: string; anew: boolean }
+  | { what: 'boxes'; run: number; shapes: number[] }
+  | { what: 'picture' | 'stl'; run: number; shape: number }
+  | { what: 'start'; run: number; before: number; shape: number; sign: number; reach: number }
+export type Question = Wish & { id: number }
 export interface Answer {
   id?: number
   ready?: true
   print?: string
   failed?: string
   ran?: Ran
+  /** low and high corner of each */
+  boxes?: number[][]
   picture?: Picture
+  start?: Start
   stl?: Uint8Array<ArrayBuffer>
 }
 
@@ -24,8 +32,8 @@ export type Said = [name: string, args: unknown[], more: Record<string, unknown>
 export type Note = [place: number, path: number, name: string, args: Value[], more: Record<string, Value>, out: number]
 
 export interface Ran {
-  /** nothing ran, as it is no Python. All from the run before is still there, and here is only the error */
-  kept?: true
+  /** after an error. before: all from the last good run is still there. nothing: the engine had to start again */
+  left?: 'before' | 'nothing'
   notes: Note[]
   error: null | { kind: string; text: string; trace: string; place: number | null }
   params: [place: number, args: Value[], more: Record<string, Value>][]
@@ -33,7 +41,6 @@ export interface Ran {
   /** what was exported */
   shape: number | null
   size?: number[]
-  dimensions: Record<number, number>
 }
 
 export class Runner {
@@ -41,9 +48,9 @@ export class Runner {
   private waiting = new Map<number, { done(answer: Answer): void; fail(error: Error): void }>()
   private last = 0
 
-  constructor(private print: (text: string) => void) { this.start() }
+  constructor(private print: (text: string) => void) { this.begin() }
 
-  private start() {
+  private begin() {
     this.worker = new Worker(new URL('worker.js', document.baseURI), { type: 'module' })
     this.worker.onmessage = ({ data }: MessageEvent<Answer>) => {
       if (data.print !== undefined) return this.print(data.print)
@@ -61,7 +68,7 @@ export class Runner {
     this.waiting.clear()
   }
 
-  private ask(question: { what: 'run'; code: string } | { what: 'picture' | 'stl'; shape: number }) {
+  private ask(question: Wish) {
     const id = ++this.last
     return new Promise<Answer>((done, fail) => {
       this.waiting.set(id, { done, fail })
@@ -69,14 +76,24 @@ export class Runner {
     })
   }
 
-  run = async (code: string) => (await this.ask({ what: 'run', code })).ran!
-  picture = async (shape: number) => (await this.ask({ what: 'picture', shape })).picture!
-  stl = async (shape: number) => (await this.ask({ what: 'stl', shape })).stl!
+  /** runs a script, and gives what it did and a way to its shapes. anew: those of the last good run aren't needed any more */
+  async run(code: string, anew: boolean) {
+    const { ran, id } = await this.ask({ what: 'run', code, anew }), run = id!
+    return { ran: ran!, shapes: {
+      boxes: async (shapes: number[]) => (await this.ask({ what: 'boxes', run, shapes })).boxes!,
+      picture: async (shape: number) => (await this.ask({ what: 'picture', run, shape })).picture!,
+      /** where the corners of a shape come from, see view/start.ts */
+      start: async (before: number, shape: number, sign: number, reach: number) => (await this.ask({ what: 'start', run, before, shape, sign, reach })).start,
+      stl: async (shape: number) => (await this.ask({ what: 'stl', run, shape })).stl!,
+    } }
+  }
 
   /** gives up whatever runs. All shapes are gone */
   stop() {
     this.worker.terminate()
     this.failAll('stopped')
-    this.start()
+    this.begin()
   }
 }
+
+export type Shapes = Awaited<ReturnType<Runner['run']>>['shapes']

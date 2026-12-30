@@ -1,6 +1,7 @@
 // runs scripts, away from the page so that it never waits: MicroPython with saber in it, and saber's engine
 import type { Engine } from '../../engine.js'
 import { buffers, picture } from '../view/picture'
+import { start as startOf } from '../view/start'
 import type { Answer, Question, Ran } from './runner'
 
 const beside = (file: string) => new URL(file, self.location.href).href
@@ -9,7 +10,8 @@ const send = (answer: Answer, give: Transferable[] = []) => self.postMessage(ans
 let engine: Engine
 const loadEngine = async () => { engine = await (await import(beside('engine.js'))).load() }
 const fonts = new Map<string, Uint8Array>()  // by what stands in the file that Python finds
-const made: number[] = []  // MicroPython doesn't say when a shape is gone. All go before the next run
+// MicroPython doesn't say when a shape is gone. All of a run stay until the next one went well
+let made: number[] = [], good: { run: number; shapes: number[] } | undefined
 
 const started = start()
 async function start() {
@@ -19,7 +21,7 @@ async function start() {
     loadEngine(),
   ])
   const python = await loadMicroPython({ url: beside('micropython.wasm'), heapsize: 64 << 20, pystack: 256 << 10, stdout: (text: string) => send({ print: text }) })
-  Object.assign(self, { saber: { make, ask, look, forget } })
+  Object.assign(self, { saber: { make, ask, look } })
 
   /** what the engine says, or a text if it is a mistake: MicroPython can't catch what is thrown here */
   function make(what: string, shapes: number[], numbers: number[], text: string, font: string) {
@@ -35,11 +37,6 @@ async function start() {
       python.FS.writeFile('/answer', answer)
       return answer.length
     } catch (error) { return (error as Error).message }
-  }
-  /** all shapes of the run before */
-  function forget() {
-    for (const shape of made) engine.drop(shape)
-    made.length = 0
   }
   /** for re */
   function look(pattern: string, text: string, at: number, rightThere: boolean) {
@@ -68,20 +65,26 @@ async function loadFonts() {
   }))
 }
 
-let broken = false
-async function run(code: string): Promise<Ran> {
+const drop = (shapes: number[]) => { for (const shape of shapes) engine.drop(shape) }
+
+async function run(code: string, id: number, anew: boolean): Promise<Ran> {
   const { run } = await started
-  if (broken) { made.length = 0; await loadEngine() }
-  broken = false
+  if (anew && good) { drop(good.shapes); good = undefined }
+  made = []
   if (code.includes('Text') && !fonts.size) await loadFonts()
   const out = JSON.parse(run(code)) as Ran
-  if (out.kept) return out
-  out.dimensions = {}
-  try {
-    for (const shape of new Set(made)) out.dimensions[shape] = numbers('dimension', shape)[0]
-    if (out.shape) out.size = [...numbers('size', out.shape)]
-  } catch { broken = true }
-  broken ||= !!out.error?.text.startsWith('a mistake in the engine')
+  try { if (out.shape) out.size = [...numbers('size', out.shape)] } catch (error) { out.error ??= { kind: '', text: (error as Error).message, trace: '', place: null } }
+  if (out.error?.text.startsWith('a mistake in the engine')) {
+    await loadEngine()
+    good = undefined
+    out.left = 'nothing'
+  } else if (out.error && good) {
+    drop(made)
+    out.left = 'before'
+  } else {
+    if (good) drop(good.shapes)
+    good = { run: id, shapes: made }
+  }
   return out
 }
 
@@ -91,8 +94,14 @@ let turn: Promise<unknown> = started  // one after the other
 self.onmessage = ({ data }: MessageEvent<Question>) => {
   turn = turn.then(async () => {
     try {
-      if (data.what === 'run') return send({ id: data.id, ran: await run(data.code) })
+      if (data.what === 'run') return send({ id: data.id, ran: await run(data.code, data.id, data.anew) })
+      if (data.run !== good?.run) throw new Error('these shapes are gone')
       if (data.what === 'stl') return send({ id: data.id, stl: engine.ask('stl', [data.shape]) })
+      if (data.what === 'boxes') return send({ id: data.id, boxes: data.shapes.map(shape => [...numbers('box', shape)]) })
+      if (data.what === 'start') {
+        const start = startOf(picture(numbers('picture', data.before)), picture(numbers('picture', data.shape)), data.sign, data.reach)
+        return send({ id: data.id, start }, start ? [start.corners.buffer, start.edges.buffer] : [])
+      }
       const out = picture(numbers('picture', data.shape))
       send({ id: data.id, picture: out }, buffers(out))
     } catch (error) { send({ id: data.id, failed: (error as Error).message }) }

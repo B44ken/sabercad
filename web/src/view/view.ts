@@ -11,13 +11,14 @@ import type { Pose, V3 } from './matrix'
 import type { Picture, Skin } from './picture'
 import type { Item, Tone, Warp } from './scene'
 
-/** what the camera looks at: a ball */
-export interface Frame { at: V3; r: number }
+/** what the camera looks at: how far things go from there to the side and up, whichever way they are turned around z */
+export interface Frame { at: V3; wide: number; high: number }
 
 const TONES: Record<'light' | 'dark', Record<Tone | 'line', number>> = {
   light: { part: 0x6f9fd8, rest: 0x9b9b9b, tool: 0xe0524f, guide: 0x6b6b6b, line: 0x1d2a3a },
   dark: { part: 0x6c9ddb, rest: 0xa8a8a8, tool: 0xe8605c, guide: 0xb5b5b5, line: 0x0b1118 },
 }
+const YAW = -0.5, PITCH = 0.45
 const WAYS = { none: 0, from: 1, along: 2, around: 3, twist: 4 }
 
 /** a warp happens on the graphics card, for faces and edges alike */
@@ -25,18 +26,20 @@ function warped<M extends Material>(material: M) {
   const uniforms = { way: { value: 0 }, much: { value: new Vector3() } }
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms)
-    const vertex = `uniform int way; uniform vec3 much; attribute vec3 origin; attribute float along; varying float vAlong; varying vec3 vPlace;\n`
+    const vertex = `uniform int way; uniform vec3 much; attribute vec3 origin; attribute float along; varying float vAlong; varying float vMoved; varying vec3 vPlace;\n`
     shader.vertexShader = vertex + shader.vertexShader
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         if (way == 4) { float a = much.x * (position.z - much.y) / much.z; objectNormal.xy = mat2(cos(a), sin(a), -sin(a), cos(a)) * objectNormal.xy; }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         if (way == 1) transformed = mix(origin, position, much.x);
         if (way == 4) { float a = much.x * (position.z - much.y) / much.z; transformed.xy = mat2(cos(a), sin(a), -sin(a), cos(a)) * position.xy; }
-        vAlong = along; vPlace = transformed;`)
-    shader.fragmentShader = `uniform int way; uniform vec3 much; varying float vAlong; varying vec3 vPlace;\n` + shader.fragmentShader
+        vAlong = along; vMoved = way == 1 ? distance(origin, position) : 0.; vPlace = transformed;`)
+    shader.fragmentShader = `uniform int way; uniform vec3 much; varying float vAlong; varying float vMoved; varying vec3 vPlace;\n` + shader.fragmentShader
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         if (way == 2 && vAlong > much.x) discard;
         if (way == 3) { float a = atan(vPlace.y, vPlace.x); if (a < -1e-4) a += 6.2831853; if (a > much.x) discard; }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (way == 1) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.09, 0.08), much.y * smoothstep(0.002, 0.03, vMoved / much.z));`)
   }
   return Object.assign(material, { warp: uniforms })
 }
@@ -49,9 +52,11 @@ class Body {
   private lines?: LineSegments2
   private dots?: Points<BufferGeometry, PointsMaterial>
   private warp?: Float32Array
+  private size: number
 
   constructor(readonly picture: Picture, readonly guide: boolean) {
     this.group.matrixAutoUpdate = false
+    this.size = 0.1 * Math.max(...picture.high.map((x, i) => x - picture.low[i])) || 1
     for (const [skin, flat] of [[picture.solid, false], [picture.flat, true]] as const) if (skin) this.addSkin(skin, flat)
     if (picture.edges.length) {
       this.edges = new LineSegments(geometry(picture.edges), warped(new LineBasicMaterial({ transparent: true })))
@@ -96,7 +101,7 @@ class Body {
     this.setWarp(item.warp)
     for (const { mesh, before, material, first, flat } of this.skins) {
       const seen = item.seen * (flat ? 0.9 * (item.filled ?? 1) : 1), solid = seen > 0.995
-      mesh.visible = seen > 0.004
+      mesh.visible = seen > 0.004 && !item.hollow
       before.visible = mesh.visible && !solid && !this.guide
       if (material.transparent === solid) { material.transparent = !solid; material.needsUpdate = true }
       material.opacity = seen
@@ -119,7 +124,7 @@ class Body {
       this.lines.visible = drawn > 0 && item.seen > 0.01
       this.lines.geometry.instanceCount = drawn
       this.lines.renderOrder = order + 0.5
-      this.lines.material.opacity = this.guide ? item.seen : Math.min(1, item.seen * 1.5)
+      this.lines.material.opacity = (this.guide ? item.seen : Math.min(1, item.seen * 1.5)) * (this.picture.rings.length ? item.edges ?? 1 : 1)
       this.lines.material.color.copy(paint)
       if (this.picture.rings.length) this.lines.material.color.lerp(color('line'), 0.45)
     }
@@ -142,7 +147,7 @@ class Body {
   private pass({ warp: { way, much } }: { warp: { way: { value: number }; much: { value: Vector3 } } }, warp?: Warp) {
     way.value = WAYS[warp?.kind ?? 'none']
     if (warp?.kind === 'twist') much.value.set(warp.angle * Math.PI / 180, warp.low, warp.high - warp.low || 1)
-    else if (warp) much.value.x = warp.t
+    else if (warp) much.value.set(warp.t, 'glow' in warp ? 0.9 * (warp.glow ?? 0) : 0, this.size)
   }
 
   dispose() {
@@ -163,9 +168,9 @@ export class View {
   private light = new Group()
   private bodies = new Map<string, Body>()
   private dark = matchMedia('(prefers-color-scheme: dark)')
-  private frame: Frame = { at: [0, 0, 0], r: 50 }
-  private yaw = -0.62
-  private pitch = 0.5
+  private frame: Frame = { at: [0, 0, 0], wide: 50, high: 50 }
+  private yaw = YAW
+  private pitch = PITCH
   private zoom = 1
   private shift = new Vector3()
   private asked = 0
@@ -176,11 +181,11 @@ export class View {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true })
     this.renderer.sortObjects = true
     this.camera.up.set(0, 0, 1)
-    const key = new DirectionalLight(0xffffff, 2.1), fill = new DirectionalLight(0xffffff, 0.5)
+    const key = new DirectionalLight(0xffffff, 1.25), fill = new DirectionalLight(0xffffff, 0.45)
     key.position.set(-0.7, 1.1, 1)
     fill.position.set(1.2, -0.2, 0.6)
     this.light.add(key, fill, key.target, fill.target)
-    this.stage.add(new HemisphereLight(0xffffff, 0x8d8d95, 1.75), this.light)
+    this.stage.add(new HemisphereLight(0xffffff, 0xb4b6c0, 2.1), this.light)
     this.lookAround()
     new ResizeObserver(() => this.ask()).observe(canvas)
     this.dark.addEventListener('change', () => { this.paint = undefined; this.show(this.items) })
@@ -193,15 +198,27 @@ export class View {
     return this.paint[tone]
   }
 
-  look(frame: Frame) { this.frame = frame; this.ask() }
+  /** all of the frame is seen. Nothing else but the user moves the camera. anew: also from the usual side, or more from the
+   *  left if the model is longer that way */
+  fit(frame: Frame, anew: boolean, long = false) {
+    this.frame = frame
+    this.zoom = 1
+    this.shift.set(0, 0, 0)
+    if (anew) { this.yaw = long ? YAW - 0.57 : YAW; this.pitch = PITCH }
+    this.ask()
+  }
+  /** where the camera is, for tests */
+  get matrix() { return [...this.camera.matrixWorld.elements, ...this.camera.projectionMatrix.elements] }
 
   show(items: Item[]) {
     this.items = items
     const left = new Set(this.bodies.keys())
-    // half seen things go from back to front
-    const far = (item: Item) => new Vector3().addVectors(new Vector3(...item.picture.low), new Vector3(...item.picture.high)).multiplyScalar(0.5)
-      .applyMatrix4(matrix(item.pose)).distanceTo(this.camera.position)
-    const order = new Map(items.map(item => [item, far(item)] as const).sort((a, b) => b[1] - a[1]).map(([item], i) => [item, i + 1]))
+    // half seen things go from back to front, by where they begin, so that what is inside comes before what is around it
+    const near = ({ picture: { low, high }, pose }: Item) => {
+      const [a, b] = [new Vector3(...low), new Vector3(...high)], place = matrix(pose)
+      return a.clone().add(b).multiplyScalar(0.5).applyMatrix4(place).distanceTo(this.camera.position) - a.distanceTo(b) / 2
+    }
+    const order = new Map(items.map(item => [item, near(item)] as const).sort((a, b) => b[1] - a[1]).map(([item], i) => [item, i + 1]))
     for (const item of items) {
       let body = this.bodies.get(item.key)
       if (body && body.picture !== item.picture) { this.remove(item.key); body = undefined }
@@ -233,14 +250,15 @@ export class View {
       this.renderer.setPixelRatio(ratio)
       this.renderer.setSize(width, height, false)
     }
-    const { camera, frame } = this
+    const { camera } = this
     camera.aspect = width / height
-    const half = camera.fov / 2 * Math.PI / 180, narrow = Math.atan(Math.tan(half) * Math.min(1, camera.aspect))
-    const away = frame.r * 1.08 / Math.sin(narrow) / this.zoom
-    const at = new Vector3(...frame.at).add(this.shift.clone().multiplyScalar(frame.r))
+    const { wide, high } = this.frame, all = wide + high
+    const half = Math.tan(camera.fov / 2 * Math.PI / 180), [s, c] = [Math.sin(PITCH), Math.cos(PITCH)]  // not of the way it looks now, or turning would change the distance
+    const away = (Math.max((high * c + wide * s) / half, wide / half / camera.aspect) * 1.06 + wide * c + high * s) / this.zoom
+    const at = new Vector3(...this.frame.at).add(this.shift.clone().multiplyScalar(all))
     camera.position.set(Math.sin(this.yaw) * Math.cos(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch)).multiplyScalar(away).add(at)
-    camera.near = Math.max(away - frame.r * 8, away * 0.02)
-    camera.far = away + frame.r * 12
+    camera.near = Math.max(away - all * 8, away * 0.02)
+    camera.far = away + all * 12
     camera.lookAt(at)
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
@@ -276,7 +294,6 @@ export class View {
     canvas.onpointerup = canvas.onpointercancel = event => { held.delete(event.pointerId) }
     canvas.oncontextmenu = event => event.preventDefault()
     canvas.addEventListener('wheel', event => { event.preventDefault(); closer(Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015))) }, { passive: false })
-    canvas.ondblclick = () => { this.zoom = 1; this.shift.set(0, 0, 0); this.ask() }
   }
   turn(yaw: number, pitch: number) {
     this.yaw += yaw

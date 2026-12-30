@@ -17,7 +17,7 @@ export interface Picture {
   high: [number, number, number]
 }
 
-const SHARP = Math.cos(28 * Math.PI / 180)
+const SHARP = Math.cos(35 * Math.PI / 180), SLIVER = 0.01  // mm
 
 /** row: the answer of the engine for "picture" */
 export function picture(row: Float64Array): Picture {
@@ -91,23 +91,42 @@ function shaded(corners: Float64Array, triangles: Uint32Array) {
     else { beside[e] = other; beside[other] = e; open.delete(b * size + a) }
   }
 
+  // slivers, as they are left where faces nearly meet, look like the face at their longest side
+  const sliver = new Int32Array(count).fill(-1)
+  for (let t = 0; t < count; t++) {
+    const sides = [0, 1, 2].map(i => {
+      const a = 3 * triangles[3 * t + i], b = 3 * triangles[3 * t + (i + 1) % 3]
+      return Math.hypot(corners[b] - corners[a], corners[b + 1] - corners[a + 1], corners[b + 2] - corners[a + 2])
+    })
+    const longest = Math.max(...sides)
+    if (2 * area[t] < SLIVER * longest) sliver[t] = Math.floor(beside[3 * t + sides.indexOf(longest)] / 3)
+  }
+  for (let t = 0; t < count; t++) {
+    let face = t
+    for (let i = 0; i < 9 && sliver[face] >= 0; i++) face = sliver[face]
+    if (face !== t && sliver[face] < 0) normal.copyWithin(3 * t, 3 * face, 3 * face + 3)
+  }
+
   const plane = groups(count), fan = groups(triangles.length)
-  const sharp: number[] = []
+  const sharp: [number, number][] = [], line = groups(size), length = new Uint32Array(size)
   for (let e = 0; e < triangles.length; e++) {
     const f = beside[e], s = Math.floor(e / 3), t = Math.floor(f / 3)
     if (f < e) continue
-    const turn = same(s, t), thin = area[s] < 1e-7 || area[t] < 1e-7
+    const turn = same(s, t)
     if (turn > 1 - 1e-7) plane.join(s, t)
     const a = e, b = e % 3 === 2 ? e - 2 : e + 1, c = f, d = f % 3 === 2 ? f - 2 : f + 1
-    if (turn > SHARP || thin) { fan.join(a, d); fan.join(b, c) }
-    else for (const corner of [triangles[a], triangles[b]]) sharp.push(corners[3 * corner], corners[3 * corner + 1], corners[3 * corner + 2])
+    if (turn > SHARP) { fan.join(a, d); fan.join(b, c) }
+    else { sharp.push([triangles[a], triangles[b]]); line.join(triangles[a], triangles[b]) }
   }
+  // one or two edges alone are only a round that is a little coarse
+  for (const [a] of sharp) length[line.of(a)]++
+  const edges = sharp.filter(([a]) => length[line.of(a)] > 2).flat().flatMap(corner => [...corners.subarray(3 * corner, 3 * corner + 3)])
 
   const whole = new Float64Array(count), sum = new Float64Array(3 * triangles.length)
   for (let t = 0; t < count; t++) whole[plane.of(t)] += area[t]
   const out: Skin = { corners: new Float32Array(3 * triangles.length), normals: new Float32Array(3 * triangles.length) }
   for (let e = 0; e < triangles.length; e++) {
-    const t = Math.floor(e / 3), weight = area[t] < 1e-7 ? 0 : whole[plane.of(t)] * angle(e), into = 3 * fan.of(e)
+    const t = Math.floor(e / 3), weight = sliver[t] >= 0 ? 0 : whole[plane.of(t)] * angle(e), into = 3 * fan.of(e)
     for (let i = 0; i < 3; i++) sum[into + i] += normal[3 * t + i] * weight
   }
   for (let e = 0; e < triangles.length; e++) {
@@ -117,7 +136,7 @@ function shaded(corners: Float64Array, triangles: Uint32Array) {
       out.normals[3 * e + i] = length ? sum[from + i] / length : normal[3 * Math.floor(e / 3) + i]
     }
   }
-  return { ...out, edges: Float32Array.from(sharp) }
+  return { ...out, edges: Float32Array.from(edges) }
 
   /** of a triangle at one of its corners */
   function angle(e: number) {
