@@ -1,1 +1,0 @@
-ValueError: - and & need two solids, or two flats in the same plane, not a solid and a flat. flat * Line(z=5) is a solid

@@ -1,0 +1,87 @@
+ValueError: precision comes first, before any shape
+ValueError: - and & need two solids, or two flats in the same plane, not a solid and a flat. flat * Line(z=5) is a solid
+ValueError: - and & need two solids, or two flats in the same plane, not a flat and a solid. flat * Line(z=5) is a solid
+ValueError: - and & need two flats in the same plane, and these lie in different ones
+ValueError: - and & need two solids, or two flats in the same plane, not a curve and a curve. flat * Line(z=5) is a solid
+ValueError: - and & need two solids, or two flats in the same plane, not points and points. flat * Line(z=5) is a solid
+TypeError: - and & take a shape on both sides, not (1, 1, 1)
+TypeError: - and & take a shape on both sides, not (1, 1)
+ValueError: - and & need two solids, or two flats in the same plane, not a flat and a solid and a solid. flat * Line(z=5) is a solid
+TypeError: 5 is not a shape: only shapes and points can be added
+TypeError: - and & take a shape on both sides, not 5
+TypeError: 2 is not a shape: @ Scale(2) makes it larger, * (0, 0, 2) moves it
+TypeError: @ takes a matrix, not a direction. Use @ Facing((1, 0, 0))
+TypeError: @ takes a matrix on its right. Two shapes go together with + - & *
+ValueError: this matrix presses everything flat
+TypeError: a list of shapes is not a shape. sum([...]) joins them
+TypeError: only a shape, a matrix or one point can be turned, not [<a solid 2 x 2 x 2>, <a solid 2 x 2 x 2>, <a solid 2 x 2 x 2>, ...]
+TypeError: - and & take a shape on both sides, not [(1, 2), (3, 4)]
+TypeError: this has to be a shape, a point or a list of points, not [5, 5, 5, ...]
+TypeError: x has to be a number, not 'xxxxxxxxxxxxxxxxxxxxxxxxxxx...xxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+TypeError: only a shape, a matrix or one point can be turned, not [5, 5, 5, ...]
+TypeError: Disc takes exactly one of radius, r, diameter, d, not 0
+ValueError: r has to be more than 0, not -1
+TypeError: RegularPolygon takes exactly one of radius, r, diameter, d, flats, not 2
+ValueError: x has to be more than 0, not 0
+ValueError: the outline of this polygon crosses itself
+ValueError: a polygon needs three corners
+ValueError: the corners of a polygon all have z = 0. @ and * put it elsewhere
+ValueError: Slot takes a curve, not a flat
+ValueError: Text needs something to write
+TypeError: Cylinder takes them by name, as Cylinder(h=10, r=5): programs differ in what comes first
+TypeError: Cylinder takes exactly one of h, height
+ValueError: h has to be more than 0, not 0.0
+ValueError: h has to be more than 0, not -10. To go down, move it: Cylinder(h=10, ...) * (0, 0, -10)
+TypeError: Cylinder takes one of r2, d2, not both
+ValueError: r2 has to be more than 0, not -1
+ValueError: a Cylinder cannot be a point at both ends: r or r2 has to be more than 0
+TypeError: h has to be a number, not 'tall'
+TypeError: Line takes the points one by one: Line(p, q, r), or Line(*points)
+ValueError: a line needs two different points
+TypeError: Line(p), Line(p, q, ...), Line(start=p, end=q) or Line(z=5)
+TypeError: z has to be a number, not '5'
+ValueError: these three points lie on a straight line
+ValueError: start and end are 20 apart, which an arc with r=5 cannot join
+TypeError: Arc(start, mid, end), Arc(start=p, end=q, r=5) or Arc(center=p, r=5, start=0, end=90) with angles
+ValueError: up lies along direction, so it does not say which way is up
+ValueError: (0, 0, 0) is no direction
+TypeError: say which: Mirror(x=True), y=True or z=True
+TypeError: Curve takes a function f(t) first, not 3
+TypeError: Curve: f(t) has to give 2 or 3 numbers, but f(0) gives 0.0
+TypeError: Curve: f(t) has to give 2 or 3 numbers, but f(0) gives (0.0, 1, 2, ...)
+TypeError: Curve: f(t) has to give 2 or 3 numbers, but f(0) gives (0.0, 'y')
+ValueError: Curve: f(0.625) gives (0.625, nan)
+ValueError: Curve: f(0) gives (0.0, inf)
+ValueError: Curve: start and end are both 1, so there is nothing between them
+TypeError: end has to be a number, not 'end'
+ValueError: Curve: f jumps at t = 0.3
+TypeError: @ got a list, so each in it has to be a matrix, but item 1 is 3
+ValueError: @ got an empty list of matrices
+TypeError: @ got a list, so each in it has to be a matrix, but item 0 is [Matrix([(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)])]
+ValueError: SVGPath: L needs a number at position 6: 'M0 0L5' then ''
+ValueError: SVGPath: a path starts with M at position 0: '' then 'L5 5'
+ValueError: SVGPath: there is no command 'X' at position 5: 'M0 0 ' then 'X'
+ValueError: SVGPath: a needs 0 or 1 at position 12: 'M0 0 a5 5 0 ' then '2 0 9 9'
+ValueError: SVGPath: some parts are closed and some are not (Z closes one) at position 10: 'M0 0H9V9Z ' then 'M20 0H30'
+ValueError: SVGPath: nothing is drawn by 'M0 0'
+TypeError: hull needs a shape
+ValueError: hull: all of this lies on one line
+ValueError: the flat has to lie at x >= 0, and this one reaches x = -1
+ValueError: revolve takes a flat in the plane z = 0. Turn and move the result instead
+ValueError: twist takes a solid, not a flat
+ValueError: nothing is left: the shape is nowhere thicker than 4
+TypeError: shrink() missing 1 required positional argument: 'by'
+ValueError: soften takes a flat or a solid, not a curve
+TypeError: inside is True or False. The inward edges get the same radius, by
+ValueError: soften inside takes a solid, not a flat
+ValueError: Width: 60 is not between 10 and 50
+TypeError: dim takes 'x', 'y' or 'z', or two points
+ValueError: nothing solid to print: nothing has no volume. flat * Line(z=5) has
+ValueError: nothing solid to print: a flat has no volume. flat * Line(z=5) has
+ValueError: a flat is left over next to the solid. It has no volume, so it cannot be printed
+ValueError: nothing solid to print: a solid has no volume. flat * Line(z=5) has
+ValueError: a curve is left over next to the solid. It has no volume, so it cannot be printed
+ValueError: points is left over next to the solid. It has no volume, so it cannot be printed
+TypeError: export has no soften, only title and file. Rounding comes before: export(soften(part, 1))
+TypeError: submit is called export now
+ValueError: - and & need two solids, or two flats in the same plane, not a solid and a flat. flat * Line(z=5) is a solid

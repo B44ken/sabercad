@@ -1,6 +1,0 @@
-ValueError: SVGPath: L needs a number at position 6: 'M0 0L5' then ''
-ValueError: SVGPath: a path starts with M at position 0: '' then 'L5 5'
-ValueError: SVGPath: there is no command 'X' at position 5: 'M0 0 ' then 'X'
-ValueError: SVGPath: a needs 0 or 1 at position 12: 'M0 0 a5 5 0 ' then '2 0 9 9'
-ValueError: SVGPath: some parts are closed and some are not (Z closes one) at position 10: 'M0 0H9V9Z ' then 'M20 0H30'
-ValueError: SVGPath: nothing is drawn by 'M0 0'

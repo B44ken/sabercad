@@ -1,7 +1,7 @@
 // what goes at an edge of the net, cut square to it
 namespace engine
 
-/// how far the cutter reaches out of the part: half of what a curve may be off. with a tenth of it skins stay on tests/parts/gear,
+/// how far the cutter reaches out of the part: half of what a curve may be off. with a tenth of it skins stay on a helical gear,
 /// with twice as much it cuts into what lies close by
 pub fn Net.out(net: Net) -> f64 { net.off / 2.0 }
 

@@ -1,4 +1,0 @@
-ValueError: mm has to be more than 0, not 0
-ValueError: mm has to be more than 0, not -0.1
-TypeError: mm has to be a number, not 'fine'
-ValueError: precision comes first, before any shape
