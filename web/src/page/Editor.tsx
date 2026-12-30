@@ -1,27 +1,17 @@
-// a code editor for b44ui: a real textarea with clear text, over the colored code, over the marks.
+// a code editor for b44ui: a real textarea with clear text, over <Code>, over the marks.
 // All of them lie in one cell of a grid that is as large as the text, and what is around it scrolls. So nothing has to be kept in step
-import { highlightCode, tagHighlighter, tags } from '@lezer/highlight'
-import { parser } from '@lezer/python'
-import { D, type Props } from 'b44ui'
-import { type CSSProperties, type KeyboardEvent, memo, type PointerEvent, type ReactNode, useLayoutEffect, useRef } from 'react'
+import { Code, D, type Props } from 'b44ui'
+import { type CSSProperties, type KeyboardEvent, memo, type PointerEvent, useLayoutEffect, useRef } from 'react'
 
 export interface Mark { from: number; to: number; tone?: 'accent' | 'bad' }
 
-// the colors of <Code>, one-dark
-const [grey, orange, violet, green, blue] = ['hsl(220, 10%, 50%)', 'hsl(29, 54%, 61%)', 'hsl(286, 60%, 67%)', 'hsl(95, 38%, 62%)', 'hsl(207, 82%, 66%)']
-const colors = tagHighlighter([
-  { tag: tags.comment, class: grey },
-  { tag: [tags.number, tags.bool, tags.null, tags.className], class: orange },
-  { tag: tags.keyword, class: violet },
-  { tag: tags.string, class: green },
-  { tag: [tags.operator, tags.function(tags.variableName), tags.function(tags.propertyName)], class: blue },
-])
-const Colored = memo(({ text, lang }: { text: string; lang?: 'python' }) => {
-  if (!lang) return text
-  const out: ReactNode[] = []
-  highlightCode(text, parser.parse(text), colors, (part, color) => out.push(color ? <span key={out.length} style={{ color }}>{part}</span> : part), () => out.push('\n'))
-  return out
-})
+// the box of <Code>. Everything else has to lie exactly on it
+const PAD = 12, LINE = 12.5 * 1.5
+const layer: CSSProperties = {
+  gridArea: '1 / 1', margin: 0, padding: PAD, border: 0, boxSizing: 'border-box', whiteSpace: 'pre', overflowWrap: 'normal', tabSize: 2,
+  font: `12.5px/${LINE}px var(--mono)`, letterSpacing: 0, textAlign: 'left',
+}
+const Colored = memo(Code), fill: CSSProperties = { gridArea: '1 / 1', display: 'grid' }
 
 const css = `
 textarea.b44-code:focus-visible { outline: none !important; }
@@ -35,18 +25,13 @@ const INDENT = 4, MOVES = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'H
 
 /** state: a text that comes from outside can be undone too. clickAt, hoverAt: the letter under the mouse, if there is one.
  *  cursorAt: where the cursor went with the keyboard. All other props go to the box that scrolls */
-export function Editor({ state: [text, setText], lang, marks = [], label, clickAt, hoverAt, cursorAt, fontSize = 13, ...props }: Props & {
-  state: [string, (text: string) => void], lang?: 'python', marks?: Mark[], label?: string, fontSize?: number
+export function Editor({ state: [text, setText], lang, marks = [], label, clickAt, hoverAt, cursorAt, ...props }: Props & {
+  state: [string, (text: string) => void], lang?: string, marks?: Mark[], label?: string
   clickAt?: (at: number) => void, hoverAt?: (at: number | undefined) => void, cursorAt?: (at: number) => void
 }) {
   const box = useRef<HTMLDivElement>(null), area = useRef<HTMLTextAreaElement>(null), plain = useRef<HTMLPreElement>(null)
   const mine = useRef(false), over = useRef<number>(undefined), leave = useRef(false)
   const last = useRef({ from: -1, time: 0 })  // the last change from outside
-  const line = Math.round(fontSize * 1.5)
-  const layer: CSSProperties = {
-    gridArea: '1 / 1', margin: 0, padding: '8px 24px 32px 16px', border: 0, boxSizing: 'border-box', whiteSpace: 'pre', overflowWrap: 'normal', tabSize: INDENT,
-    font: `${fontSize}px/${line}px var(--mono)`, fontVariantLigatures: 'none', letterSpacing: 0, textAlign: 'left',
-  }
 
   // the browser's own undo only knows what looks like typing
   useLayoutEffect(() => {
@@ -76,12 +61,12 @@ export function Editor({ state: [text, setText], lang, marks = [], label, clickA
   /** the letter at a place on the screen */
   function letter(x: number, y: number) {
     const node = plain.current!.firstChild as Text, range = document.createRange()
-    const row = Math.floor((y - plain.current!.getBoundingClientRect().top - 8) / line), lines = text.split('\n')
+    const row = Math.floor((y - plain.current!.getBoundingClientRect().top - PAD) / LINE), lines = text.split('\n')
     if (row < 0 || row >= lines.length) return
     const begin = lines.slice(0, row).reduce((sum, one) => sum + one.length + 1, 0)
     const right = (i: number) => { range.setStart(node, begin); range.setEnd(node, begin + i); return range.getBoundingClientRect().right }
     let low = 0, high = lines[row].length
-    if (!high || x < plain.current!.getBoundingClientRect().left + 16 || x >= right(high)) return
+    if (!high || x < plain.current!.getBoundingClientRect().left + PAD || x >= right(high)) return
     while (low < high) { const mid = (low + high) >> 1; if (right(mid + 1) > x) high = mid; else low = mid + 1 }
     return begin + low
   }
@@ -119,14 +104,14 @@ export function Editor({ state: [text, setText], lang, marks = [], label, clickA
     }
   }
 
-  return <D ref={box} overflow="auto" minWd={0} minHt={0} background="var(--code)" color="hsl(220, 14%, 71%)" {...props} style={{ colorScheme: 'dark', ...props.style as CSSProperties }}>
+  return <D ref={box} overflow="auto" minWd={0} minHt={0} background="var(--code)" {...props} style={{ colorScheme: 'dark', ...props.style as CSSProperties }}>
     <style href="b44-code" precedence="default">{css}</style>
     <div style={{ display: 'grid', minWidth: '100%', minHeight: '100%', width: 'max-content' }}>
       {marks.map(({ from, to, tone = 'plain' }, i) => <pre key={i} aria-hidden style={{ ...layer, color: 'transparent' }}>
         {text.slice(0, from)}<span data-tone={tone} style={{ borderRadius: 3, boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone', ...looks[tone] }}>{text.slice(from, to)}</span>
       </pre>)}
       <pre ref={plain} aria-hidden style={{ ...layer, visibility: 'hidden' }}>{`${text}\n`}</pre>
-      <pre aria-hidden style={layer}><Colored text={text} lang={lang} /></pre>
+      <Colored lang={lang ?? 'text'} background="none" aria-hidden style={fill}>{text}</Colored>
       <textarea ref={area} className="b44-code" aria-label={label} wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
         style={{ ...layer, position: 'relative', width: '100%', height: '100%', minWidth: 0, resize: 'none', outline: 'none', overflow: 'hidden', background: 'none', color: 'transparent', WebkitTextFillColor: 'transparent', caretColor: 'var(--ink)', borderRadius: 0 }}
         onInput={event => { if (!mine.current) { last.current.from = -1; setText(event.currentTarget.value) } }}

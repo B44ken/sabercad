@@ -10,7 +10,6 @@
       },
       "devDependencies": {
         "@lezer/common": "^1.5.7",
-        "@lezer/highlight": "^1",
         "@lezer/python": "^1",
         "@micropython/micropython-webassembly-pyscript": "1.29.0-6",
         "@types/bun": "^1.5.0",
