@@ -79,6 +79,16 @@ jobs:
           pip wheel -q . --no-deps -w out -C--build-option=--plat-name=${{ matrix.tag }}
           if [ "$RUNNER_OS" = Linux ]; then auditwheel show out/*.whl; auditwheel repair --plat ${{ matrix.tag }} -w checked out/*.whl; rm out/*.whl; mv checked/*.whl out; fi
           python -m zipfile -l out/*.whl
+      - name: Arial, as on the Mac where the STLs to compare with were made
+        if: runner.os == 'Linux'
+        run: |
+          dnf install -y -q bsdtar
+          curl -fsSL --retry 5 -o /tmp/arial.exe "https://downloads.sourceforge.net/project/corefonts/the%20fonts/final/arial32.exe"
+          echo "85297a4d146e9c87ac6f74822734bdee5f4b2a722d7eaa584b7f2cbf76f478f6  /tmp/arial.exe" | sha256sum -c
+          mkdir -p /tmp/arial /usr/share/fonts/truetype/msttcorefonts
+          bsdtar -xf /tmp/arial.exe -C /tmp/arial
+          mv /tmp/arial/Arial.TTF /usr/share/fonts/truetype/msttcorefonts/Arial.ttf
+          mv /tmp/arial/Arialbd.TTF /usr/share/fonts/truetype/msttcorefonts/Arial_Bold.ttf
       - name: tests, with the wheel in a clean environment
         run: |
           rm -r saber
