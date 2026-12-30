@@ -24,7 +24,9 @@ def shrink(shape, by):
     return Shape('shrink', [need(shape, 'shrink')], [number(by, 'by', 0)])
 
 
-def soften(shape, by=1):
+def soften(shape, by=1, inside=False):
+    if not isinstance(inside, bool):
+        raise TypeError('inside is True or False. The inward edges get the same radius, by')
     if is_number(shape) and shape == 0:
         return as_shape(0)
-    return Shape('soften', [need(shape, 'soften')], [number(by, 'by', 0)])
+    return Shape('soften inside' if inside else 'soften', [need(shape, 'soften')], [number(by, 'by', 0)])

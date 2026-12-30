@@ -2,37 +2,37 @@
 // gets its own section and radius, as large as there is room for, and the whole net is taken away in one go
 namespace engine
 
-pub fn softened(shape: Shape, by: f64, off: f64) -> Shape needs { Kernel } {
-    if shape.solid is .Some(solid) { return Shape { solid: .Some(solid.softened(by, off)) } }
+pub fn softened(shape: Shape, by: f64, inside: bool, off: f64) -> Shape needs { Kernel } {
+    if shape.solid is .Some(solid) {
+        let done = [if inside { body.softened_inside(by, off) } else { body.softened(by, off) } for body in solid.pieces()]
+        return Shape { solid: .Some(if done.len() == 0 { solid } else if done.len() == 1 { done[0] } else { boolean(done, .Add) }) }
+    }
     Shape { flats: [flat.with_round_corners(by, off) for flat in shape.flats] }
 }
-pub fn Solid.softened(solid: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
-    let done = [body.rounded(body.net(size, off, .Cut), .Cut) for body in solid.pieces()]
-    if done.len() == 0 { solid } else if done.len() == 1 { done[0] } else { boolean(done, .Add) }
+priv fn Solid.softened(body: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
+    let net = body.net(size, off, .Cut)
+    body.rounded(mut net, .Cut)
 }
 /// soften, with the sharp inward edges filled by the same radius
-pub fn Solid.softened_inside(solid: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
-    let done: Vec<Solid> = []
-    for body in solid.pieces() {
-        let all = body.net(size, off, .Cut)
-        let first = all.into_loops()
-        let round = body.rounded(first, .Cut)
-        let fill = round.net(size, off, .Add)
-        let full = round.rounded(fill, .Add)
-        let rest = full.net(size, off, .Cut)
-        rest.find_bed()
-        all.leave_out(first)
-        rest.without(first, all)
-        rest.without(fill, all)
-        done.push(full.rounded(rest, .Cut))
-    }
-    if done.len() == 0 { solid } else if done.len() == 1 { done[0] } else { boolean(done, .Add) }
+priv fn Solid.softened_inside(body: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
+    let all = body.net(size, off, .Cut)
+    let first = all.into_loops()
+    let cut = first.clone()
+    let round = body.rounded(mut cut, .Cut)
+    let fill = round.net(size, off, .Add)
+    let added = fill.clone()
+    let full = round.rounded(mut added, .Add)
+    let rest = full.net(size, off, .Cut)
+    rest.find_bed()
+    all.leave_out(first)
+    rest.without(first, all)
+    rest.without(fill, all)
+    full.rounded(mut rest, .Cut)
 }
 /// only the net is of the simpler solid: what is not rounded stays as it is
 priv fn Solid.net(body: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel } { net_of(body.simplified(STEP), size, off, how) }
 
-priv fn Solid.rounded(body: Solid, given: Net, how: How) -> Solid needs { Kernel } {
-    let net = given.clone()
+priv fn Solid.rounded(body: Solid, mut net: Net, how: How) -> Solid needs { Kernel } {
     // a part must not come out damaged: where something is wrong the edges get less, then nothing
     for attempt in 0..8u64 {
         let .Some(cutter) = net.cutter() else { return body }
