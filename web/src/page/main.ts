@@ -207,8 +207,9 @@ function tick(now: number) {
   if (!shown.playing) return
   const step = steps[Math.min(steps.length - 1, Math.floor(time))]
   if (now >= rest && !drawing && scenes && step) {
-    go(Math.min(until, Math.min(Math.floor(time) + 1, time + Math.min(50, now - last) / long_(step))))
-    if (Number.isInteger(time)) rest = now + REST
+    const past = Math.min(50, Math.max(0, now - last))  // the first frame can have begun before the click
+    go(Math.min(until, Math.floor(time) + 1, time + past / long_(step)))
+    if (past && Number.isInteger(time)) rest = now + REST
   }
   last = now
   if (steps.length && time >= until) return pause()
