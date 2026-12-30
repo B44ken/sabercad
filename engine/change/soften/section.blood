@@ -14,8 +14,8 @@ pub fn Net.end(net: Net, edge: u64, second: bool) -> End {
 }
 
 /// the points around a cut square to the edge, seen from its end: the tip, then from its left face to the right one, first two
-/// beside the rounding, then those of the rounding, then two beside it. each reaches a little out
-pub fn Net.section(net: Net, end: End) -> Vec<V3> {
+/// beside the rounding, then those of the rounding, then two beside it. each reaches a little out. and the middle of the ball
+pub fn Net.section(net: Net, end: End) -> (Vec<V3>, V3) {
     let place = net.points[end.at]
     let sides = [end.left, net.sides[end.left].back]
     let flat = [net.normals[sides[0] / 3], net.normals[sides[1] / 3]]
@@ -43,7 +43,7 @@ pub fn Net.section(net: Net, end: End) -> Vec<V3> {
     out.append_copy(arc)
     out.push(far_next)
     out.push(far_near)
-    out
+    (out, middle)
 }
 
 /// two points between the tip and where the ball touches, that lie a little outside a face that bends from flat to touch

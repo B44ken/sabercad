@@ -1,11 +1,12 @@
 // how large the radius can be at each corner of the net
 namespace engine
 
-priv const SLOPE: f64 = 0.5  // how fast a radius may change along an edge
-
 /// the largest radius at each corner, so that what is taken from a face leaves some of it
 pub fn Net.find_room(mut net: Net, off: f64) {
-    for edge in net.edges.clone() {
+    let meeting = Vec.filled<u64>(net.points.len(), 0)  // how many edges end at each corner
+    for edge in net.edges { for at in [edge.ends.0, edge.ends.1] { meeting[at] += 1 } }
+    for i in 0..net.edges.len() {
+        let edge = net.edges[i]
         let half = net.sides[edge.side].turn.min(3.1) / 2.0
         let reach = half.tan()  // how wide it gets for a radius of 1
         let tip = 1.0 / half.cos() - 1.0  // how far a pointed edge moves back for a radius of 1: by 0.6 sizes at most
@@ -20,7 +21,14 @@ pub fn Net.find_room(mut net: Net, off: f64) {
                 let facing = -walk.way.dot(net.sides[hit].inward)
                 if facing <= 0.3 { continue }
                 let share = if net.sides[hit].outward { facing / (1.0 + facing) } else { 1.0 }
-                limit = limit.min(0.95 * walk.gone * share / reach)
+                let room = 0.95 * walk.gone * share / reach
+                // one that meets this edge in a corner of the net: the room grows from there, and that only counts if the corner
+                // stays sharp
+                let other = net.sides[hit]
+                let corner = if first.from == other.from || first.from == other.to { first.from } else { first.to }
+                if meeting[corner] > 1 && (corner == other.from || corner == other.to) {
+                    net.edges[i].slope = net.edges[i].slope.min(room / place.minus(net.points[corner]).length())
+                } else { limit = limit.min(room) }
             }
         }
         // what one flat piece may turn
@@ -39,8 +47,7 @@ pub fn Net.drop_crowded(mut net: Net) -> bool {
         let sum = long.lookup(edge.run) ?? 0.0
         sum += edge.high - edge.low
         for end in [a, b] { if seen[end] { sum -= 10.0 * net.size; seen[end] = false } }
-        let (one, two): (f64, f64) = (if net.faded[a] { 0.0 } else { net.radii[a] }, if net.faded[b] { 0.0 } else { net.radii[b] })
-        if (one - two).abs() > 0.4 * net.size { sum -= 5.0 * net.size }
+        if !net.faded[a] && !net.faded[b] && (net.radii[a] - net.radii[b]).abs() > 0.4 * net.size { sum -= 5.0 * net.size }
         long.insert(edge.run, sum)
     }
     let before = net.edges.len()
@@ -55,7 +62,7 @@ pub fn Net.fade(mut net: Net) -> bool {
     while changes {
         changes = false
         for edge in net.edges {
-            let more = (edge.high - edge.low) * SLOPE
+            let more = (edge.high - edge.low) * edge.slope
             for (a, b) in [(edge.ends.0, edge.ends.1), (edge.ends.1, edge.ends.0)] {
                 if net.radii[a] > net.radii[b] + more { net.radii[a] = net.radii[b] + more; changes = true }
             }

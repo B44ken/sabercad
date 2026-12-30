@@ -3,8 +3,9 @@ namespace engine
 
 /// a side of a triangle: 3 * triangle + 0, 1 or 2. back: the same one of the triangle next to it
 @derive(Copy) pub struct Side { pub from: u64, pub to: u64, pub back: u64, pub way: V3, pub inward: V3, pub turn: f64, pub sharp: bool, pub outward: bool }
-/// a sharp outward edge or a piece of one, from `low` to `high` along its side. ends: corners of the net
-@derive(Copy) pub struct Edge { pub side: u64, pub ends: (u64, u64), pub low: f64, pub high: f64, pub bed: bool, pub run: u64 }
+/// a sharp outward edge or a piece of one, from `low` to `high` along its side. ends: corners of the net.
+/// slope: how fast its radius may grow from one end to the other
+@derive(Copy) pub struct Edge { pub side: u64, pub ends: (u64, u64), pub low: f64, pub high: f64, pub bed: bool, pub run: u64, pub slope: f64 }
 
 pub struct Net {
     pub size: f64
@@ -19,6 +20,7 @@ pub struct Net {
     pub pieces: u64  // of a round section
 }
 
+priv const SLOPE: f64 = 0.5
 priv const SHARP: f64 = 0.45  // radians an edge has to turn to count
 
 pub fn net_of(solid: Solid, size: f64, off: f64) -> Net needs { Kernel } {
@@ -70,7 +72,7 @@ priv fn Net.add_edges(mut net: Net) {
             let high = if last { length } else { step + k.to_f64() * (length - 2.0 * step) / (more - 1.0).max(1.0) }
             if !last { net.points.push(net.points[side.from].plus(side.way.times(high))) }
             let to = if last { side.to } else { net.points.len() - 1 }
-            net.edges.push(Edge { side: i, ends: (from, to), low, high, bed: on_bed, run: 0 })
+            net.edges.push(Edge { side: i, ends: (from, to), low, high, bed: on_bed, run: 0, slope: SLOPE })
             from = to
             low = high
         }
