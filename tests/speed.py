@@ -4,7 +4,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from saber import Cube, Disc, Grid, Line, Rectangle, RectangularPrism, Sphere, Square, Turn, soften
+from saber import Cube, Disc, Grid, Line, Rectangle, RectangularPrism, Scale, Sphere, Square, Turn, soften
 
 PLATE = Rectangle(200, 200) * Line(z=5)
 DRILL = Disc(d=3) * Line((0, 0, -1), (0, 0, 9))
@@ -25,6 +25,11 @@ def drilled_flat_one_by_one():
     return flat * Line(z=5)
 
 
+def scaled_copies():
+    holes = [Disc(d=3) * Line((0, 0, -1), (0, 0, 9)) * place for place in PLACES]
+    return PLATE - sum(map(lambda hole: hole @ Scale(1, 1.02, 1), holes))
+
+
 def pegs_one_by_one():
     part = PLATE
     for place in PLACES:
@@ -42,6 +47,7 @@ def turned_and_drilled():
 MODELS = {
     '400 holes in a loop': drilled_one_by_one,
     '400 holes in a flat, in a loop': drilled_flat_one_by_one,
+    '400 holes, each scaled': scaled_copies,
     '400 pegs in a loop': pegs_one_by_one,
     '300 holes, turned after each': turned_and_drilled,
     '2025 holes at once': lambda: PLATE - DRILL * Grid(45, 45, 4),

@@ -15,7 +15,8 @@ NAMES = 'points', 'a curve', 'a flat', 'a solid'
 class Shape:
     """points: arrays of three numbers. curves: arrays of points, joined by straight lines. flats: one for each plane.
     later: a solid that may still have to be worked out, or None. ball: if it is one, a matrix and a center: the ball of radius 1 times the matrix, moved there"""
-    ball = recipe = None  # recipe: see again.py
+    ball = recipe = None  # recipe and fine: see again.py
+    fine = np.inf
     __array_ufunc__ = None  # so that numpy leaves the operators to this class
 
     def __init__(self, points=(), curves=(), flats=(), solids=()):  # solids can be done or not
@@ -98,7 +99,7 @@ class Shape:
         if abs(np.linalg.det(matrix)) < 1e-12:
             raise ValueError('this matrix presses everything flat')
         scale = np.linalg.norm(matrix, 2)
-        larger = self.recipe and scale > 1.001
+        larger = self.recipe and scale > max(1.001, self.fine)
         return turned(drawn_again(self, scale) if larger else self, matrix)
 
 

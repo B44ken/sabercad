@@ -442,6 +442,11 @@ def _():
         a, b, c = points[triangles].transpose(1, 0, 2)
         out = np.cross(b - a, c - a)
         assert r - ((a * out).sum(1) / np.linalg.norm(out, axis=1)).min() <= .0205
+    for r in .3, 2, 5, 40:  # a matrix that needs no more sides draws nothing again, and one that does gets them
+        for size in 1.5, 2, 2.05, 2.1, 7:
+            for shape in Disc(r=r) @ Scale(size), Disc(r=r) @ Scale(size / 2) @ Scale(2), Disc(r=r) * (9, 0) @ Scale(size) * (1, 0):
+                ring, = shape.flats[0].outline.to_polygons()
+                assert len(ring) >= 32 and r * size * (1 - cos(pi / len(ring))) < .02 + 1e-6, (r, size, len(ring))
 
 
 @says()

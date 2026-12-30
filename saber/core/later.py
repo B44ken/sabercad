@@ -67,6 +67,10 @@ class LaterOutline(Later):
     """the same for outlines"""
     boolean = staticmethod(CrossSection.batch_boolean)
 
+    def __init__(self, *step, **named):
+        super().__init__(*step, **named)
+        self.columns = {}  # for each height the solid above it, as equal holes are often drilled many times
+
 
 def placed(solid, move):
     return solid if move is STAY else solid.transform(move[:, :3].T)

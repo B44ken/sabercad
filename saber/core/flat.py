@@ -1,9 +1,9 @@
 """flats: an outline and the plane it lies in"""
-from math import acos, ceil, pi, radians
+from math import acos, ceil, cos, pi, radians
 
 import numpy as np
 
-from .again import off
+from . import again
 from .later import LaterOutline
 from .solids import ADD, CrossSection, JoinType, triangulate
 
@@ -12,7 +12,10 @@ GRID = 2.0 ** 27  # manifold's outlines have their corners on this grid
 
 def sides(radius):
     """how many sides a circle gets. A multiple of four, so that its width is exact"""
-    return 4 * ceil(max(32, pi / acos(1 - off() / max(radius, off()))) / 4)
+    off = again.ROUND / again.larger
+    count = 4 * ceil(max(32, pi / acos(1 - off / max(radius, off))) / 4)
+    again.fine_up_to(again.ROUND / max(radius, 1e-9) / (1 - cos(pi / count)))
+    return count
 
 
 def on_grid(points):
@@ -78,8 +81,11 @@ class Flat:
     def pushed(self, way):
         """the solid it leaves behind when it moves along way, which leads out of the plane"""
         height = abs(way @ self.rows[2])
-        solid = self.outline.extrude(height)
-        solid = solid.warp_batch(lambda p: np.column_stack([on_grid(p[:, :2]), np.where(p[:, 2] > height / 2, height, 0)]))
+        solid = self.later.columns.get(height)
+        if solid is None:
+            solid = self.outline.extrude(height).warp_batch(
+                lambda p: np.column_stack([on_grid(p[:, :2]), np.where(p[:, 2] > height / 2, height, 0)]))
+            self.later.columns[height] = solid
         return solid.transform(np.column_stack([*self.rows[:2], way / height, self.origin]))
 
     def pieces(self):

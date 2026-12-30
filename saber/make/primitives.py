@@ -3,7 +3,7 @@ from math import ceil, cos, pi, radians, sin, sqrt
 
 import numpy as np
 
-from ..core.again import is_round, off
+from ..core.again import is_round, off, shared
 from ..core.flat import Flat, sides
 from ..core.matrix import is_point, number, point
 from ..core.shape import Shape, need
@@ -184,6 +184,11 @@ def flat(outline):
 @is_round
 def Disc(radius=None, *, r=None, diameter=None, d=None):
     r = radius_of('Disc', radius, r=r, diameter=diameter, d=d)
+    return disc(r)
+
+
+@shared
+def disc(r):
     return flat(CrossSection.circle(r, sides(r)))
 
 
