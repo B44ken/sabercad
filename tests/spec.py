@@ -699,6 +699,12 @@ def _():
     assert not any(soften(sum([])).parts)
 
 
+@says()
+def a_loose_crumb_is_no_error():
+    crumb = Shape(solids=[Cube(9).solid + (Cube(.01) * (20, 0)).solid])
+    near(soften(crumb).volume, soften(Cube(9)).volume, 1e-4)
+
+
 @says("Where by doesn't fit it takes less.")
 def _():
     arms = soften(L, 3)  # they are 2 wide: round ends, and as long as before
