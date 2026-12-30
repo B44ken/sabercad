@@ -156,6 +156,13 @@ jobs:
       - run: |
           pip install -q numpy "manifold3d>=3.5,<4"
           python web/tests/run.py
+      - name: the page, in Chrome
+        run: |
+          npm install -g bun
+          cd web
+          bun install --frozen-lockfile
+          bun run build
+          bun tests/page.ts
 
   draft:
     if: github.event_name != 'release' && github.ref_type == 'tag' # by hand on a branch it only tests
