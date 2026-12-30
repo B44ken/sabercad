@@ -17,7 +17,7 @@ builtins._saber_dict = lambda *all: OrderedDict(all)
 _hasattr = builtins.hasattr
 _NUMBERS = int, float, bool
 _LISTS = [list, tuple, dict, set, frozenset, range, map, zip, filter, enumerate, reversed, bytes, str,
-          type(x for x in ()), type({}.items())]
+          type(x for x in ()), type({}.items()), type(iter([])), type(iter({})), type(iter(range(1)))]
 
 
 def hasattr(x, name):
@@ -62,6 +62,8 @@ def splitext(path):
 
 _more = dict(hypot=hypot, dist=dist, prod=prod, comb=comb, tau=2 * math.pi, inf=float('inf'), nan=float('nan'))
 Module('math', **dict({name: getattr(math, name) for name in dir(math) if name[0] != '_'}, **_more))
+sys.path.insert(0, '/lib')  # before the random of MicroPython
+sys.modules.pop('random', None)
 Module('types', ModuleType=(type(sys), Module))
 os.path.splitext = splitext
 Module('typing', **{name: object for name in (
