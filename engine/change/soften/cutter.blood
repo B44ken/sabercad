@@ -106,6 +106,19 @@ priv fn Net.build(mut net: Net) -> (Cutter, Vec<u64>, Vec<u64>) {
                     }
                     if apart(one, two) > most { misfit.push(at) }
                 }
+                // where they lie on two faces with an inward edge between them, both end on that edge
+                for (end, half) in [(3u64, 1u64), (one.len() - 3, one.len() - 1)] {
+                    let left = end == 3
+                    let own = net.normals[if left { a.left / 3 } else { net.sides[a.left].back / 3 }]
+                    let other = net.normals[if left { net.sides[b.left].back / 3 } else { b.left / 3 }]
+                    if own.dot(other) >= SHARP.cos() { continue }
+                    let first = a.way.times(-one[end].dot(other) / a.way.dot(other))
+                    let second = b.way.times(-two[end].dot(own) / b.way.dot(own))
+                    for (k, share) in [(end, 1.0f64), ((end + half) / 2, 1.0f64), (half, 0.5f64)] {
+                        one[k] = one[k].plus(first.times(share))
+                        two[k] = two[k].plus(second.times(share))
+                    }
+                }
                 let ring = [place.plus(one[k].plus(two[k]).times(0.5)) for k in 0..one.len()]
                 let names = out.add_points(ring)
                 for name in names { out.loose[name] = true }

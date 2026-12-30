@@ -22,7 +22,7 @@ pub fn Net.section(net: Net, end: End) -> (Vec<V3>, V3) {
     let touch = flat
     let deep: [f64; 2] = [0.0, 0.0]
     let middle = ball_between(touch, deep, end.radius)
-    for _ in 0..4 {  // where the ball touches, a curved face can have another direction
+    for round in 0..4u64 {  // where the ball touches, a curved face can have another direction
         let moved = false
         for k in 0..2 {
             let setback = middle.plus(touch[k].times(end.radius)).dot(net.sides[sides[k]].inward).max(0.0)
@@ -30,6 +30,8 @@ pub fn Net.section(net: Net, end: End) -> (Vec<V3>, V3) {
             let there = net.normals[walk.face]
             let normal = there.minus(end.way.times(there.dot(end.way))).unit()
             moved = moved || normal.dot(touch[k]) < 1.0 - 1e-5
+            // back and forth between two faces: it touches the ridge between them, and looks between their directions
+            if round == 3 { normal = normal.plus(touch[k]).unit() }
             touch[k] = normal
             deep[k] = normal.dot(walk.place.minus(place))
         }
