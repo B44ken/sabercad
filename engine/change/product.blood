@@ -29,7 +29,7 @@ pub fn product(a: Shape, b: Shape, off: f64) -> Shape needs { Kernel } {
             } }
         }
     } }
-    if a.solid is .Some(one) && b.solid is .Some(two) {
+    if a.solid is .Some(one) && b.solid is .Some(two) && one.triangle_count() > 0 && two.triangle_count() > 0 {
         out.solids.push(if b.ball is .Some(ball) { times_ball(one, ball, off) } else if a.ball is .Some(ball) { times_ball(two, ball, off) } else { one.minkowski(two) })
     }
     for solid in out.solids { out.columns.push(Shape { solid: .Some(solid) }) }
