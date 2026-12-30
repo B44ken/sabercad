@@ -19,7 +19,7 @@ pub struct Net {
     pub radii: Vec<f64>  // of each point, where edges end
     pub faded: Vec<bool>  // the points where no round corner is possible
     pub open: Vec<bool>  // the points where an edge goes on through the faces across its end
-    pub pieces: u64  // of a round section
+    pub off: f64  // how much a round section may be off
 }
 
 priv const SLOPE: f64 = 0.5
@@ -51,13 +51,13 @@ pub fn net_of(solid: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel
         if sharp && !outward { hollow[from] = true; hollow[to] = true }
     }
     let Mesh { corners, triangles: all } = move mesh
-    let net = Net { how, size, points: corners, triangles: all, normals, sides, hollow, edges: [], radii: [], faded: [], open: [], pieces: 2 }
+    let net = Net { how, size, points: corners, triangles: all, normals, sides, hollow, edges: [], radii: [], faded: [], open: [], off }
     net.add_edges()
     net.radii = Vec.filled<f64>(net.points.len(), size)
     net.faded = Vec.filled<bool>(net.points.len(), false)
     net.open = Vec.filled<bool>(net.points.len(), false)
     net.hollow.append_move(Vec.filled<bool>(net.points.len() - net.hollow.len(), false))
-    net.find_room(off)
+    net.find_room()
     net
 }
 
@@ -97,13 +97,17 @@ priv fn Net.add_edges(mut net: Net) {
     for i in 0..net.edges.len() { net.edges[i].run = name[net.edges[i].ends.0] }
 }
 
+/// how many flat pieces the section of an edge needs. one is enough for the bevel on the bed
+pub fn Net.pieces(net: Net, edge: Edge, radius: f64) -> u64 {
+    if edge.bed { 1 } else { (net.sides[edge.side].turn / one_piece(radius, net.off)).ceil().to_u64() }
+}
 /// about how much is taken away
 pub fn Net.expected(net: Net) -> f64 {
     let sum: f64 = 0.0
     for edge in net.edges {
         let half = net.sides[edge.side].turn.min(2.8) / 2.0
         let size = net.radii[edge.ends.0].max(net.radii[edge.ends.1])
-        let count = if edge.bed { 1.0 } else { net.pieces.to_f64() }  // flat pieces take away more than a true arc
+        let count = net.pieces(edge, size).to_f64()  // flat pieces take away more than a true arc
         let area = half.tan() - count / 2.0 * (2.0 * half / count).sin()
         sum += size * size * area * (edge.high - edge.low)
     }

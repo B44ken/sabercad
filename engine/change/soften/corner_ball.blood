@@ -1,7 +1,7 @@
 // the piece of a ball where three edges of the net meet
 namespace engine
 
-pub fn Cutter.add_ball(mut out: Cutter, net: Net, place: V3, here: Vec<u64>, ends: Vec<End>) -> bool {
+pub fn Cutter.add_ball(mut out: Cutter, net: Net, place: V3, here: Vec<u64>, ends: Vec<End>, n: u64) -> bool {
     let one = [net.normals[ends[i].left / 3] for i in here]
     let two = [net.normals[net.sides[ends[i].left].back / 3] for i in here]
     // the right side of one is the left one of the next. on the bed the one across has to be the round one
@@ -17,7 +17,6 @@ pub fn Cutter.add_ball(mut out: Cutter, net: Net, place: V3, here: Vec<u64>, end
     }
     let matrix = Matrix { x: normals[0], y: normals[1], z: normals[2] }
     if matrix.det().abs() <= 0.1 { return false }
-    let n = net.pieces
     let radius = ends[here[0]].radius
     let tip = v3(1.0, 1.0, 1.0).at(matrix.inverse().flipped())  // as far out along each normal as the others
     let middle = place.minus(tip.times(radius))
@@ -26,12 +25,14 @@ pub fn Cutter.add_ball(mut out: Cutter, net: Net, place: V3, here: Vec<u64>, end
     let touch = out.add_points(on)
     let beside = out.add_points([on[k].plus(normals[k].times(OUT)) for k in 0..3u64])
     let halfway = out.add_points([place.plus(on[k]).times(0.5).plus(normals[k].times(OUT)) for k in 0..3u64])
+    let bevel = ends[here[turned[0]]].bed && ends[here[turned[2]]].bed
     let along: Vec<Vec<u64>> = []
     for k in 0..3 {
         let next = (k + 1) % 3
-        let arc = between(normals[k], normals[next], n, ends[here[turned[k]]].bed)
+        let count = if bevel && k != 1 { 1 } else { n }
+        let arc = between(normals[k], normals[next], count, ends[here[turned[k]]].bed)
         let names: Vec<u64> = [touch[k]]
-        names.append_move(out.add_points([middle.plus(arc[i].times(radius)) for i in 1..n]))
+        names.append_move(out.add_points([middle.plus(arc[i].times(radius)) for i in 1..count]))
         names.push(touch[next])
         let ring: Vec<u64> = [tip_name, halfway[k], beside[k]]
         ring.append_copy(names)
@@ -39,6 +40,10 @@ pub fn Cutter.add_ball(mut out: Cutter, net: Net, place: V3, here: Vec<u64>, end
         ring.push(halfway[next])
         out.rings[here[turned[k]]] = move ring
         along.push(move names)
+    }
+    if bevel {
+        for i in 0..n { out.triangles.push(Triangle { a: touch[0], b: along[1][i], c: along[1][i + 1] }) }
+        return true
     }
     // rows of points from the first of the three to the arc across
     let above: Vec<u64> = [touch[0]]

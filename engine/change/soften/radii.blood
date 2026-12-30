@@ -2,7 +2,7 @@
 namespace engine
 
 /// the largest radius at each corner, so that what is taken from a face leaves some of it
-pub fn Net.find_room(mut net: Net, off: f64) {
+pub fn Net.find_room(mut net: Net) {
     let meeting = Vec.filled<u64>(net.points.len(), 0)  // how many edges end at each corner
     for edge in net.edges { for at in [edge.ends.0, edge.ends.1] { meeting[at] += 1 } }
     for i in 0..net.edges.len() {
@@ -31,9 +31,6 @@ pub fn Net.find_room(mut net: Net, off: f64) {
                 } else { limit = limit.min(room) }
             }
         }
-        // what one flat piece may turn
-        let flat = 2.0 * (1.0 - (off / limit).min(1.0)).acos()
-        net.pieces = std.num.clamp((2.0 * half / flat - 0.05).ceil().to_u64(), net.pieces, 8)
         for end in [edge.ends.0, edge.ends.1] { net.radii[end] = net.radii[end].min(limit) }
     }
 }

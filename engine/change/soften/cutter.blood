@@ -2,13 +2,13 @@
 namespace engine
 
 /// the cutter as it grows. a ring: the numbers of the points around the section at one end of an edge. loose: the points of a
-/// section between two edges, that can give way to one next to it
-pub struct Cutter { points: Vec<V3>, loose: Vec<bool>, triangles: Vec<Triangle>, rings: Vec<Vec<u64>> }
+/// section between two edges, that can give way to one next to it. bent: the points beside a rounding that are needed
+pub struct Cutter { points: Vec<V3>, loose: Vec<bool>, bent: Vec<bool>, triangles: Vec<Triangle>, rings: Vec<Vec<u64>> }
 
 /// what goes. a corner that can't be round, or that reaches further than its edge is long, gets less
 pub fn Net.cutter(mut net: Net) -> Option<Mesh> {
     let tight = Vec.filled<bool>(net.points.len(), false)
-    let out = Cutter { points: [], loose: [], triangles: [], rings: [] }
+    let out = Cutter { points: [], loose: [], bent: [], triangles: [], rings: [] }
     for _ in 0..10 {
         if net.edges.len() == 0 { return .None }
         let (cutter, misfit, crossed) = net.build()
@@ -40,8 +40,8 @@ priv fn Net.join(net: Net, mut out: Cutter) -> Vec<u64> {
         for i in 0..net.edges.len() {
             let Edge { side, ends, .. } = net.edges[i]
             let two = flipped(out.rings[2 * i + 1])
-            for k in 0..two.len() {
-                let (a, b) = (final_name(same, out.rings[2 * i][k]), final_name(same, two[k]))
+            for (k, l) in rungs(out.rings[2 * i].len(), two.len()) {
+                let (a, b) = (final_name(same, out.rings[2 * i][k]), final_name(same, two[l]))
                 if a == b || out.points[b].minus(out.points[a]).dot(net.sides[side].way) >= -1e-3 { continue }
                 if !out.loose[a] && !out.loose[b] {
                     for at in [ends.0, ends.1] { if !crossed.contains(at) { crossed.push(at) } }
@@ -50,6 +50,7 @@ priv fn Net.join(net: Net, mut out: Cutter) -> Vec<u64> {
                 let (stays, goes) = if out.loose[a] { (b, a) } else { (a, b) }
                 if out.loose[stays] { out.points[stays] = out.points[a].plus(out.points[b]).times(0.5) }
                 same[goes] = stays
+                out.bent[stays] = true
                 changes = true
             }
         }
@@ -68,21 +69,81 @@ priv fn Net.rise(net: Net, mut out: Cutter, ends: Vec<End>, ways: Vec<(V3, V3)>)
     let more = Vec.filled<V3>(out.points.len(), V3 {})
     for i in 0..net.edges.len() {
         let (one, two) = (out.rings[2 * i].clone(), flipped(out.rings[2 * i + 1]))
-        let n = one.len()
+        let (n, m) = (one.len(), two.len())
         let end = ends[2 * i]
         let place = net.points[end.at].plus(end.way.times(1e-3))
-        for (at, beside, tip, side, here, there) in [(3u64, 2u64, 1u64, end.left, ways[2 * i].0, ways[2 * i + 1].1),
-            (n - 3, n - 2, n - 1, net.sides[end.left].back, ways[2 * i].1, ways[2 * i + 1].0)] {
-            let high = net.height(side, place, out.points[one[at]], out.points[two[at]], (here, there))
+        for (from, to, side, here, there) in [([3u64, 2, 1], [3u64, 2, 1], end.left, ways[2 * i].0, ways[2 * i + 1].1),
+            ([n - 3, n - 2, n - 1], [m - 3, m - 2, m - 1], net.sides[end.left].back, ways[2 * i].1, ways[2 * i + 1].0)] {
+            let high = net.height(side, place, out.points[one[from[0]]], out.points[two[to[0]]], (here, there))
             // behind the faces of a fill is the part, and that can be thin
             if net.how == .Add { high = high.min(ends[2 * i].radius.max(ends[2 * i + 1].radius) / 2.0) }
-            for k in [beside, tip] {
-                if high > more[one[k]].length() { more[one[k]] = here.times(high) }
-                if high > more[two[k]].length() { more[two[k]] = there.times(high) }
+            for k in 1..3 {
+                let (a, b) = (one[from[k]], two[to[k]])
+                if high > more[a].length() { more[a] = here.times(high) }
+                if high > more[b].length() { more[b] = there.times(high) }
+                if k == 1 && high > 1e-9 { out.bent[a] = true; out.bent[b] = true }
             }
         }
     }
     for i in 0..more.len() { out.points[i] = out.points[i].plus(more[i]) }
+}
+/// where nothing is in the way the two points beside a rounding are not needed, or the one halfway: straight to the tip
+priv fn Cutter.leave_out_beside(mut out: Cutter) {
+    let same = [i for i in 0..out.points.len()]
+    for ring in out.rings {
+        let n = ring.len()
+        for (beside, half) in [(ring[2], ring[1]), (ring[n - 2], ring[n - 1])] {
+            if out.bent[half] { continue }
+            same[half] = ring[0]
+            if !out.bent[beside] { same[beside] = ring[0] }
+        }
+    }
+    for i in 0..out.rings.len() { out.rings[i] = [same[at] for at in out.rings[i]] }
+    let old = out.triangles.clone()
+    out.triangles = []
+    for t in old { out.add(same[t.a], same[t.b], same[t.c]) }
+}
+priv fn Cutter.add(mut out: Cutter, a: u64, b: u64, c: u64) {
+    if a != b && b != c && c != a { out.triangles.push(Triangle { a, b, c }) }
+}
+/// which points of two rings of these lengths belong together, one or both one further each time. equal ones: each to its own
+priv fn rungs(one: u64, two: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = [(0, 0)]
+    let (i, j): (u64, u64) = (0, 0)
+    while i + 1 < one || j + 1 < two {
+        let (a, b) = (share(i + 1, one), share(j + 1, two))
+        let (here, there) = (share(i, one), share(j, two))
+        if (a - b).abs() < 1e-9 { i += 1; j += 1 } else if (a - there).abs() < (b - here).abs() { i += 1 } else { j += 1 }
+        out.push((i, j))
+    }
+    out
+}
+/// how far around a ring a point is: the rounding from 0 to 1, those before it and after it whole steps
+priv fn share(at: u64, count: u64) -> f64 {
+    let (k, pieces) = (at.to_f64() - 3.0, count.to_f64() - 6.0)
+    if k < 0.0 { k } else if k <= pieces { k / pieces } else { 1.0 + k - pieces }
+}
+/// how many pieces the rounding gets at each point of the net: what the edge there needs that needs the most. where sections can
+/// reach past each other both have the same
+priv fn Net.counts(net: Net) -> Vec<u64> {
+    let out = Vec.filled<u64>(net.points.len(), 1)
+    for edge in net.edges { for at in [edge.ends.0, edge.ends.1] {
+        let count = net.pieces(edge, net.radii[at])
+        if count > out[at] { out[at] = count }
+    } }
+    let changes = true
+    while changes {
+        changes = false
+        for edge in net.edges {
+            let (a, b) = edge.ends
+            if out[a] == out[b] || edge.high - edge.low > net.radii[a] + net.radii[b] { continue }
+            let count = if out[a] > out[b] { out[a] } else { out[b] }
+            out[a] = count
+            out[b] = count
+            changes = true
+        }
+    }
+    out
 }
 priv fn final_name(same: Vec<u64>, at: u64) -> u64 {
     let out = at
@@ -98,34 +159,35 @@ priv fn flipped<T: std.Clone>(ring: Vec<T>) -> Vec<T> {
 
 /// one mesh around all edges, the corners where the sections of two edges don't fit together, and those where they cross
 priv fn Net.build(mut net: Net) -> (Cutter, Vec<u64>, Vec<u64>) {
-    let out = Cutter { points: [], loose: [], triangles: [], rings: [[] for _ in 0..2 * net.edges.len()] }
+    let out = Cutter { points: [], loose: [], bent: [], triangles: [], rings: [[] for _ in 0..2 * net.edges.len()] }
     let misfit: Vec<u64> = []
     let ends = [net.end(i / 2, i % 2 == 1) for i in 0..2 * net.edges.len()]
     let meeting: Vec<Vec<u64>> = [[] for _ in net.points]  // the ends at each point
     for i in 0..ends.len() { meeting[ends[i].at].push(i) }
     let walls = net.walls(ends, meeting)
+    let counts = net.counts()
     for at in 0..net.points.len() {
         let here = meeting[at]
         net.faded[at] = false
         if here.len() == 0 { continue }
         let place = net.points[at]
-        if here.len() == 3 && !net.hollow[at] && out.add_ball(net, place, here, ends) { continue }
-        let sections = [net.section(ends[i], here.len() == 1) for i in here]
+        if here.len() == 3 && !net.hollow[at] && out.add_ball(net, place, here, ends, counts[at]) { continue }
+        let sections = [net.section(ends[i], counts[at], here.len() == 1) for i in here]
         let wild = false
-        for section in sections { for p in section.0 { wild = wild || p.largest() > 4.0 * net.size } }
+        for section in sections { for p in section.points { wild = wild || p.largest() > 4.0 * net.size } }
         if here.len() == 2 && !wild {
             // the ring lies in the plane between the two edges
             let (a, b) = (ends[here[0]], ends[here[1]])
             let plane = a.way.minus(b.way)
             if plane.length() > 0.2 {
-                let other = flipped(sections[1].0)
-                let one = [onto(p, plane, a.way) for p in sections[0].0]
+                let other = flipped(sections[1].points)
+                let one = [onto(p, plane, a.way) for p in sections[0].points]
                 let two = [onto(p, plane, b.way) for p in other]
                 let most = (0.2 * a.radius).max(5e-3)
                 if apart(one, two) > most {
                     // edges that turn by different angles: their sections meet where the middles of both balls do
                     let sum = a.way.plus(b.way)
-                    let between = onto(sections[0].1, plane, a.way).minus(onto(sections[1].1, plane, b.way))
+                    let between = onto(sections[0].middle, plane, a.way).minus(onto(sections[1].middle, plane, b.way))
                     let along = -between.dot(sum) / sum.dot(sum).max(1e-12)
                     for k in 1..one.len() {
                         one[k] = one[k].plus(a.way.times(along))
@@ -149,20 +211,22 @@ priv fn Net.build(mut net: Net) -> (Cutter, Vec<u64>, Vec<u64>) {
                 let ring = [place.plus(one[k].plus(two[k]).times(0.5)) for k in 0..one.len()]
                 let names = out.add_points(ring)
                 for name in names { out.loose[name] = true }
+                if sections[0].bent || sections[1].bent { for name in names { out.bent[name] = true } }
                 out.rings[here[1]] = flipped(names)
                 out.rings[here[0]] = move names
                 continue
             }
         }
-        let lone: Option<Vec<V3>> = if here.len() == 1 && !wild { net.lone(ends[here[0]], sections[0].0, walls.lookup(at) ?? []) } else { .None }
+        let lone: Option<Vec<V3>> = if here.len() == 1 && !wild { net.lone(ends[here[0]], sections[0].points, walls.lookup(at) ?? []) } else { .None }
         net.faded[at] = lone.is_none()
         for k in 0..here.len() {
             let .Some(ring) = lone else {  // it ends in one point
                 let name = out.add_points([place])[0]
-                out.rings[here[k]] = Vec.filled<u64>(sections[k].0.len(), name)
+                out.rings[here[k]] = Vec.filled<u64>(sections[k].points.len(), name)
                 continue
             }
             let names = out.add_points([place.plus(p) for p in ring])
+            if sections[k].bent { for name in names { out.bent[name] = true } }
             for j in 1..names.len() - 1 { out.triangles.push(Triangle { a: names[0], b: names[j], c: names[j + 1] }) }
             out.rings[here[k]] = move names
         }
@@ -170,14 +234,15 @@ priv fn Net.build(mut net: Net) -> (Cutter, Vec<u64>, Vec<u64>) {
     let ways = [out.faces_of(ring) for ring in out.rings]
     let crossed = net.join(mut out)
     net.rise(mut out, ends, ways)
+    out.leave_out_beside()
     for i in 0..net.edges.len() {
         let one = out.rings[2 * i].clone()
         let two = flipped(out.rings[2 * i + 1])
-        for k in 0..one.len() {
-            let next = (k + 1) % one.len()
-            for t in [Triangle { a: one[k], b: two[k], c: two[next] }, Triangle { a: one[k], b: two[next], c: one[next] }] {
-                if t.a != t.b && t.b != t.c && t.c != t.a { out.triangles.push(t) }
-            }
+        let steps = rungs(one.len(), two.len())
+        for i in 0..steps.len() {
+            let ((a, b), (c, d)) = (steps[i], steps[(i + 1) % steps.len()])
+            out.add(one[a], two[b], two[d])
+            out.add(one[a], two[d], one[c])
         }
     }
     (out, misfit, crossed)
@@ -207,6 +272,7 @@ pub fn Cutter.add_points(mut out: Cutter, points: Vec<V3>) -> Vec<u64> {
     let first = out.points.len()
     out.points.append_copy(points)
     out.loose.append_move(Vec.filled<bool>(points.len(), false))
+    out.bent.append_move(Vec.filled<bool>(points.len(), false))
     [i for i in first..out.points.len()]
 }
 
