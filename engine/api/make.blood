@@ -36,6 +36,7 @@ priv fn Graph.make_new(mut g: Graph, what: str, shapes: [u64], numbers: [f64], t
         "svg" => g.made(.Path { strokes: strokes_of(n[1..]), closed: n[0] != 0.0 })?,
         "text" => g.made(.Text { letters: letters_of(font, text, n[0])? })?,
         "sphere" => g.made(.Sphere { radius: n[0] })?,
+        "cone" => g.made(.Cone { r1: n[0], r2: n[1], h: n[2] })?,
         "thread" => g.made(.Thread { radius: n[0], pitch: n[1], length: n[2] })?,
         "box" => g.given(Flat { outline: rectangle(n[0], n[1]), plane: ground().moved(v3(0.0, 0.0, -n[2] / 2.0)) }.column(v3(0.0, 0.0, n[2]))),
         "add" => g.add(shapes[0], shapes[1])?,

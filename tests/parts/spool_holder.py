@@ -33,8 +33,8 @@ body = soften(profile * Line((0, 0, width)), 1.2)
 
 # countersunk screw hole, head on the +z side, then turned to face out from the wall
 screw = (Disc(d=4.5) * Line((0, 0, -plate - 1), (0, 0, 0))
-         + hull(Disc(d=4.5) * (0, 0, -2.5), Disc(d=9.5))
-         + Disc(d=9.5) * Line((0, 0, 1))) @ Facing((1, 0, 0))
+         + Cylinder(h=2.5, d=4.5, d2=9.5) * (0, 0, -2.5)
+         + Cylinder(h=1, d=9.5)) @ Facing((1, 0, 0))
 
 holes = screw * [(plate, arm/2 + 12, width/2), (plate, -brace - 14, width/2)]
 

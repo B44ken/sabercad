@@ -39,9 +39,9 @@ def section(r, chord, thick):
 blade = sum(hull(section(*p), section(*q)) for p, q in zip(stations, stations[1:]))
 
 # trims the tips to 120 mm and the underside flat to the bed
-blade = blade & Disc(r=R) * Line((0, 0, 30))
+blade = blade & Cylinder(h=30, r=R)
 
-hub = Disc(r=hub_r) * Line((0, 0, hub_h))
+hub = Cylinder(h=hub_h, r=hub_r)
 prop = hub + sum(blade @ Turn(z=k * 120) for k in range(3))
 prop = prop - Disc(d=bore) * Line((0, 0, -1), (0, 0, 30))
 

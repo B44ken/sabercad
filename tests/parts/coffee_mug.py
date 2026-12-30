@@ -10,8 +10,8 @@ floor = 5
 R = diameter / 2
 inner = R - wall
 
-body = Disc(r=R) * Line((0, 0, height))
-cavity = Disc(r=inner) * Line(start=(0, 0, floor), end=(0, 0, height + 10))
+body = Cylinder(h=height, r=R)
+cavity = Cylinder(h=height, r=inner) * (0, 0, floor)
 
 # handle path: x = distance from the mug's axis, y = height (stood upright by Turn)
 path = Spline(

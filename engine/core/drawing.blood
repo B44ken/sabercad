@@ -48,6 +48,7 @@ priv fn Graph.fine_up_to(g: Graph, id: u64, larger: f64) -> f64 {
     let out = match node.make {
         .Disc { radius } | .Sphere { radius } | .Thread { radius, .. } => fine_up_to(radius, node.off, larger)
         .Arc(arc) => fine_up_to(arc.x.length(), node.off, larger)
+        .Cone { r1, r2, .. } => fine_up_to(r1.max(r2), node.off, larger)
         .Times { a, b } => if (g.nodes[a].kind.curves || g.nodes[b].kind.curves) && (g.nodes[a].kind.solid || g.nodes[b].kind.solid) { larger } else { std.f64.INFINITY }
         .Given | .Add { .. } | .Cut { .. } | .Placed { .. } | .Hull(_) => std.f64.INFINITY
         _ => larger
@@ -66,6 +67,7 @@ pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape needs { Ker
             solid: .Some(sphere(radius, 4 * (0.4 * sides(radius, off).to_f64()).ceil().to_u64()))  // lies up to 8/3 as deep as a circle: 1.6 ~ sqrt(8/3) more sides
             ball: .Some(Ball { matrix: identity().scaled(radius), center: V3 {} })
         },
+        .Cone { r1, r2, h } => Shape { solid: .Some(cone(r1, r2, h, sides(r1.max(r2), off))) },
         .Thread { radius, pitch, length } => Shape { solid: .Some(thread(radius, pitch, length, off)?.solid()) },
         .Arc(arc) => Shape { curves: [line_through(arc.points(off))?] },
         .Spline { points, closed } => Shape { curves: [line_through(spline_through(points, closed, off)?)?] },
@@ -90,4 +92,14 @@ pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape needs { Ker
         .Soften { by, inside, .. } => softened(args[0], by, inside, off),
         .Given | .Cut { .. } => Shape {},  // these are never drawn from here
     }
+}
+/// two circles with as many corners each, or one and a point, and what lies between
+priv fn cone(r1: f64, r2: f64, h: f64, around: u64) -> Solid needs { Kernel } {
+    let corners: Vec<V3> = []
+    let ends: Vec<(f64, f64)> = [(r1, 0.0), (r2, h)]
+    for (r, z) in ends {
+        if r == 0.0 { corners.push(v3(0.0, 0.0, z)); continue }
+        for p in all_of(circle(r, around).neat_rings()) { corners.push(v3(p.x, p.y, z)) }
+    }
+    hull_of(corners)
 }

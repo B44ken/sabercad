@@ -270,6 +270,13 @@ def Sphere(radius: float | None = None, *, r: float | None = None, diameter: flo
            d: float | None = None) -> Shape: ...
 
 
+def Cylinder(*, h: float, r: float | None = None, r2: float | None = None, d: float | None = None,
+             d2: float | None = None) -> Shape:
+    """On z = 0, r at the bottom and r2 at z = h, which is r if left out; 0 is a point. d and d2 do too.
+    A countersunk hole: Disc(d=4.5) * Line(z=-20) + Cylinder(h=2.25, d=4.5, d2=9) * (0, 0, -2.25)"""
+    ...
+
+
 def Cube(size: float) -> Shape: ...
 
 
@@ -292,8 +299,7 @@ def hull(shapes: Iterable[SetLike], /) -> Shape: ...
 def hull(*shapes: SetLike) -> Shape: ...
 def hull(*shapes: object) -> Shape:
     """The smallest convex solid around all of them, or flat if they all lie in one plane. hull(parts) takes a list too.
-    hull(Disc(r=5), Disc(r=2) * (0, 0, 3)) is a cone, and this cuts a countersunk hole from the top at z = 0:
-    Disc(d=4.5) * Line(z=-20) + hull(Disc(d=9), Disc(d=4.5) * (0, 0, -2.25))"""
+    hull(Sphere(r=5), Sphere(r=2) * (20, 0, 0)) is a rounded arm that gets thinner."""
     ...
 
 
