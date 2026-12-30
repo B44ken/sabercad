@@ -3,7 +3,7 @@ namespace engine
 
 /// what can be made. numbers: points as three, a matrix as nine, angles in degrees
 pub fn Graph.make(mut g: Graph, what: str, shapes: [u64], numbers: [f64], text: str, font: [u8]) -> u64 needs { Kernel } fails { Bad } {
-    let key = key_of(what, shapes, numbers)
+    let key = key_of(what, shapes, numbers, g.off)
     if key.len() > 0 && g.known.lookup(key) is .Some(id) { return g.hold(id) }
     let out = g.make_new(what, shapes, numbers, text, font)?
     // only what still holds on to the shapes in the key: the number of one that is gone soon belongs to another
@@ -11,9 +11,10 @@ pub fn Graph.make(mut g: Graph, what: str, shapes: [u64], numbers: [f64], text: 
     out
 }
 /// what is often made again just the same
-priv fn key_of(what: str, shapes: [u64], numbers: [f64]) -> Vec<u64> {
+priv fn key_of(what: str, shapes: [u64], numbers: [f64], off: f64) -> Vec<u64> {
     let out: Vec<u64> = match what { "disc" => [1], "line" => [2], "times" => [3], "thread" => [4], _ => return [] }
     if numbers.len() > 6 { return [] }
+    out.push(off.to_bits())
     for one in shapes { out.push(one) }
     for x in numbers { out.push(x.to_bits()) }
     out
@@ -21,6 +22,7 @@ priv fn key_of(what: str, shapes: [u64], numbers: [f64]) -> Vec<u64> {
 priv fn Graph.make_new(mut g: Graph, what: str, shapes: [u64], numbers: [f64], text: str, font: [u8]) -> u64 needs { Kernel } fails { Bad } {
     let n = numbers
     match what {
+        "precision" => { g.off = n[0]; g.hold(0) }  // no new shape
         "points" => g.given(Shape { points: without_doubles(points_of(n)) }),
         "line" => g.given(Shape { curves: [line_through(points_of(n))?] }),
         "arc through" => g.made(.Arc(arc_through(point_at(n, 0), point_at(n, 3), point_at(n, 6))?))?,

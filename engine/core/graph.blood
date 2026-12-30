@@ -30,15 +30,16 @@ pub struct Node {
     pub kind: Kind
     pub round: bool  // whether it has to be drawn again when it gets larger
     pub depth: u64  // how many steps of + - & and moves lead here
+    pub off: f64  // mm that a curve may be off at its final size
     pub held: u64  // how often Python holds it
     pub parents: u64  // how many others are made from it
     pub drawn: Vec<Drawn>
     pub key: Vec<u64> = []  // under which it is known, if it is
 }
 
-/// off: mm that a curve may be off. nodes: the first is the empty shape. free: places of nodes that are gone. answer: what
+/// off: mm that a curve may be off in what is made from now on. Python says it before the first shape. nodes: the first is the empty shape. free: places of nodes that are gone. answer: what
 /// the last call has to say. known: simple shapes by what makes them, so that 400 equal holes are one
-pub struct Graph { pub off: f64 = ROUND, pub nodes: Vec<Node>, pub free: Vec<u64> = [], pub answer: Vec<u8> = [], pub known: Map<Vec<u64>, u64> = Map.new() }
+pub struct Graph { pub off: f64 = 0.0, pub nodes: Vec<Node>, pub free: Vec<u64> = [], pub answer: Vec<u8> = [], pub known: Map<Vec<u64>, u64> = Map.new() }
 
 pub fn Make.args(make: Make) -> Vec<u64> {
     match make {
@@ -109,7 +110,7 @@ priv fn Graph.insert(mut g: Graph, move make: Make, move kind: Kind) -> u64 {
         round = round || node.round
     }
     for a in args { g.nodes[a].parents += 1 }
-    let node = Node { make, kind, round, depth, held: 1, parents: 0, drawn: [] }
+    let node = Node { make, kind, round, depth, off: g.off, held: 1, parents: 0, drawn: [] }
     if g.free.try_pop() is .Some(id) {
         g.nodes[id] = move node
         id

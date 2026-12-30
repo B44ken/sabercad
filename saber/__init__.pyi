@@ -119,7 +119,13 @@ def Scale(*size: float | Vec3, **axes: float) -> Matrix:
     ...
 
 
-# Round things have as many sides as it takes to be at most 0.02 mm off at the final size, also after
+def precision(mm: float = 0.02) -> None:
+    """How far a curve may be off, at its final size. It holds for the whole script,
+    so it comes first, before any shape."""
+    ...
+
+
+# Round things have as many sides as it takes to be at most precision mm off at the final size, also after
 # @ Scale, and at least 16. They take exactly one of radius, r, diameter, d. The first plain number is the radius.
 
 # ---------------------------------------------------------------- 0D
