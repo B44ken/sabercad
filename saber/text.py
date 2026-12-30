@@ -5,9 +5,10 @@ from math import ceil, sqrt
 from struct import iter_unpack, unpack_from
 
 import numpy as np
-from manifold3d import CrossSection, FillRule
 
-from .flat import ROUND, union
+from .again import off
+from .solids import CrossSection, FillRule
+from .flat import union
 
 MAC, LINUX = '/System/Library/Fonts/Supplemental/Arial', '/usr/share/fonts/truetype/'
 FONTS = [(MAC + '.ttf', MAC + ' Bold.ttf'), ('C:/Windows/Fonts/arial.ttf', 'C:/Windows/Fonts/arialbd.ttf')] + [
@@ -153,7 +154,7 @@ def smooth(points, on, scale):
             out.append(p[None])
         else:
             a, b = ring[i - 1][0], ring[i + 1][0]
-            off = np.linalg.norm(a - 2 * p + b) * scale / 4
-            t = np.linspace(0, 1, max(3, ceil(sqrt(off / ROUND))) + 1)[1:-1, None]
+            far = np.linalg.norm(a - 2 * p + b) * scale / 4
+            t = np.linspace(0, 1, max(3, ceil(sqrt(far / off()))) + 1)[1:-1, None]
             out.append((1 - t) ** 2 * a + 2 * t * (1 - t) * p + t ** 2 * b)
     return np.concatenate(out)

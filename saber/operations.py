@@ -2,15 +2,17 @@
 from math import cos, hypot, radians, sqrt
 
 import numpy as np
-from manifold3d import CrossSection, JoinType, Manifold, OpType
 
-from .flat import ROUND, Flat, on_grid, rounded, sides
+from .again import is_round, off, remember
+from .solids import ADD, CUT, CrossSection, JoinType, Manifold
+from .flat import Flat, on_grid, rounded, sides
 from .join import join
 from .matrix import frame, number
 from .shape import Shape, as_shape, bodies, mesh, need
 from .soften import soften as soften_solid
 
 
+@remember
 def hull(*shapes):
     if not shapes:
         raise TypeError('hull needs a shape')
@@ -26,6 +28,7 @@ def hull(*shapes):
     return Shape(flats=[Flat(CrossSection.hull_points((corners - middle) @ rows[:2].T), rows, middle)])
 
 
+@is_round
 def revolve(flat, angle=360):
     need(flat, 'revolve', 2)
     if number(angle, 'angle', 0) > 360:
@@ -40,6 +43,7 @@ def revolve(flat, angle=360):
     return Shape(solids=[outline.revolve(sides(right), angle).warp_batch(on_grid)])
 
 
+@is_round
 def twist(solid, angle):
     """the corners turn, so there have to be enough of them: twisting a straight line of length s, by k per mm, leaves the
     straight line that is drawn by up to s * s * k / 4, and at the distance r from the axis by r * (s * k) ** 2 / 8"""
@@ -50,15 +54,16 @@ def twist(solid, angle):
         return solid
     turn = angle / (high[2] - low[2])
     far = max(hypot(x, y) for x in (low[0], high[0]) for y in (low[1], high[1]))
-    step = min(sqrt(4 * ROUND / abs(turn)), sqrt(8 * ROUND / far) / abs(turn))
+    step = min(sqrt(4 * off() / abs(turn)), sqrt(8 * off() / far) / abs(turn))
 
     def turned(points):
         x, y, z = points.T
         a = turn * (z - low[2])
         return np.column_stack([x * np.cos(a) - y * np.sin(a), x * np.sin(a) + y * np.cos(a), z])
-    return Shape(solids=[solid.solid.refine_to_length(step).warp_batch(turned).simplify(ROUND / 10)])
+    return Shape(solids=[solid.solid.refine_to_length(step).warp_batch(turned).simplify(off() / 10)])
 
 
+@is_round
 def shrink(shape, by):
     need(shape, 'shrink', 2, 3)
     number(by, 'by', 0)
@@ -66,7 +71,7 @@ def shrink(shape, by):
         out = Shape(flats=[flat.with_outline(flat.outline.offset(-by, JoinType.Round, 2, sides(by))) for flat in shape.flats])
         left = any(flat.outline.area() > 1e-9 for flat in out.flats)
     else:
-        left = bodies(join([shape.solid, join(close_to_surface(shape.solid, by), OpType.Add)], OpType.Subtract))
+        left = bodies(join([shape.solid, join(close_to_surface(shape.solid, by), ADD)], CUT))
         out = Shape(solids=left)
     if not left:
         raise ValueError(f'nothing is left: the shape is nowhere thicker than {2 * by:g}')
@@ -99,6 +104,7 @@ def close_to_surface(solid, by):
     return gone
 
 
+@is_round
 def soften(shape, by):
     need(shape, 'soften', 2, 3)
     number(by, 'by', 0)

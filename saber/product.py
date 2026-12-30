@@ -1,13 +1,15 @@
 """A * B: every point of A plus every point of B"""
 import numpy as np
-from manifold3d import CrossSection, Manifold, OpType
 
+from .again import remember
+from .solids import ADD, CrossSection, Manifold
 from .flat import Flat, union
 from .matrix import frame
 from .shape import Shape, mesh
 from .tube import tube
 
 
+@remember
 def product(a, b):
     points = [p + q for p in a.points for q in b.points]
     curves, flats, solids, thin = [], [], [], []
@@ -15,7 +17,7 @@ def product(a, b):
         for p in one.points:
             curves += [curve + p for curve in two.curves]
             flats += [flat.moved(p) for flat in two.flats]
-            solids += [solid.translate(p) for solid in two.parts[3]]
+            solids += [solid.moved(way=p) for solid in two.parts[3]]
         for flat in two.flats:
             for line in lines(one):
                 way = line[1] - line[0]
@@ -23,7 +25,7 @@ def product(a, b):
                     solids.append(flat.moved(line[0]).pushed(way))
                 else:
                     flats.append(slid(flat, way).moved(line[0]))
-        if two.solid:
+        if two.later:
             for curve in one.curves:
                 round_ = two.ball and tube(curve, two.ball)
                 solids += [round_] if round_ else times_pieces(two.solid, segments(curve))
@@ -48,7 +50,7 @@ def product(a, b):
             else:
                 solids += [Manifold.hull_points(sums(one.in_space(p), two.in_space(q)))
                            for p in one.pieces() for q in two.pieces()]
-    if a.solid and b.solid:
+    if a.later and b.later:
         solids.append(a.solid.minkowski_sum(b.solid))
     out = Shape(points, curves, flats, solids)
     for one, two in (a, b), (b, a):
@@ -95,7 +97,7 @@ def times_pieces(solid, pieces):
         if body.hull().volume() - body.volume() < 1e-6 * body.volume():
             hulls = [Manifold.hull_points(sums(corners, piece)) for piece in pieces]
             # neighbors overlap, so this needs no careful join, and it is one body: anything else is a crumb without volume
-            out.append(max(Manifold.batch_boolean(hulls, OpType.Add).decompose(), key=Manifold.volume))
+            out.append(max(Manifold.batch_boolean(hulls, ADD).decompose(), key=Manifold.volume))
         else:  # its surface reaches everything new
             out += [body.translate(piece[0]) for piece in pieces]
             out += [Manifold.hull_points(sums(corners[triangle], piece)) for piece in pieces for triangle in triangles]

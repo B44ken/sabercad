@@ -5,7 +5,8 @@ then leaves a skin, parts that touch stay apart. this can only happen where two 
 or all but. only such a boolean is done a second time, with what cuts a hair bigger, or with what is joined a hair bigger
 and the result then that much smaller. it leaves slivers, so it only counts if it changes something."""
 import numpy as np
-from manifold3d import Manifold, OpType
+
+from .solids import COMMON, CUT, Manifold
 
 NEAR = 1e-7
 _WAY = np.array((0.5377, 0.6391, 0.5492))  # a direction no model is square to
@@ -13,7 +14,7 @@ _WAY = np.array((0.5377, 0.6391, 0.5492))  # a direction no model is square to
 
 def join(solids, how):
     plain = Manifold.batch_boolean(solids, how)
-    if how == OpType.Intersect or len(solids) < 2:
+    if how == COMMON or len(solids) < 2:
         return plain
     met = _met(solids, how)
     if not met:
@@ -22,7 +23,7 @@ def join(solids, how):
         snapped = [solid.warp_batch(lambda p: p.round(9)) if at in met else solid for at, solid in enumerate(solids)]
         if not _met(snapped, how):
             return Manifold.batch_boolean(snapped, how).simplify(1e-7)
-    if how == OpType.Subtract:
+    if how == CUT:
         fat = Manifold.batch_boolean(
             [solids[0], *(_grown(solid, 1e-8) if at in met else solid for at, solid in enumerate(solids[1:], 1))], how)
         return plain if _same(plain, fat) else fat.simplify(1e-7)

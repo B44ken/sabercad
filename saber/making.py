@@ -2,9 +2,10 @@
 from math import ceil, cos, pi, radians, sin, sqrt
 
 import numpy as np
-from manifold3d import CrossSection, FillRule, Manifold
 
-from .flat import ROUND, Flat, sides
+from .again import is_round, off
+from .solids import CrossSection, FillRule, Manifold
+from .flat import Flat, sides
 from .matrix import is_point, number, point
 from .shape import Shape, need
 from .text import outline_of
@@ -79,6 +80,7 @@ def around(center, x, y, turn):
     return center + x * np.cos(t) + y * np.sin(t)
 
 
+@is_round
 def Arc(*points, **how):
     if points or 'mid' in how:
         points = dict(zip(('start', 'mid', 'end'), points), **how)
@@ -135,10 +137,12 @@ def arc_around(start, end, r, center=(0, 0)):
     return curve(points)
 
 
+@is_round
 def Circle(radius=None, *, r=None, diameter=None, d=None):
     return arc_around(0, 360, radius_of('Circle', radius, r=r, diameter=diameter, d=d))
 
 
+@is_round
 def Spline(*points, closed=False):
     p = np.reshape(one_by_one('Spline', points), (-1, 3))
     if closed and len(p) > 1 and np.allclose(p[0], p[-1]):
@@ -165,7 +169,7 @@ def Spline(*points, closed=False):
     out = [p[:1]]
     for a, b, bend_a, bend_b, h in zip(p, p[1:], bend, bend[1:], gap):
         most = max(np.linalg.norm(bend_a), np.linalg.norm(bend_b)) * h * h
-        t = np.linspace(0, 1, max(8, ceil(sqrt(most / 8 / ROUND))) + 1)[1:, None]
+        t = np.linspace(0, 1, max(8, ceil(sqrt(most / 8 / off()))) + 1)[1:, None]
         s = 1 - t
         out.append(s * a + t * b + h * h / 6 * ((s ** 3 - s) * bend_a + (t ** 3 - t) * bend_b))
     return curve(np.concatenate(out))
@@ -177,6 +181,7 @@ def flat(outline):
     return Shape(flats=[Flat(outline)])
 
 
+@is_round
 def Disc(radius=None, *, r=None, diameter=None, d=None):
     r = radius_of('Disc', radius, r=r, diameter=diameter, d=d)
     return flat(CrossSection.circle(r, sides(r)))
@@ -218,6 +223,7 @@ def Slot(line, width):
     return need(line, 'Slot', 1) * Disc(d=width)
 
 
+@is_round
 def Text(text, size, *, bold=False):
     if not isinstance(text, str) or not text.strip():
         raise ValueError('Text needs something to write')
@@ -226,6 +232,7 @@ def Text(text, size, *, bold=False):
 
 # ---------- 3D
 
+@is_round
 def Sphere(radius=None, *, r=None, diameter=None, d=None):
     r = radius_of('Sphere', radius, r=r, diameter=diameter, d=d)
     out = Shape(solids=[Manifold.sphere(r, 4 * ceil(0.4 * sides(r)))])  # its triangles lie deeper than the sides of a circle

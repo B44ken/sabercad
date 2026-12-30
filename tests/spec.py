@@ -408,7 +408,8 @@ def _():
 
 # ---------- 0D and 1D
 
-@says('Round things have as many sides as it takes to be at most 0.02 mm off, and at least 32.')
+@says('Round things have as many sides as it takes to be at most 0.02 mm off at the final size, also after @ Scale, and '
+      'at least 32.')
 def _():
     for r in .5, 4, 46, 300:
         ring = Circle(r).curves[0]
@@ -419,6 +420,23 @@ def _():
         a, b, c = points[triangles].transpose(1, 0, 2)
         out = np.cross(b - a, c - a)
         assert r - ((a * out).sum(1) / np.linalg.norm(out, axis=1)).min() <= .0205
+
+
+@says()
+def also_what_is_scaled():
+    small, up = Disc(1), Scale(46)
+    cup = lambda r: Disc(r) * Line(z=r) - Disc(.8 * r) * Line(z=r) * (0, 0, .1 * r) + Circle(r) * Sphere(.1 * r)
+    same(small @ up, Disc(46))
+    near((small * Line(z=1) @ up).volume, (Disc(46) * Line(z=46)).volume, 1e-3)
+    near((Sphere(1) @ up).volume, Sphere(46).volume, 1e-2)
+    near((cup(1) @ up).volume, cup(46).volume, 1)
+    near((cup(1) @ Scale(2) @ Turn(10, 20, 30) @ Scale(23)).volume, cup(46).volume, 1)
+    near((twist(small * (1, 0) * Line(z=2), 90) @ up).volume, 2 * pi * 46 ** 3, .02 * 2 * pi * 46 * 92)
+    assert small.recipe and not (Cube(1) @ up).recipe
+    assert len((small @ Turn(z=5)).corners) == 32
+    for _ in range(3000):  # no recursion
+        small = small + (0, 0)
+    small @ up
 
 
 @says('They take exactly one of radius, r, diameter, d.', 'The first plain number is the radius.')
@@ -723,7 +741,7 @@ def sentences_without_a_test():
     text = [ast.get_docstring(node) or '' for node in ast.walk(tree) if isinstance(node, kinds)]
     tokens = tokenize.generate_tokens(io.StringIO(SPEC).readline)
     text += [token.string.lstrip('# ') for token in tokens if token.type == tokenize.COMMENT and '----' not in token.string]
-    text = re.sub(r'\s+', ' ', ' | '.join(text)).replace('off, and at least 32. They', 'off, and at least 32. | They')
+    text = re.sub(r'\s+', ' ', ' | '.join(text)).replace('also after | @', 'also after @').replace('at least 32. They', 'at least 32. | They')
     quotes = sorted({re.sub(r'\s+', ' ', quote) for group, _ in tests for quote in group}, key=len, reverse=True)
     for quote in quotes:
         assert quote in text, f'not in the spec: {quote}'
@@ -737,7 +755,7 @@ def names_that_differ():
     out = sorted(set(spec) ^ set(saber.__all__))
     for name, node in spec.items():  # of overloads this is the last one
         if isinstance(node, ast.FunctionDef) and name not in out:
-            real, args = inspect.getfullargspec(getattr(saber, name)), node.args
+            real, args = inspect.getfullargspec(inspect.unwrap(getattr(saber, name))), node.args
             wanted = [a.arg for a in args.args], args.vararg and args.vararg.arg, [a.arg for a in args.kwonlyargs]
             if wanted != (real.args, real.varargs, real.kwonlyargs):
                 out.append(f'{name}: {wanted} in the spec, {real.args, real.varargs, real.kwonlyargs} in the code')

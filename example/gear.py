@@ -20,7 +20,7 @@ def side(r):
     return r * math.cos(half_angle(r)), r * math.sin(half_angle(r))
 
 
-radii = [root + (tip - root) * i / 12 for i in range(13)]
+radii = [root + (tip - root) * i / 6 for i in range(7)]
 left = [side(r) for r in radii]
 right = [(x, -y) for x, y in left]
 tooth = Polygon(right + left[::-1])

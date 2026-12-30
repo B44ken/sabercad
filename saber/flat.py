@@ -2,15 +2,17 @@
 from math import acos, ceil, pi, radians
 
 import numpy as np
-from manifold3d import CrossSection, JoinType, OpType, triangulate
 
-ROUND = 0.02  # mm that the sides of a circle may be off the true circle
+from .again import off
+from .solids import ADD, CrossSection, JoinType, triangulate
+from .later import LaterOutline
+
 GRID = 2.0 ** 27  # manifold's outlines have their corners on this grid
 
 
 def sides(radius):
     """how many sides a circle gets. A multiple of four, so that its width is exact"""
-    return 4 * ceil(max(32, pi / acos(1 - ROUND / max(radius, ROUND))) / 4)
+    return 4 * ceil(max(32, pi / acos(1 - off() / max(radius, off()))) / 4)
 
 
 def on_grid(points):
@@ -26,7 +28,7 @@ def rings(outline):
 
 
 def union(outlines):
-    return CrossSection.batch_boolean(outlines, OpType.Add)
+    return CrossSection.batch_boolean(outlines, ADD)
 
 
 class Flat:
@@ -34,10 +36,15 @@ class Flat:
     What a matrix does beyond turning goes into the outline"""
 
     def __init__(self, outline, rows=np.eye(3), origin=np.zeros(3)):
-        self.outline, self.rows, self.origin = outline, rows, origin
+        self.later = outline if isinstance(outline, LaterOutline) else LaterOutline(outline)
+        self.rows, self.origin = rows, origin
+
+    @property
+    def outline(self):
+        return self.later.done
 
     def moved(self, way):
-        return Flat(self.outline, self.rows, self.origin + way)
+        return Flat(self.later, self.rows, self.origin + way)
 
     def turned(self, matrix):
         x, y = self.rows[:2] @ matrix
@@ -57,6 +64,10 @@ class Flat:
         """the outline of another flat of the same plane, as seen from this one"""
         turn, move = other.rows[:2] @ self.rows[:2].T, (other.origin - self.origin) @ self.rows[:2].T
         return other.outline.transform(np.column_stack([turn.T, move]))
+
+    def step(self, how, other):
+        """with another flat of the same plane"""
+        return self.with_outline(self.later.step(how, LaterOutline(self.view(other))))
 
     def with_outline(self, outline):
         return Flat(outline, self.rows, self.origin)
@@ -87,14 +98,13 @@ def merged(flats):
     """one flat for each plane"""
     planes = []
     for flat in flats:
-        for plane in planes:
-            if plane[0].same_plane(flat):
-                plane.append(flat)
+        for i, plane in enumerate(planes):
+            if plane.same_plane(flat):
+                planes[i] = plane.step(ADD, flat) if plane.later.depth >= flat.later.depth else flat.step(ADD, plane)
                 break
         else:
-            planes.append([flat])
-    return [first if not more else first.with_outline(union([first.view(flat) for flat in (first, *more)]))
-            for first, *more in planes]
+            planes.append(flat)
+    return planes
 
 
 # ---------- round corners

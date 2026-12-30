@@ -3,12 +3,14 @@ own section and radius, as large as there is room for, and the whole net is take
 from copy import copy
 
 import numpy as np
-from manifold3d import Manifold, Mesh64, OpType
+from .solids import Manifold, Mesh64, OpType
 
 SHARP = 0.45  # radians an edge has to turn to count
 PIECES = 5  # flat pieces across a rounding
 STEP = 0.006  # steps lower than this are no edges, shapes that were joined can have them
 BACK = 0.6  # a pointed edge moves back by this share of the size at most
+CROWDED = 10  # corners that stay sharp, closer together than this many sizes: then all of the chain does
+SLOPE = 0.5  # how fast a radius may change along an edge
 FOLD = 1e-3  # crossings of the surface with itself that are less deep than this are noise
 OUT = 0.01  # how far the cutter reaches out of the part
 AROUND = PIECES + 6  # points of a section: the tip, two beside it on each side, and the round ones
@@ -24,7 +26,7 @@ def unit(a):
 
 def soften(solid, size):
     done = [_soften(body, size) for body in solid.decompose()]
-    return Manifold.batch_boolean(done, OpType.Add) if len(done) > 1 else done[0]
+    return Manifold.batch_boolean(done, OpType.Add) if len(done) > 1 else [*done, solid][0]
 
 
 def _soften(solid, size):
@@ -280,8 +282,12 @@ class Net:
 
     def cutter(self):
         """what goes. where a pointed corner reaches further than its edge is long the radius gets smaller"""
-        for _ in range(8):
+        for _ in range(10):
             points, triangles, one, two = self.build()
+            if self.crowded() or self.fade():
+                if not len(self.half):
+                    return Manifold()
+                continue
             folded = (((two - one) * self.way[self.half][:, None]).sum(2) < -1e-3).any(1)
             if not folded.any():
                 break
@@ -289,15 +295,42 @@ class Net:
         used, triangles = np.unique(triangles, return_inverse=True)
         return Manifold(Mesh64(points[used], triangles.reshape(-1, 3).astype('u8')))
 
+    def crowded(self):
+        """leaves chains sharp that would only be round here and there between corners that can't be. whether there were some"""
+        runs, chain = np.unique(self.runs, return_inverse=True)
+        long = np.bincount(chain, self.high - self.low)
+        radii = self.radii.copy()
+        radii[self.faded] = 0
+        one, two = radii[self.ends].T
+        first, where = np.unique(self.ends.reshape(-1), return_index=True)
+        many = np.bincount(np.repeat(chain, 2)[where], np.isin(first, self.faded), len(runs))
+        many += np.bincount(chain, abs(one - two) > 0.4 * self.size, len(runs)) / 2
+        drop = long < CROWDED * self.size * many
+        if drop.any():
+            self.keep(~drop[chain])
+        return drop.any()
+
+    def fade(self):
+        """a rounding gets smaller little by little towards a place where it has to be small. whether that changes something"""
+        before = self.radii.copy()
+        self.radii[self.faded] = 0
+        (one, two), slope = self.ends.T, (self.high - self.low) * SLOPE
+        while True:
+            last = self.radii.copy()
+            np.minimum.at(self.radii, one, last[two] + slope)
+            np.minimum.at(self.radii, two, last[one] + slope)
+            if (self.radii == last).all():
+                return (np.delete(before - self.radii, self.faded) > 0.05 * self.size).any()
+
     def yield_at(self, faults, attempt):
-        """half the radius near these places, later none, further and further around. whether that changes something"""
+        """a small radius near these places, later none, further and further around. whether that changes something"""
         used = np.unique(self.ends)
         near = np.zeros(len(used), bool)
         for some in np.array_split(faults, len(faults) // 500 + 1):
             apart = np.linalg.norm(self.points[used][:, None] - some, axis=2)
             near[apart.argmin(0)] = True
             near |= (apart < self.size * (1 + attempt / 2)).any(1)
-        self.radii[used[near]] *= 0.5 if attempt < 2 else 0
+        self.radii[used[near]] *= 0 if attempt else 0.3
         self.keep((self.radii[self.ends] > 0).any(1))
         return bool(near.any())
 
@@ -336,7 +369,6 @@ class Net:
         names = np.arange(len(ends) * AROUND).reshape(-1, AROUND)
         names[b] = names[a][:, flip]
         self.extra, self.count, self.caps = [], names.size, []
-        self.odd = len(pair_left)
         faded = list(pair_left)
         capped = []
         normals = self.walls(set(corners[hollow[corners] & (many == 1)].tolist()))
@@ -351,8 +383,8 @@ class Net:
                     continue
             if number == 3 and not hollow[vertex] and self.corner(own, spot[own[0]], radius[own[0]], names):
                 continue
-            self.odd += 1
             faded.extend(own)
+        self.faded = np.unique(ends[faded]) if faded else np.zeros(0, 'i8')
         if faded:
             points[0][names[faded]] = spot[faded][:, None] + (points[0][names[faded]] - spot[faded][:, None]) * 1e-3
         caps = names[[*faded, *capped]].reshape(-1, AROUND)

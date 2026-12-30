@@ -2,8 +2,8 @@
 from math import pi
 
 import numpy as np
-from manifold3d import Manifold, Mesh64
 
+from .solids import Manifold, Mesh64
 from .flat import sides
 from .matrix import frame
 

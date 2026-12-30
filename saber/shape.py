@@ -1,9 +1,13 @@
 """a set of points of any dimension, and the operators"""
+from functools import reduce
+
 import numpy as np
-from manifold3d import OpType
+
+from .again import drawn_again, remember
+from .solids import ADD, COMMON, CUT
 
 from .flat import merged, rings
-from .join import join
+from .later import Later
 from .matrix import Matrix, is_number, is_point, point, vector
 
 NAMES = 'points', 'a curve', 'a flat', 'a solid'
@@ -11,19 +15,24 @@ NAMES = 'points', 'a curve', 'a flat', 'a solid'
 
 class Shape:
     """points: arrays of three numbers. curves: arrays of points, joined by straight lines. flats: one for each plane.
-    solid: a Manifold or None. ball: if it is one, a matrix and a center: the ball of radius 1 times the matrix, moved there"""
-    ball = None
+    later: a solid that may still have to be worked out, or None. ball: if it is one, a matrix and a center: the ball of radius 1 times the matrix, moved there"""
+    ball = recipe = None  # recipe: see again.py
     __array_ufunc__ = None  # so that numpy leaves the operators to this class
 
-    def __init__(self, points=(), curves=(), flats=(), solids=()):
+    def __init__(self, points=(), curves=(), flats=(), solids=()):  # solids can be done or not
         self.points = [np.array(p) for p in dict.fromkeys(map(vector, points))]
         self.curves, self.flats, solids = list(curves), merged(flats), list(solids)
-        self.solid = join(solids, OpType.Add) if len(solids) > 1 else solids[0] if solids else None
+        solids = [solid if isinstance(solid, Later) else Later(solid) for solid in solids]
+        self.later = reduce(lambda a, b: a.step(ADD, b), solids) if solids else None
+
+    @property
+    def solid(self):
+        return self.later and self.later.done
 
     @property
     def parts(self):
         """what it has of each dimension"""
-        return self.points, self.curves, self.flats, [] if self.solid is None else [self.solid]
+        return self.points, self.curves, self.flats, [] if self.later is None else [self.later]
 
     @property
     def name(self):
@@ -36,7 +45,7 @@ class Shape:
     @property
     def corners(self):
         flats = [flat.in_space(ring) for flat in self.flats for ring in rings(flat.outline)]
-        solids = [] if self.solid is None else [mesh(self.solid)[0]]
+        solids = [mesh(self.solid)[0]] if self.later else []
         out = np.concatenate([np.reshape(self.points, (-1, 3)), *self.curves, *flats, *solids])
         if not len(out):
             raise ValueError('nothing is left of this shape')
@@ -52,29 +61,29 @@ class Shape:
 
     @property
     def volume(self):
-        return 0.0 if self.solid is None else self.solid.volume()
+        return self.solid.volume() if self.later else 0.0
 
     def __repr__(self):
         size = ' x '.join(f'{b - a:.4g}' for a, b in zip(self.min, self.max)) if any(self.parts) else ''
         return f'<{self.name} {size}>'
 
     def __add__(self, other):
-        return Shape(*(a + b for a, b in zip(self.parts, as_shape(other).parts)))
+        return added(self, as_shape(other))
 
     def __radd__(self, other):
         return as_shape(other) + self
 
     def __sub__(self, other):
-        return cut(self, other, OpType.Subtract)
+        return cut(self, other, CUT)
 
     def __and__(self, other):
-        return cut(self, other, OpType.Intersect)
+        return cut(self, other, COMMON)
 
     def __rsub__(self, other):
-        return cut(other, self, OpType.Subtract)
+        return cut(other, self, CUT)
 
     def __rand__(self, other):
-        return cut(other, self, OpType.Intersect)
+        return cut(other, self, COMMON)
 
     def __mul__(self, other):
         from .product import product
@@ -89,11 +98,22 @@ class Shape:
         matrix = Matrix(matrix).array
         if abs(np.linalg.det(matrix)) < 1e-12:
             raise ValueError('this matrix presses everything flat')
-        solids = [solid.transform(np.column_stack([matrix.T, np.zeros(3)])) for solid in self.parts[3]]
-        out = Shape([p @ matrix for p in self.points], [curve @ matrix for curve in self.curves],
-                    [flat.turned(matrix) for flat in self.flats], solids)
-        out.ball = self.ball and tuple(part @ matrix for part in self.ball)
-        return out
+        scale = np.linalg.norm(matrix, 2)
+        larger = self.recipe and scale > 1.001
+        return turned(drawn_again(self, scale) if larger else self, matrix)
+
+
+@remember
+def added(a, b):
+    return Shape(*(x + y for x, y in zip(a.parts, b.parts)))
+
+
+@remember
+def turned(shape, matrix):
+    out = Shape([p @ matrix for p in shape.points], [curve @ matrix for curve in shape.curves],
+                [flat.turned(matrix) for flat in shape.flats], [solid.moved(matrix) for solid in shape.parts[3]])
+    out.ball = shape.ball and tuple(part @ matrix for part in shape.ball)
+    return out
 
 
 def as_shape(x, times=False):
@@ -125,6 +145,7 @@ def need(x, name, *dimensions):
     return x
 
 
+@remember
 def cut(a, b, how):
     """a - b or a & b"""
     a, b = [Shape() if is_number(x) and x == 0 else x for x in (a, b)]
@@ -132,17 +153,16 @@ def cut(a, b, how):
         if not isinstance(x, Shape):
             raise TypeError(f'- and & take a shape on both sides, not {x!r}')
     if not any(a.parts) or not any(b.parts):
-        return a if how == OpType.Subtract else Shape()
+        return a if how == CUT else Shape()
     if a.dimension != b.dimension or a.dimension < 2 or any(sum(map(bool, x.parts)) > 1 for x in (a, b)):
         raise ValueError(f'- and & need two solids, or two flats in the same plane, not {a.name} and {b.name}. '
                          'flat * Line(z=5) is a solid')
     if a.dimension == 3:
-        return Shape(solids=[join([a.solid, b.solid], how)])
+        return Shape(solids=[a.later.step(how, b.later)])
     one, *more = a.flats + b.flats
     if len(more) != 1 or not one.same_plane(more[0]):
         raise ValueError('- and & need two flats in the same plane, and these lie in different ones')
-    other = one.view(more[0])
-    return Shape(flats=[one.with_outline(one.outline - other if how == OpType.Subtract else one.outline ^ other)])
+    return Shape(flats=[one.step(how, more[0])])
 
 
 def bodies(solid):

@@ -3,6 +3,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import models, spec, touching
+import models, order, spec, speed, touching
 
-sys.exit(any([spec.run(), touching.run(), models.run()]))
+bad = [spec.run(), touching.run(), order.run(), models.run()]
+speed.run()
+sys.exit(any(bad))
