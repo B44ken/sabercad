@@ -23,7 +23,7 @@ profile = ((arch + flanges) & above) - inside
 body = profile * Line((0, 0, width))
 
 # Screw holes run along y
-hole = Disc(d=screw) * Line((0, 0, wall + 2)) @ Facing((0, 1, 0))
+hole = Cylinder(h=wall + 2, d=screw) @ Facing((0, 1, 0))
 holes = hole * [(-hole_x, -1, width / 2), (hole_x, -1, width / 2)]
 
 dim("Length", "x")

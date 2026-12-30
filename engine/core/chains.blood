@@ -53,7 +53,7 @@ pub fn Graph.needed(g: Graph, id: u64, larger: f64) -> Vec<(u64, f64)> {
 }
 
 pub fn Graph.worked_out(g: Graph, id: u64, larger: f64) -> Shape needs { Kernel } fails { Bad } {
-    if !g.is_step(id) { return drawn_from(g.nodes[id].make, [g.drawn(one.0, one.1) for one in g.needed(id, larger)], g.off / larger)? }
+    if !g.is_step(id) { return drawn_from(g.nodes[id].make, [g.drawn(one.0, one.1) for one in g.needed(id, larger)], g.nodes[id].off / larger)? }
     let chain = g.chain(id, larger)
     let base = g.drawn(chain.base, chain.larger)
     if chain.steps.len() == 0 { return base.placed(chain.way) }

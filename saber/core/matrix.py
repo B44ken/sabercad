@@ -94,6 +94,9 @@ def Facing(direction, up=None):
     return Matrix([cross(y, z), y, z])
 
 
+I = Matrix([(1, 0, 0), (0, 1, 0), (0, 0, 1)])
+
+
 def Turn(x=0, y=0, z=0):
     out = Matrix([(1, 0, 0), (0, 1, 0), (0, 0, 1)])
     for axis, angle in enumerate((x, y, z)):
@@ -106,10 +109,11 @@ def Turn(x=0, y=0, z=0):
     return Matrix([tuple(0.0 if abs(x) < SHARE else x for x in row) for row in out.rows])  # 90 degrees are exact
 
 
-def Mirror(x=False, y=False, z=False):
-    if not all(isinstance(axis, bool) for axis in (x, y, z)) or not (x or y or z):
-        raise TypeError('say which: Mirror(x=True), y=True or z=True')
-    return Scale(*(-1 if axis else 1 for axis in (x, y, z)))
+class Reflections:  # no plain function: MicroPython's can't hold X, Y and Z
+    def __call__(self, x=False, y=False, z=False):
+        if not all(isinstance(axis, bool) for axis in (x, y, z)) or not (x or y or z):
+            raise TypeError('say which: Mirror(x=True), y=True or z=True')
+        return Scale(*(-1 if axis else 1 for axis in (x, y, z)))
 
 
 def Scale(*size, **axes):
@@ -122,3 +126,8 @@ def Scale(*size, **axes):
         raise TypeError('Scale(2), Scale(2, 1, 1), Scale((2, 1, 1)) or Scale(x=2)')
     x, y, z = (number(s, 'a scale') for s in (*size, *(axes.get(axis, 1) for axis in left)))
     return Matrix([(x, 0, 0), (0, y, 0), (0, 0, z)])
+
+
+
+Mirror = Reflections()
+Mirror.X, Mirror.Y, Mirror.Z = Mirror(x=True), Mirror(y=True), Mirror(z=True)

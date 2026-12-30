@@ -33,7 +33,7 @@ cavity = revolve(Polygon(
     (0, height + 1),
 ))
 
-drill = Disc(d=hole_d) * Line((0, 0, floor + 2)) * (0, 0, -1)
+drill = Cylinder(h=floor + 2, d=hole_d) * (0, 0, -1)
 holes = drill * (0, 0, 0) + drill * Ring(6, r=rb * 0.55)
 
 pot = body + rim - cavity - holes

@@ -34,11 +34,9 @@ def block(x0, x1, y0, y1):
 
 # countersunk (90 degree) screw hole, head on the faces that meet when closed
 sink = (head - screw) / 2
-hole = Disc(d=screw) * Line((0, 0, -1), (0, 0, T + 1)) + hull(
-    Disc(d=screw) * (0, 0, T - sink),
-    Disc(d=head) * (0, 0, T),
-    Disc(d=head) * (0, 0, T + 1),
-)
+hole = (Disc(d=screw) * Line((0, 0, -1), (0, 0, T + 1))
+        + Cylinder(h=sink, d=screw, d2=head) * (0, 0, T - sink)
+        + Cylinder(h=1, d=head) * (0, 0, T))
 holes = hole * [(18, -H / 2 + 10, 0), (W - 8, 0, 0), (18, H / 2 - 10, 0)]
 
 
@@ -63,7 +61,7 @@ inner = leaf([mid]) - bore(pin_d + clear, mid[0] - 1, mid[1] + 1)
 
 # pin, lying down with a small flat
 flat = pin_d / 2 - 0.4
-pin = (Disc(d=pin_d) * Line((0, 0, H)) + Disc(d=9) * Line((0, 0, -2.5), (0, 0, 0))) @ Turn(x=90)
+pin = (Cylinder(h=H, d=pin_d) + Disc(d=9) * Line((0, 0, -2.5), (0, 0, 0))) @ Turn(x=90)
 pin = pin * (0, H / 2, 0) - RectangularPrism(20, H + 20, 10) * (0, 0, -flat - 5)
 pin = pin * (0, 0, flat)
 
