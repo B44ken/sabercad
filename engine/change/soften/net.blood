@@ -5,7 +5,7 @@ namespace engine
 @derive(Copy) pub struct Side { pub from: u64, pub to: u64, pub back: u64, pub way: V3, pub inward: V3, pub turn: f64, pub sharp: bool, pub outward: bool }
 /// a sharp outward edge or a piece of one, from `low` to `high` along its side. ends: corners of the net.
 /// slope: how fast its radius may grow from one end to the other
-@derive(Copy) pub struct Edge { pub side: u64, pub ends: (u64, u64), pub low: f64, pub high: f64, pub bed: bool, pub run: u64, pub slope: f64 }
+@derive(Copy) pub struct Edge { pub side: u64, pub ends: (u64, u64), pub low: f64, pub high: f64, pub run: u64, pub slope: f64 }
 
 pub struct Net {
     pub how: How
@@ -19,7 +19,7 @@ pub struct Net {
     pub radii: Vec<f64>  // of each point, where edges end
     pub faded: Vec<bool>  // the points where no round corner is possible
     pub open: Vec<bool>  // the points where an edge goes on through the faces across its end
-    pub pieces: u64  // of a round section
+    pub off: f64  // how much a round section may be off
 }
 
 priv const SLOPE: f64 = 0.5
@@ -51,43 +51,31 @@ pub fn net_of(solid: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel
         if sharp && !outward { hollow[from] = true; hollow[to] = true }
     }
     let Mesh { corners, triangles: all } = move mesh
-    let net = Net { how, size, points: corners, triangles: all, normals, sides, hollow, edges: [], radii: [], faded: [], open: [], pieces: 2 }
+    let net = Net { how, size, points: corners, triangles: all, normals, sides, hollow, edges: [], radii: [], faded: [], open: [], off }
     net.add_edges()
     net.radii = Vec.filled<f64>(net.points.len(), size)
     net.faded = Vec.filled<bool>(net.points.len(), false)
     net.open = Vec.filled<bool>(net.points.len(), false)
     net.hollow.append_move(Vec.filled<bool>(net.points.len() - net.hollow.len(), false))
-    net.find_room(off)
+    net.find_room()
     net
 }
 
-priv fn Net.bed(net: Net) -> f64 {
-    let out = std.f64.INFINITY
-    for p in net.points { out = out.min(p.z) }
-    out
-}
-/// simplified moves a corner by a hair at times, and that must not hide the bed
-pub fn Net.find_bed(mut net: Net) {
-    let bed = net.bed() + STEP
-    for edge in mut net.edges { edge.bed = net.points[edge.ends.0].z.max(net.points[edge.ends.1].z) < bed }
-}
 /// long ones in pieces, so that what is tight in one place stays there
 priv fn Net.add_edges(mut net: Net) {
-    let bed = net.bed() + 1e-6
     let step = 2.0 * net.size
     for i in 0..net.sides.len() {
         let side = net.sides[i]
         if !side.outward || side.from > side.to { continue }
         let length = net.points[side.to].minus(net.points[side.from]).length()
         let more = if length > 3.0 * step { 1.0 + ((length - 2.0 * step) / (4.0 * step)).ceil() } else { 0.0 }
-        let on_bed = net.points[side.from].z.max(net.points[side.to].z) < bed
         let (from, low): (u64, f64) = (side.from, 0.0)
         for k in 0..=more.to_u64() {
             let last = k == more.to_u64()
             let high = if last { length } else { step + k.to_f64() * (length - 2.0 * step) / (more - 1.0).max(1.0) }
             if !last { net.points.push(net.points[side.from].plus(side.way.times(high))) }
             let to = if last { side.to } else { net.points.len() - 1 }
-            net.edges.push(Edge { side: i, ends: (from, to), low, high, bed: on_bed, run: 0, slope: SLOPE })
+            net.edges.push(Edge { side: i, ends: (from, to), low, high, run: 0, slope: SLOPE })
             from = to
             low = high
         }
@@ -97,13 +85,17 @@ priv fn Net.add_edges(mut net: Net) {
     for i in 0..net.edges.len() { net.edges[i].run = name[net.edges[i].ends.0] }
 }
 
+/// how many flat pieces the section of an edge needs
+pub fn Net.pieces(net: Net, edge: Edge, radius: f64) -> u64 {
+    (net.sides[edge.side].turn / one_piece(radius, net.off)).ceil().to_u64()
+}
 /// about how much is taken away
 pub fn Net.expected(net: Net) -> f64 {
     let sum: f64 = 0.0
     for edge in net.edges {
         let half = net.sides[edge.side].turn.min(2.8) / 2.0
         let size = net.radii[edge.ends.0].max(net.radii[edge.ends.1])
-        let count = if edge.bed { 1.0 } else { net.pieces.to_f64() }  // flat pieces take away more than a true arc
+        let count = net.pieces(edge, size).to_f64()  // flat pieces take away more than a true arc
         let area = half.tan() - count / 2.0 * (2.0 * half / count).sin()
         sum += size * size * area * (edge.high - edge.low)
     }
@@ -158,7 +150,7 @@ pub fn Net.into_loops(net: Net) -> Net {
 pub fn Net.leave_out(mut net: Net, some: Net) {
     net.edges.retain() { edge => some.edges.find_index({ one => one.side == edge.side }).is_none() }
 }
-/// without what is left along edges that are done: bevels, small round ones with few pieces, and the seams of a fill. what was an
+/// without what is left along edges that are done: small round ones with few pieces, and the seams of a fill. what was an
 /// edge before stays
 pub fn Net.without(mut net: Net, done: Net, before: Net) {
     let points = net.points.clone()

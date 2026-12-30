@@ -1,4 +1,4 @@
-"""soften of solids: every sharp outward edge is rounded, those on the bed are bevelled"""
+"""soften of solids: every sharp outward edge is rounded"""
 from saber import *
 
 L = Polygon((0, 0), (10, 0), (10, 2), (2, 2), (2, 10), (0, 10))
