@@ -63,7 +63,7 @@ priv fn smooth(pulls: Vec<Pull>, off: f64) -> Vec<V2> {
         let p = ring[i].at
         if ring[i].on { out.push(p); continue }
         let (a, b) = (ring[(i + ring.len() - 1) % ring.len()].at, ring[(i + 1) % ring.len()].at)
-        let steps = (a.minus(p.times(2.0)).plus(b).length() / 4.0 / off).sqrt().ceil().max(3.0)
+        let steps = (a.minus(p.times(2.0)).plus(b).length() / 4.0 / off).sqrt().ceil().max(1.0)
         for k in 1..steps.to_u64() {
             let t = k.to_f64() / steps
             out.push(a.times((1.0 - t) * (1.0 - t)).plus(p.times(2.0 * t * (1.0 - t))).plus(b.times(t * t)))

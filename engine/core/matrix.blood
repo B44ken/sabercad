@@ -60,11 +60,11 @@ pub fn Placing.then(a: Placing, b: Placing) -> Placing {
 pub fn eigen(symmetric: Matrix) -> (V3, Matrix) {
     let m = symmetric
     let ways = identity()
-    for _ in 0..12 {
+    for _ in 0..12 {  // each round squares what is left, so this is far more than enough
         for pair in 0..3 {
             // turn around one axis so that the number off the diagonal is gone
             let (off, a, b) = match pair { 0 => (m.x.y, m.x.x, m.y.y), 1 => (m.y.z, m.y.y, m.z.z), _ => (m.z.x, m.z.z, m.x.x) }
-            if off.abs() < 1e-300 { continue }
+            if off.abs() < TINY { continue }
             let angle = 0.5 * std.f64.atan2(2.0 * off, a - b)
             let (s, c) = angle.sin_cos()
             let turn = match pair {
@@ -87,7 +87,7 @@ pub fn eigen(symmetric: Matrix) -> (V3, Matrix) {
 /// where x, y and z go if z goes along `direction` and y as far towards up as it can
 pub fn frame(direction: V3) -> Matrix {
     let z = direction.unit()
-    let up = if z.x.hypot(z.y) > 1e-9 { v3(0.0, 0.0, 1.0) } else { v3(0.0, 1.0, 0.0) }
+    let up = if z.x.hypot(z.y) > SHARE { v3(0.0, 0.0, 1.0) } else { v3(0.0, 1.0, 0.0) }
     let y = up.minus(z.times(up.dot(z))).unit()
     Matrix { x: y.cross(z), y, z }
 }

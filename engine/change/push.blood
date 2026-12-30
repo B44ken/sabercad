@@ -9,15 +9,13 @@ pub fn pushed_along(solid: Solid, way: V3) -> Solid needs { Kernel } {
     let front: Vec<Triangle> = []
     for t in mesh.triangles {
         let across = mesh.across(t)
-        if across.dot(way) > 1e-9 * across.length() * way.length() { front.push(t) }
+        if across.dot(way) > SHARE * across.length() * way.length() { front.push(t) }
     }
     if front.len() == 0 { return solid }
     let sweeps = [prisms(mesh.corners, group, way).solid() for group in apart_along(mesh.corners, front, way)]
     // the sweeps first and the solid then: so manifold leaves fewer of the walls that two groups share in the result
-    boolean([solid, boolean(sweeps, .Add)], .Add).without_crumbs(THIN)
+    boolean([solid, boolean(sweeps, .Add)], .Add).without_crumbs(SAME)  // joining faces that lie on each other leaves thinner pieces behind
 }
-
-priv const THIN: f64 = 1e-6  // mm: pieces that joining faces that lie on each other leaves behind
 
 /// a triangle as seen along the way, and from how far to how far along it goes
 @derive(Copy) priv struct Seen { a: V2, b: V2, c: V2, low: V2, high: V2, near: f64, far: f64 }
@@ -49,9 +47,9 @@ priv fn apart_along(corners: [V3], front: [Triangle], way: V3) -> Vec<Vec<Triang
         seen.push(one)
     }
     let span = all.high.minus(all.low).largest()
-    let off = 1e-9 * span
+    let off = SHARE * span
     // a grid to find what can overlap: cells about twice as wide as a triangle, but not too many of them
-    let cell = (2.0 * extent / front.len().to_f64()).max(span / 256.0).max(1e-9)
+    let cell = (2.0 * extent / front.len().to_f64()).max(span / 256.0).max(TINY)
     let across = ((all.high.x - all.low.x) / cell).to_u64() + 1
     let down = ((all.high.y - all.low.y) / cell).to_u64() + 1
     let grid: Vec<Vec<u64>> = [[] for _ in 0..across * down]

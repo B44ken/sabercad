@@ -24,6 +24,9 @@ pub fn strokes_of(n: [f64]) -> Vec<Stroke> {
     out
 }
 
+// curves are first worked out this much closer than needed, then thinned, which may use the rest
+priv const CLOSE: f64 = 0.05
+
 /// y goes down in SVG and up here
 pub fn drawn_path(strokes: Vec<Stroke>, closed: bool, off: f64) -> Shape needs { Kernel } fails { Bad } {
     let curves: Vec<Vec<V3>> = []
@@ -33,12 +36,12 @@ pub fn drawn_path(strokes: Vec<Stroke>, closed: bool, off: f64) -> Shape needs {
             let start = points[points.len() - 1]
             points.append_move(match bend { .Bezier(control) => bezier(start, control, off), .Arc { .. } => svg_arc(start, bend, off) })
         }
-        let apart = points.find_index({ p => p.minus(points[0]).length() > 1e-9 }).is_some()
+        let apart = points.find_index({ p => p.minus(points[0]).length() > SAME }).is_some()
         if apart { curves.push(line_through([v3(p.x, -p.y, 0.0) for p in points])?) }
     }
     if !closed { return Shape { curves } }
     let outline = outline_of([[v2(p.x, p.y) for p in curve] for curve in curves])
-    if outline.area() < 1e-9 { fail Bad { text: "this SVG path is closed but has no area" } }
+    if outline.area() < SAME * SAME { fail Bad { text: "this SVG path is closed but has no area" } }
     flat_shape(outline)
 }
 
@@ -49,7 +52,7 @@ priv fn bezier(start: V2, control: Vec<V2>, off: f64) -> Vec<V2> {
     p.append_copy(control)
     let bend: f64 = 0.0
     for i in 2..p.len() { bend = bend.max(p[i].minus(p[i - 1].times(2.0)).plus(p[i - 2]).length()) }
-    let count = (bend * (control.len() * (control.len() - 1)).to_f64() / 8.0 / (off / 20.0)).sqrt().ceil().max(1.0)  // 20 times as close as needed
+    let count = (bend * (control.len() * (control.len() - 1)).to_f64() / 8.0 / (off * CLOSE)).sqrt().ceil().max(1.0)
     let dense: Vec<V2> = []
     for i in 0..=count.to_u64() {
         let t = i.to_f64() / count
@@ -57,7 +60,7 @@ priv fn bezier(start: V2, control: Vec<V2>, off: f64) -> Vec<V2> {
         while left.len() > 1 { left = [left[k].times(1.0 - t).plus(left[k + 1].times(t)) for k in 0..left.len() - 1] }  // de Casteljau
         dense.push(left[0])
     }
-    thinned(dense, 0.95 * off)
+    thinned(dense, off - off * CLOSE)
 }
 
 /// worked out as in the SVG standard, appendix B.2
@@ -76,7 +79,7 @@ priv fn svg_arc(a: V2, arc: Bend, off: f64) -> Vec<V2> {
     let start = std.f64.atan2(p.y - center.y, p.x - center.x)
     let end = std.f64.atan2(-p.y - center.y, -p.x - center.x)
     let angle = (end - start).rem_euclid(std.f64.TAU) - (if sweep { 0.0 } else { std.f64.TAU })
-    let count = (angle.abs() / (8.0 * off / 20.0 / radii.x.max(radii.y) / grow).sqrt()).ceil().max(1.0)
+    let count = (angle.abs() / (8.0 * off * CLOSE / radii.x.max(radii.y) / grow).sqrt()).ceil().max(1.0)
     let dense: Vec<V2> = [a]
     for i in 1..count.to_u64() {
         let (y, x) = (start + angle * i.to_f64() / count).sin_cos()
@@ -84,7 +87,7 @@ priv fn svg_arc(a: V2, arc: Bend, off: f64) -> Vec<V2> {
         dense.push(a.plus(b).times(0.5).plus(v2(u * c - v * s, u * s + v * c)))
     }
     dense.push(b)
-    thinned(dense, 0.95 * off)
+    thinned(dense, off - off * CLOSE)
 }
 
 /// as few of these points as keep all of them this close to the line through those, without the first
@@ -109,7 +112,7 @@ priv fn reaches(dense: Vec<V2>, from: u64, to: u64, off: f64) -> bool {
     let way = dense[to].minus(dense[from])
     for i in from..to {
         let rest = dense[i].minus(dense[from])
-        let along = (rest.dot(way) / way.dot(way).max(1e-30)).clamp(0.0, 1.0)
+        let along = (rest.dot(way) / way.dot(way).max(TINY)).clamp(0.0, 1.0)
         if rest.minus(way.times(along)).length() > off { return false }
     }
     true

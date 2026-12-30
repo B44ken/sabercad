@@ -11,7 +11,7 @@ pub fn Plane.in_space(p: Plane, at: V2) -> V3 { p.rows.x.times(at.x).plus(p.rows
 pub fn Plane.seen(p: Plane, way: V3) -> V2 { v2(way.dot(p.rows.x), way.dot(p.rows.y)) }
 pub fn Plane.moved(p: Plane, by: V3) -> Plane { Plane { rows: p.rows, origin: p.origin.plus(by) } }
 pub fn Plane.same(a: Plane, b: Plane) -> bool {
-    a.rows.z.dot(b.rows.z).abs() > 1.0 - 1e-9 && b.origin.minus(a.origin).dot(a.rows.z).abs() < 1e-6
+    a.rows.z.dot(b.rows.z).abs() > 1.0 - SHARE && b.origin.minus(a.origin).dot(a.rows.z).abs() < SAME
 }
 /// the plane after a matrix. what that does beyond turning goes into the outline: where its x and y go
 pub fn Plane.turned(p: Plane, by: Matrix) -> (Plane, V2, V2) {
@@ -26,7 +26,7 @@ pub fn Plane.turned(p: Plane, by: Matrix) -> (Plane, V2, V2) {
 pub fn Flat.placed(f: Flat, by: Placing) -> Flat needs { Kernel } {
     if by.turn == identity() { return Flat { outline: f.outline, plane: f.plane.moved(by.move_by) } }
     let (plane, x, y) = f.plane.turned(by.turn)
-    let stays = x.minus(v2(1.0, 0.0)).length() < 1e-12 && y.minus(v2(0.0, 1.0)).length() < 1e-12
+    let stays = x.minus(v2(1.0, 0.0)).length() < SHARE && y.minus(v2(0.0, 1.0)).length() < SHARE
     let outline = if stays { f.outline } else { f.outline.placed(x, y, V2 {}) }
     Flat { outline, plane: plane.moved(by.move_by) }
 }

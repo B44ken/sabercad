@@ -19,7 +19,7 @@ pub fn thread(radius: f64, pitch: f64, length: f64, off: f64) -> Mesh fails { Ba
             let share = i.to_f64() / around.to_f64()
             let (s, c) = (std.f64.TAU * share).sin_cos()
             let z = pitch * ((row / 4).to_f64() - 1.0 + BEGINS[row % 4] + share)
-            t.corners.push(v3(r * c, r * s, if z.abs() < 1e-6 { 0.0 } else if (z - length).abs() < 1e-6 { length } else { z }))
+            t.corners.push(v3(r * c, r * s, if z.abs() < SAME { 0.0 } else if (z - length).abs() < SAME { length } else { z }))
         }
     }
     let (low, high) = (t.corners.len(), t.corners.len() + 1)  // the middle of both ends

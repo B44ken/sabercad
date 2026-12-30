@@ -5,8 +5,6 @@ namespace engine
 /// are holes. in n log n: a line sweeps down over the corners, and every region it is in keeps those that still see new ones
 pub fn triangulated(rings: Vec<Vec<V2>>) -> Vec<Triangle> needs { C } { swept(rings) ?? triangulated_by_manifold(rings) }
 
-priv const NOISE: f64 = 1e-7  // a triangle may be the wrong way round if it is less high than this
-
 /// a corner on a fine grid, in whole numbers. before and after: in its ring. begins: how many of these two lie below
 @derive(Copy) priv struct Corner { x: f64, y: f64, before: u64, after: u64, begins: u64 }
 /// from an upper corner to a lower one
@@ -21,7 +19,7 @@ priv struct Sweep { corners: Vec<Corner>, regions: Vec<Region> = [], out: Vec<Tr
 priv fn Sweep.turn(s: Sweep, a: u64, b: u64, c: u64) -> f64 {
     let (p, q, r) = (s.corners[a], s.corners[b], s.corners[c])
     let (one, two) = ((q.x - p.x) * (r.y - p.y), (q.y - p.y) * (r.x - p.x))
-    if (one - two).abs() > 1e-15 * (one.abs() + two.abs()) { return one - two }
+    if (one - two).abs() > 4.0 * std.f64.EPSILON * (one.abs() + two.abs()) { return one - two }
     one - two + (rounded_away(q.x - p.x, r.y - p.y, one) - rounded_away(q.y - p.y, r.x - p.x, two))
 }
 /// what a * b has more than the number it was rounded to (Dekker)
@@ -30,15 +28,16 @@ priv fn rounded_away(a: f64, b: f64, product: f64) -> f64 {
     let (low, rest) = (a - high, b - other)
     high * other - product + high * rest + low * other + low * rest
 }
+// 2 ** 27 + 1 splits a number into halves
 priv fn upper_half(x: f64) -> f64 { let big = x * 134217729.0; big - (big - x) }
 
 /// none if the outline is not clean enough
 pub fn swept(rings: Vec<Vec<V2>>) -> Option<Vec<Triangle>> {
     let s = Sweep { corners: [] }
-    let largest: f64 = 1e-9
+    let largest: f64 = SAME
     for ring in rings { for p in ring { largest = largest.max(p.x.abs()).max(p.y.abs()) } }
     let grid: f64 = 1.0
-    while grid * largest < 5e14 { grid *= 2.0 }  // so fine, and differences are still exact
+    while grid * largest < 5e14 { grid *= 2.0 }  // below 2 ** 49: so fine, and differences are still exact
     let (area, count): (f64, f64) = (0.0, 0.0)
     for ring in rings {
         let first = s.corners.len()
@@ -64,10 +63,10 @@ pub fn swept(rings: Vec<Vec<V2>>) -> Option<Vec<Triangle>> {
     let filled: f64 = 0.0
     for t in s.out {
         let size = s.turn(t.a, t.b, t.c)
-        if size < 0.0 && size < -2.0 * NOISE * grid * s.longest(t) { return .None }
+        if size < 0.0 && size < -SAME * grid * s.longest(t) { return .None }
         filled += size
     }
-    if s.out.len().to_f64() == count && (filled - area).abs() <= 1e-9 * area { .Some(s.out.clone()) } else { .None }
+    if s.out.len().to_f64() == count && (filled - area).abs() <= SHARE * area { .Some(s.out.clone()) } else { .None }
 }
 
 priv fn Sweep.longest(s: Sweep, t: Triangle) -> f64 {

@@ -7,7 +7,7 @@ namespace engine
 /// where cells go through each other they are parts of different solids, and one boolean joins these few
 pub fn grown(solid: Solid, by: f64, off: f64) -> Solid needs { Kernel } {
     let neat = solid.simplified(off / 4.0)
-    let surface = surface_of(neat.mesh())
+    let surface = surface_of(neat.mesh(), off)
     let pushed = surface.pushed(by, off)
     let count = sides(by.abs(), off)
     let cells = surface.cells(pushed, by, count)

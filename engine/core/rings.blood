@@ -7,7 +7,7 @@ priv const GRID: f64 = 134217728.0  // manifold's outlines have their corners on
 /// is the same in two solids. 2.39999999 becomes 2.4 again
 pub fn on_grid(x: f64) -> f64 {
     let there = (x * GRID).round_ties_even() / GRID
-    let plain = (there * 1e4).round_ties_even() / 1e4 + 0.0
+    let plain = (there * 1e4).round_ties_even() / 1e4 + 0.0  // as written with up to four decimals
     if (there - plain).abs() < 2.0 / GRID { plain } else { there }
 }
 pub fn Outline.neat_rings(a: Outline) -> Vec<Vec<V2>> needs { C } {

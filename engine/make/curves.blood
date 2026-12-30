@@ -5,7 +5,7 @@ namespace engine
 @derive(Copy) pub struct Arc { pub center: V3, pub x: V3, pub y: V3, pub turn: f64, pub first: V3, pub last: V3 }
 
 pub fn Arc.points(arc: Arc, off: f64) -> Vec<V3> {
-    let steps = (arc.turn / std.f64.TAU * sides(arc.x.length(), off).to_f64() - 1e-9).ceil().max(2.0)
+    let steps = (arc.turn / std.f64.TAU * sides(arc.x.length(), off).to_f64() - SHARE).ceil().max(2.0)
     let out: Vec<V3> = [arc.first]
     for i in 1..steps.to_u64() {
         let (s, c) = (arc.turn * i.to_f64() / steps).sin_cos()
@@ -18,7 +18,7 @@ pub fn Arc.points(arc: Arc, off: f64) -> Vec<V3> {
 pub fn arc_through(a: V3, b: V3, c: V3) -> Arc fails { Bad } {
     let (u, v) = (b.minus(a), c.minus(a))
     let out = u.cross(v)
-    if out.length() <= 1e-9 * u.length() * v.length() { fail Bad { text: "these three points lie on a straight line" } }
+    if out.length() <= SHARE * u.length() * v.length() { fail Bad { text: "these three points lie on a straight line" } }
     let to_center = out.cross(u).times(v.dot(v)).plus(v.cross(out).times(u.dot(u))).times(0.5 / out.dot(out))
     let center = a.plus(to_center)
     let x = a.minus(center)
@@ -33,7 +33,7 @@ pub fn arc_between(a: V3, b: V3, radius: f64, side: f64) -> Arc fails { Bad } {
     }
     let way = b.minus(a)
     let far = way.length()
-    if far == 0.0 || far > 2.0 * radius * (1.0 + 1e-9) {
+    if far == 0.0 || far > 2.0 * radius * (1.0 + SHARE) {
         fail Bad { text: "start and end are ${short_text(far)} apart, which an arc with r=${short_text(radius)} cannot join" }
     }
     let left = v3(-way.y, way.x, 0.0).times(side / far)
@@ -53,7 +53,7 @@ pub fn arc_around(center: V3, radius: f64, start: f64, turn: f64) -> Arc {
 
 /// the points without those that follow one at the same place
 pub fn line_through(points: [V3]) -> Vec<V3> fails { Bad } {
-    let out = [points[i] for i in 0..points.len() if i == 0 || points[i].minus(points[i - 1]).length() > 1e-9]
+    let out = [points[i] for i in 0..points.len() if i == 0 || points[i].minus(points[i - 1]).length() > SAME]
     if out.len() < 2 { fail Bad { text: "a line needs two different points" } }
     out
 }
@@ -64,14 +64,14 @@ pub fn spline_through(given: [V3], closed: bool, off: f64) -> Vec<V3> fails { Ba
     if closed { p.push(p[0]) }
     let last = p.len() - 1
     let gap = [p[i + 1].minus(p[i]).length().sqrt() for i in 0..last]  // the root keeps it calm between points of uneven distance
-    for one in gap { if one < 1e-6 { fail Bad { text: "two neighboring points of this spline are the same" } } }
+    for one in gap { if one * one < SAME { fail Bad { text: "two neighboring points of this spline are the same" } } }
     let slope = [p[i + 1].minus(p[i]).times(1.0 / gap[i]) for i in 0..last]
     let bend = bends(gap, slope, closed)
     let out: Vec<V3> = [p[0]]
     for i in 0..last {
         let h = gap[i]
         let most = bend[i].length().max(bend[i + 1].length()) * h * h
-        let steps = (most / 8.0 / off).sqrt().ceil().max(8.0)
+        let steps = (most / 8.0 / off).sqrt().ceil().max(1.0)
         for k in 1..=steps.to_u64() {
             let t = k.to_f64() / steps
             let s = 1.0 - t
