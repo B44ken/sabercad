@@ -128,7 +128,7 @@ pub fn times_pieces(solid: Solid, pieces: Vec<Vec<V3>>) -> Vec<Solid> needs { Ke
         let body = bodies[i]
         let mesh = body.mesh()
         if convex[i] {
-            // neighbors overlap, so this needs no careful join, and it is one body: anything else is a crumb without volume
+            // neighbors overlap, so it is one body: anything else is a crumb without volume
             let all = boolean([hull_of(sums(mesh.corners, piece) { a, b => a.plus(b) }) for piece in pieces], .Add).pieces()
             let largest = all[0]
             for one in all { if one.volume() > largest.volume() { largest = one } }

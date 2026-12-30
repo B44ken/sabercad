@@ -6,7 +6,8 @@ from struct import iter_unpack
 
 file = Path(__file__).with_name('libsaber.dylib' if sys.platform == 'darwin' else 'libsaber.so')
 if not file.exists():
-    raise ImportError(f"saber's engine is not built yet. This builds it: sh {file.parents[2] / 'engine' / 'build.sh'}")
+    raise ImportError(f"saber's engine is not built yet. This builds it:\n"
+                      f"cd {file.parents[2] / 'engine'}; blood build --emit cdylib -o ../saber/core/{file.name}")
 library = PyDLL(str(file))  # one call at a time, whatever thread it comes from
 LIST = [POINTER(c_double), c_size_t]
 SHAPES = [POINTER(c_uint64), c_size_t]

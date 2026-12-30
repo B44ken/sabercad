@@ -4,7 +4,7 @@ namespace engine
 pub fn shrunk(shape: Shape, by: f64, off: f64) -> Shape needs { Kernel } fails { Bad } {
     let round = Corners.Round { sides: sides(by, off) }
     let out = if shape.solid is .Some(solid) {
-        let left = join([solid, join(solid.skin(by, off), .Add)], .Cut).bodies()
+        let left = boolean([solid, boolean(solid.skin(by, off), .Add)], .Cut).bodies()
         if left.len() == 0 { Shape {} } else { Shape { solid: .Some(boolean(left, .Add)) } }
     } else {
         Shape { flats: [Flat { outline: flat.outline.grown(-by, round), plane: flat.plane } for flat in shape.flats] }

@@ -1,10 +1,83 @@
-"""python3 tests: every sentence of the spec, solids that touch, and whole models"""
+"""python3 tests [--accept] [NAME ...]: runs tests/*/NAME.py and compares what comes out.
+
+NAME.stl beside it: the STL it has to write. Closed, as many bodies and tunnels, not through itself, and nowhere further
+than 0.04 mm from the one here, both ways. The very same triangles need no look.  NAME.txt beside it: what it has to print, and the error it ends with.
+--accept: what comes out now is right. Another engine than the one here: PYTHONPATH=its/folder python3 tests"""
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import models, order, spec, speed, touching
+import numpy as np
 
-bad = [spec.run(), touching.run(), order.run(), models.run()]
-speed.run()
-sys.exit(any(bad))
+from crossing import crossings
+from surface import compare, new, read, same, shape_of
+
+HERE = Path(__file__).resolve().parent
+LIMIT = 15  # seconds for one program
+
+
+def check(script, accept):
+    """what is wrong with it, or nothing"""
+    paths = [os.environ.get('PYTHONPATH'), str(HERE.parent)]
+    env = os.environ | {'PYTHONPATH': os.pathsep.join(filter(None, paths))}
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            run = subprocess.run([sys.executable, '-B', str(script)], cwd=folder, env=env, capture_output=True, text=True,
+                                 timeout=LIMIT)
+        except subprocess.TimeoutExpired:
+            return f'still runs after {LIMIT} s'
+        said, out = script.with_suffix('.txt'), Path(folder, script.stem + '.stl')
+        if script.parent.name == 'errors':  # it has to print what is in the .txt
+            got = run.stdout + (run.stderr.strip().splitlines()[-1] + '\n' if run.returncode else '')
+            if accept:
+                said.write_text(got)
+            if not said.exists():
+                return f'there is no {said.name} to compare with, --accept makes one'
+            want = said.read_text()
+            lines = [f'  line {i + 1}: {a!r} instead of {b!r}'
+                     for i, (a, b) in enumerate(zip(got.split('\n'), want.split('\n'))) if a != b]
+            return '' if got == want else '\n'.join(['prints something else', *lines[:5]])
+        if run.returncode or not out.exists():
+            return (run.stderr.strip().splitlines() or ['wrote no STL'])[-1]
+        reference = script.with_suffix('.stl')
+        if not accept and reference.exists() and same(out, reference):
+            return ''  # it was looked at when it was accepted
+        points, triangles = read(out)
+        want = read(reference) if not accept and reference.exists() else None
+        wrong = []
+        closed, bodies, tunnels, volume = shape_of(points, triangles)
+        if not closed or volume <= 0:
+            wrong.append('not closed' if not closed else 'inside out')
+        places = crossings(points, triangles, new=None if want is None else new((points, triangles), want))
+        if len(places):
+            wrong.append(f'goes through itself in {len(places)} places, one is {places[0].round(2).tolist()}')
+        if accept:
+            shutil.copy(out, reference)
+        elif want is None:
+            wrong.append('there is no STL to compare with, --accept makes one')
+        else:
+            wrong += compare((points, triangles), want)
+        return ', '.join(wrong)
+
+
+def main():
+    accept = '--accept' in sys.argv
+    names = [a for a in sys.argv[1:] if a != '--accept']
+    scripts = [s for s in sorted(HERE.glob('*/*.py')) if not names or s.stem in names or f'{s.parent.name}/{s.stem}' in names]
+    if not scripts or accept and not names:
+        sys.exit('no such test' if not scripts else 'say which: --accept NAME')
+    scripts.sort(key=lambda s: -s.with_suffix('.stl').stat().st_size if s.with_suffix('.stl').exists() else 0)  # big first
+    with ThreadPoolExecutor(min(3, os.cpu_count())) as pool:
+        results = list(pool.map(lambda s: check(s, accept), scripts))
+    for script, wrong in zip(scripts, results):
+        if wrong:
+            print(f'{script.parent.name}/{script.stem}: {wrong}')
+    print(f'{len(scripts)} programs, {sum(map(bool, results))} bad')
+    sys.exit(any(results))
+
+
+main()

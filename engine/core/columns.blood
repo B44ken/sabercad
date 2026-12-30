@@ -71,5 +71,5 @@ pub fn solids_together(shapes: [Shape], how: How) -> Shape needs { Kernel } {
         if first.solid is .Some(solid) { done.push(solid) }
         left = move rest
     }
-    if done.len() == 0 { Shape {} } else { Shape { solid: .Some(join(done, how)) } }
+    if done.len() == 0 { Shape {} } else { Shape { solid: .Some(boolean(done, how)) } }
 }

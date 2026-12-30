@@ -1,0 +1,22 @@
+TypeError: Circle takes exactly one of radius, r, diameter, d, not 0
+TypeError: Circle takes exactly one of radius, r, diameter, d, not 2
+TypeError: Circle takes exactly one of radius, r, diameter, d, not 2
+ValueError: r has to be more than 0, not -1
+TypeError: Disc takes exactly one of radius, r, diameter, d, not 0
+TypeError: Disc takes exactly one of radius, r, diameter, d, not 2
+TypeError: Disc takes exactly one of radius, r, diameter, d, not 2
+ValueError: r has to be more than 0, not -1
+TypeError: Sphere takes exactly one of radius, r, diameter, d, not 0
+TypeError: Sphere takes exactly one of radius, r, diameter, d, not 2
+TypeError: Sphere takes exactly one of radius, r, diameter, d, not 2
+ValueError: r has to be more than 0, not -1
+TypeError: Ring takes exactly one of radius, r, diameter, d, not 0
+TypeError: Ring takes exactly one of radius, r, diameter, d, not 2
+ValueError: r has to be more than 0, not -1
+TypeError: RegularPolygon takes exactly one of radius, r, diameter, d, flats, not 2
+ValueError: x has to be more than 0, not 0
+ValueError: the outline of this polygon crosses itself
+ValueError: a polygon needs three corners
+ValueError: the corners of a polygon all have z = 0. @ and * put it elsewhere
+ValueError: Slot takes a curve, not a flat
+ValueError: Text needs something to write
