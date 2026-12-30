@@ -3,3 +3,4 @@ stl/
 
 *.stl
 .DS_Store
+*.egg-info/
