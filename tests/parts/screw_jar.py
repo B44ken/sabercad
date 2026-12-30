@@ -26,22 +26,22 @@ def helix(r, z, turns):
 tooth = hull(Disc(r=depth), (0, 0, depth), (0, 0, -depth))
 
 # ---- jar
-outside = soften(Disc(r=R) * Line((0, 0, H)), 1.5) + Disc(r=neck) * Line((0, 0, neck_h)) * (0, 0, H)
+outside = soften(Cylinder(h=H, r=R), 1.5) + Cylinder(h=neck_h, r=neck) * (0, 0, H)
 
 # 45 degree slope under the shoulder
 inside = (hull(Disc(r=R - wall) * (0, 0, floor),
                Disc(r=R - wall) * (0, 0, H - 6),
                Disc(r=bore) * (0, 0, H - 1.5))
-          + Disc(r=bore) * Line((0, 0, neck_h + 2)) * (0, 0, H - 1.5))
+          + Cylinder(h=neck_h + 2, r=bore) * (0, 0, H - 1.5))
 
 jar = outside + helix(neck, H + 3.5, 1.5) * tooth - inside
 
 # ---- lid, printed with its top on the bed
 lid_r = neck + depth + gap   # inside radius of the skirt
 
-shell = soften(Disc(r=R) * Line((0, 0, lid_h)), 1)
-grooves = Disc(r=1) * Ring(36, r=R + 0.4) * Line((0, 0, lid_h))
-hollow = Disc(r=lid_r) * Line((0, 0, neck_h + 1)) * (0, 0, top)
+shell = soften(Cylinder(h=lid_h, r=R), 1)
+grooves = Cylinder(h=lid_h, r=1) * Ring(36, r=R + 0.4)
+hollow = Cylinder(h=neck_h + 1, r=lid_r) * (0, 0, top)
 
 lid = shell - grooves - hollow + helix(lid_r, top + 2.5, 1.5) * tooth
 

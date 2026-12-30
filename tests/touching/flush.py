@@ -9,7 +9,7 @@ def box(x, y, z, low=(0, 0, 0)):
 
 
 parts = []
-for seed in [seed for seed in range(600) if seed not in (6, 16, 19, 106, 251, 317, 328, 426, 464, 477, 491, 502, 504)]:
+for seed in range(600):
     r = random.Random(seed)
     a, b, c = [round(r.uniform(8, 30), 1) for _ in range(3)]
     turn = r.choice([(0, 0, 0), (90, 0, 0), (0, 180, 45), (30, 45, 60), [r.uniform(0, 360) for _ in range(3)]])

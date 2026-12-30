@@ -1,13 +1,33 @@
 """a set of points of any dimension, and the operators"""
 from .engine import ask, drop, make, numbers
-from .matrix import Matrix, brief, is_list, is_number, is_point, point
+from .matrix import Matrix, brief, is_list, is_number, is_point, number, point
+
+started = False  # whether the script has made a shape
+off = 0.0  # mm that a curve may be off, for what Python makes itself
+
+
+def precision(mm=0.02):
+    global off
+    if started:
+        raise ValueError('precision comes first, before any shape')
+    off = number(mm, 'mm', 0)
+    make('precision', numbers=[off])
+
+
+def begin():
+    """a script starts: at the import, and in the browser before each run"""
+    global started
+    started = False
+    precision()
 
 
 class Shape:
     at = 0  # its number in the engine. 0 is the empty shape
 
     def __init__(self, what, shapes=(), numbers=(), text='', font=b''):
+        global started
         self.at = make(what, [shape.at for shape in shapes], numbers, text, font)
+        started = True
 
     def __del__(self, drop=drop):
         if self.at:
@@ -61,7 +81,30 @@ class Shape:
     def __matmul__(self, matrix):
         if isinstance(matrix, Shape):
             raise TypeError('@ takes a matrix on its right. Two shapes go together with + - & *')
+        if several(matrix):
+            return sum(copies(self, matrix))
         return Shape('turned', [self], [x for row in Matrix(matrix).rows for x in row])
+
+
+def several(matrices):
+    """whether @ got a list of matrices or a generator of them, and not the three rows of one"""
+    if isinstance(matrices, list):
+        return not matrices or not all(map(is_point, matrices))
+    return hasattr(matrices, '__next__')
+
+
+def copies(shape, matrices):
+    """one for each matrix"""
+    out = []
+    for i, one in enumerate(matrices):
+        try:
+            one = Matrix(one)
+        except (TypeError, ValueError):
+            raise TypeError(f'@ got a list, so each in it has to be a matrix, but item {i} is {brief(one)}')
+        out.append(shape @ one)
+    if not out:
+        raise ValueError('@ got an empty list of matrices')
+    return out
 
 
 def cut(what, a, b):
@@ -104,3 +147,6 @@ def need(x, name):
     if not isinstance(x, Shape):
         raise TypeError(f'{name} takes a shape, not {brief(x)}')
     return x
+
+
+begin()

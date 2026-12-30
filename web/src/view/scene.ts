@@ -357,20 +357,41 @@ function sweep(thing: Item, way: Item, path: V3[], out: Item): Scene {
   const at = [0]
   for (let i = 1; i < path.length; i++) at.push(at[i - 1] + long(plus(path[i], path[i - 1], -1)))
   const whole = at[at.length - 1]
+  // a tree of balls, each around a few pieces of the curve or two smaller balls: most are too far away to look into
+  interface Ball { from: number; to: number; center: V3; size: number; parts?: [Ball, Ball] }
+  const ball = (from: number, to: number): Ball => {
+    const half = (from + to) >> 1, center = path[half]
+    let size = 0
+    for (let k = from; k <= to; k++) size = Math.max(size, long(plus(path[k], center, -1)))
+    return { from, to, center, size, parts: to - from > 4 ? [ball(from, half), ball(half, to)] : undefined }
+  }
+  const root = ball(0, path.length - 1)
   /** how far along the curve the nearest place of it is */
-  const far = (list: Float32Array) => {
-    const out_ = new Float32Array(list.length / 3)
-    for (let i = 0; i < out_.length; i++) {
-      const p = placed([list[3 * i], list[3 * i + 1], list[3 * i + 2]], out.pose)
-      let least = Infinity
-      for (let k = 1; k < path.length; k++) {
-        const u = plus(path[k], path[k - 1], -1), v = plus(p, path[k - 1], -1), s = Math.min(1, Math.max(0, dot(u, v) / (dot(u, u) || 1)))
-        const off = long(plus(v, u, -s))
-        if (off < least - 1e-9) { least = off; out_[i] = (at[k - 1] + s * (at[k] - at[k - 1])) / whole }
+  const nearest = ([x, y, z]: V3) => {
+    const gap = ({ center: [a, b, c], size }: Ball) => Math.sqrt((x - a) ** 2 + (y - b) ** 2 + (z - c) ** 2) - size
+    let least = Infinity, best = 0
+    const look = ({ from, to, parts }: Ball) => {
+      if (parts) {
+        const [a, b] = parts, i = gap(a), j = gap(b)
+        for (const [one, off] of (i <= j ? [[a, i], [b, j]] : [[b, j], [a, i]]) as [Ball, number][]) if (off < least) look(one)
+        return
+      }
+      for (let k = from + 1; k <= to; k++) {
+        const [a, b, c] = path[k - 1], [d, e, f] = path[k], u = d - a, v = e - b, w = f - c
+        const s = Math.min(1, Math.max(0, (u * (x - a) + v * (y - b) + w * (z - c)) / (u * u + v * v + w * w || 1)))
+        const off = Math.sqrt((x - a - s * u) ** 2 + (y - b - s * v) ** 2 + (z - c - s * w) ** 2)
+        if (off < least - 1e-9) { least = off; best = at[k - 1] + s * (at[k] - at[k - 1]) }
       }
     }
-    return out_
+    look(root)
+    return best / whole
   }
+  const known = new Map<string, number>()  // triangles share their corners
+  const far = (list: Float32Array) => Float32Array.from({ length: list.length / 3 }, (_, i) => {
+    const p: V3 = [list[3 * i], list[3 * i + 1], list[3 * i + 2]], name = `${p}`
+    if (!known.has(name)) known.set(name, nearest(placed(p, out.pose)))
+    return known.get(name)!
+  })
   const skin = out.picture.solid ?? out.picture.flat
   if (!skin) return draw(out)
   const corners = far(skin.corners), edges = far(out.picture.edges)

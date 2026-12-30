@@ -5,6 +5,7 @@ namespace engine
 /// up to r * a ** 2 / 8, and a line across, of length s, whose ends turn by a leaves a surface off by s * a / 4
 pub fn Shape.twisted(shape: Shape, angle: f64, off: f64) -> Shape needs { Kernel } {
     let .Some(solid) = shape.solid else { return Shape {} }
+    if solid.triangle_count() == 0 { return Shape { solid: .Some(solid) } }  // all of it was cut away
     let Box { low, high } = solid.box()
     let far = low.x.abs().max(high.x.abs()).hypot(low.y.abs().max(high.y.abs()))
     let most = (8.0 * off / far).sqrt()  // from one layer to the next

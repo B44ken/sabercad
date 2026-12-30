@@ -4,7 +4,7 @@ namespace engine
 /// a graph holds all shapes, and a shape is a number in it. every call gives a number: 0 or more if it went
 /// well, and less if not, then the message is the answer and this is how many bytes it has, with a minus
 @export("saber_open") pub fn open() -> u64 {
-    let empty = Node { make: .Given, kind: Kind {}, round: false, depth: 0, held: 1, parents: 0, drawn: [Drawn { larger: 1.0, fine: std.f64.INFINITY, shape: Shape {} }] }
+    let empty = Node { make: .Given, kind: Kind {}, round: false, depth: 0, off: 0.0, held: 1, parents: 0, drawn: [Drawn { larger: 1.0, fine: std.f64.INFINITY, shape: Shape {} }] }
     match std.hot.try_box_new_shared<Graph>(Graph { nodes: [move empty] }) { .Ok(at) => at, .Err(_) => 0 }
 }
 

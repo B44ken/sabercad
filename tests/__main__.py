@@ -1,6 +1,6 @@
-"""python3 tests [--accept] [NAME ...]: runs tests/*/NAME.py and compares what comes out.
+"""python3 tests [--accept] [NAME ...]: runs tests/*/NAME.py and example/NAME.py and compares what comes out.
 
-NAME.stl beside it: the STL it has to write. Closed, as many bodies and tunnels, not through itself, and nowhere further
+NAME.stl beside it, or in tests/example: the STL it has to write. Closed, as many bodies and tunnels, not through itself, and nowhere further
 than 0.04 mm from the one here, both ways, without new lips. The very same triangles need no look.  NAME.txt beside it: what it has to print, and the error it ends with.
 --accept: what comes out now is right, and it says how far each new STL is from the old one. Another engine than the one here: PYTHONPATH=its/folder python3 tests"""
 import os
@@ -20,6 +20,10 @@ HERE = Path(__file__).resolve().parent
 LIMIT = int(os.environ.get('LIMIT', 15))  # seconds for one program
 
 
+def reference_of(script):
+    return HERE / script.parent.name / f'{script.stem}.stl'
+
+
 def check(script, accept):
     """what is wrong with it, or nothing"""
     paths = [os.environ.get('PYTHONPATH'), str(HERE.parent)]
@@ -30,7 +34,7 @@ def check(script, accept):
                                  timeout=LIMIT)
         except subprocess.TimeoutExpired:
             return f'still runs after {LIMIT} s'
-        said, out = script.with_suffix('.txt'), Path(folder, script.stem + '.stl')
+        said, out = script.with_suffix('.txt'), next(Path(folder).glob('*.stl'), None)
         if script.parent.name == 'errors':  # it has to print what is in the .txt
             got = run.stdout + (run.stderr.strip().splitlines()[-1] + '\n' if run.returncode else '')
             if accept:
@@ -41,9 +45,9 @@ def check(script, accept):
             lines = [f'  line {i + 1}: {a!r} instead of {b!r}'
                      for i, (a, b) in enumerate(zip(got.split('\n'), want.split('\n'))) if a != b]
             return '' if got == want else '\n'.join(['prints something else', *lines[:5]])
-        if run.returncode or not out.exists():
+        if run.returncode or not out:
             return (run.stderr.strip().splitlines() or ['wrote no STL'])[-1]
-        reference = script.with_suffix('.stl')
+        reference = reference_of(script)
         if reference.exists() and same(out, reference):
             return ''  # it was looked at when it was accepted
         points, triangles = read(out)
@@ -76,10 +80,10 @@ def check(script, accept):
 def main():
     accept = '--accept' in sys.argv
     names = [a for a in sys.argv[1:] if a != '--accept']
-    scripts = [s for s in sorted(HERE.glob('*/*.py')) if not names or s.stem in names or f'{s.parent.name}/{s.stem}' in names]
+    scripts = [s for s in sorted([*HERE.glob('*/*.py'), *HERE.parent.glob('example/*.py')]) if not names or s.stem in names or f'{s.parent.name}/{s.stem}' in names]
     if not scripts or accept and not names:
         sys.exit('no such test' if not scripts else 'say which: --accept NAME')
-    scripts.sort(key=lambda s: -s.with_suffix('.stl').stat().st_size if s.with_suffix('.stl').exists() else 0)  # big first
+    scripts.sort(key=lambda s: -reference_of(s).stat().st_size if reference_of(s).exists() else 0)  # big first
     with ThreadPoolExecutor(min(3, os.cpu_count())) as pool:
         results = list(pool.map(lambda s: check(s, accept), scripts))
     for script, wrong in zip(scripts, results):

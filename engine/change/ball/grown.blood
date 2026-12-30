@@ -5,7 +5,8 @@ namespace engine
 /// every triangle is pushed out, or in, and what it passes is a prism. an edge that opens a gap gets a wedge with a round back,
 /// and a corner a piece of a ball. all these are cells that share their walls, so side by side they are one closed solid. only
 /// where cells go through each other they are parts of different solids, and one boolean joins these few
-pub fn grown(solid: Solid, by: f64, off: f64) -> Solid needs { Kernel } {
+pub fn grown(solid: Solid, by: f64, coarse: f64) -> Solid needs { Kernel } {
+    let off = coarse.min(by.abs())  // more would simplify the shape away
     let neat = solid.simplified(off / 4.0)
     let surface = surface_of(neat.mesh(), off)
     let pushed = surface.pushed(by, off)

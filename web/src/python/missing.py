@@ -66,6 +66,7 @@ sys.path.insert(0, '/lib')  # before the random of MicroPython
 sys.modules.pop('random', None)
 Module('types', ModuleType=(type(sys), Module))
 os.path.splitext = splitext
+os.devnull = '/dev/null'
 Module('typing', **{name: object for name in (
     'Any', 'Callable', 'Iterable', 'Iterator', 'List', 'Literal', 'NamedTuple', 'Optional', 'Sequence', 'Tuple', 'Union')})
 

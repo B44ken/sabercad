@@ -9,6 +9,7 @@ Curves and flats are made in the plane z = 0. Everything is centered on the orig
     A & B       intersection
     A * B       Minkowski sum: every point of A plus every point of B
     A @ M       matrix product: every point of A times a 3x3 matrix
+    A @ [M, N]  a copy of A for each matrix, all joined
 
 A point is a tuple, and a list of points is a set of points. So with *
 
@@ -34,7 +35,7 @@ sum(parts) is the union of a list of shapes, as fast as one step. The list itsel
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Literal, overload
 
 Vec2 = tuple[float, float]  # z = 0
@@ -63,8 +64,13 @@ class Shape:
         """Like -."""
         ...
     def __mul__(self, other: SetLike | Zero) -> Shape: ...
+    @overload
     def __matmul__(self, matrix: Matrix | Rows) -> Shape:
         """Turns around the origin, so turn first and move after."""
+        ...
+    @overload
+    def __matmul__(self, matrices: Iterable[Matrix | Rows]) -> Shape:
+        """The union of A @ M for each: tooth @ [Turn(z=360 * k / 20) for k in range(20)]."""
         ...
 
     # points may also stand on the left
@@ -92,6 +98,9 @@ class Matrix:
         ...
 
 
+I: Matrix  # changes nothing: half @ [I, Mirror.Y] is a half and its mirror image
+
+
 def Facing(direction: Vec3, up: Vec3 | None = None) -> Matrix:
     """What looked up (+z) looks along direction, and its y points as far towards up as it can.
     up is z, or y if direction is straight up or down. Along direction it is an error."""
@@ -103,9 +112,14 @@ def Turn(x: float = 0, y: float = 0, z: float = 0) -> Matrix:
     ...
 
 
-def Mirror(x: bool = False, y: bool = False, z: bool = False) -> Matrix:
-    """Mirror(x=True) swaps left and right."""
-    ...
+class Mirror:
+    """Mirror(x=True) swaps left and right. Mirror.X is short for it, and so are Mirror.Y and Mirror.Z."""
+
+    X: Matrix
+    Y: Matrix
+    Z: Matrix
+
+    def __new__(cls, x: bool = False, y: bool = False, z: bool = False) -> Matrix: ...
 
 
 @overload
@@ -119,7 +133,13 @@ def Scale(*size: float | Vec3, **axes: float) -> Matrix:
     ...
 
 
-# Round things have as many sides as it takes to be at most 0.02 mm off at the final size, also after
+def precision(mm: float = 0.02) -> None:
+    """How far a curve may be off, at its final size. It holds for the whole script,
+    so it comes first, before any shape."""
+    ...
+
+
+# Round things have as many sides as it takes to be at most precision mm off at the final size, also after
 # @ Scale, and at least 16. They take exactly one of radius, r, diameter, d. The first plain number is the radius.
 
 # ---------------------------------------------------------------- 0D
@@ -185,6 +205,17 @@ def Spline(*points: Vec, closed: bool = False) -> Shape:
     ...
 
 
+def Curve(f: Callable[[float], Vec], start: float = 0, end: float = 1) -> Shape:
+    """The curve through f(t) for t from start to end, within precision. @ Scale afterwards scales that too.
+    One that ends where it starts is closed. It may not jump. A gear's tooth, its side an involute from
+    the circle b to the radius tip, where w is half its angle at b:
+    def side(i):
+        t = i * sqrt((tip / b) ** 2 - 1)
+        return b * (cos(w - t) - t * sin(w - t)), b * (sin(w - t) + t * cos(w - t))
+    tooth = hull((0, 0), Curve(side) @ [I, Mirror.Y])"""
+    ...
+
+
 def SVGPath(d: str) -> Shape:
     """The d of an SVG path, as an icon has it: curves, or filled flats if closed with Z, holes as SVG fills them.
     y is turned up, so it stands as on screen. This times Line(z=5) is a heart:
@@ -239,6 +270,13 @@ def Sphere(radius: float | None = None, *, r: float | None = None, diameter: flo
            d: float | None = None) -> Shape: ...
 
 
+def Cylinder(*, h: float, r: float | None = None, r2: float | None = None, d: float | None = None,
+             d2: float | None = None) -> Shape:
+    """On z = 0, r at the bottom and r2 at z = h, which is r if left out; 0 is a point. d and d2 do too.
+    A countersunk hole: Disc(d=4.5) * Line(z=-20) + Cylinder(h=2.25, d=4.5, d2=9) * (0, 0, -2.25)"""
+    ...
+
+
 def Cube(size: float) -> Shape: ...
 
 
@@ -261,8 +299,7 @@ def hull(shapes: Iterable[SetLike], /) -> Shape: ...
 def hull(*shapes: SetLike) -> Shape: ...
 def hull(*shapes: object) -> Shape:
     """The smallest convex solid around all of them, or flat if they all lie in one plane. hull(parts) takes a list too.
-    hull(Disc(r=5), Disc(r=2) * (0, 0, 3)) is a cone, and this cuts a countersunk hole from the top at z = 0:
-    Disc(d=4.5) * Line(z=-20) + hull(Disc(d=9), Disc(d=4.5) * (0, 0, -2.25))"""
+    hull(Sphere(r=5), Sphere(r=2) * (20, 0, 0)) is a rounded arm that gets thinner."""
     ...
 
 

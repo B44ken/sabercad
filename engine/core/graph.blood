@@ -7,6 +7,7 @@ pub enum Make {
     Disc { radius: f64 }
     Sphere { radius: f64 }
     Thread { radius: f64, pitch: f64, length: f64 }
+    Cone { r1: f64, r2: f64, h: f64 }
     Arc(Arc)
     Spline { points: Vec<V3>, closed: bool }
     Path { strokes: Vec<Stroke>, closed: bool }
@@ -30,15 +31,17 @@ pub struct Node {
     pub kind: Kind
     pub round: bool  // whether it has to be drawn again when it gets larger
     pub depth: u64  // how many steps of + - & and moves lead here
+    pub off: f64  // mm that a curve may be off at its final size
     pub held: u64  // how often Python holds it
     pub parents: u64  // how many others are made from it
     pub drawn: Vec<Drawn>
     pub key: Vec<u64> = []  // under which it is known, if it is
 }
 
-/// off: mm that a curve may be off. nodes: the first is the empty shape. free: places of nodes that are gone. answer: what
-/// the last call has to say. known: simple shapes by what makes them, so that 400 equal holes are one
-pub struct Graph { pub off: f64 = ROUND, pub nodes: Vec<Node>, pub free: Vec<u64> = [], pub answer: Vec<u8> = [], pub known: Map<Vec<u64>, u64> = Map.new() }
+/// off: mm that a curve may be off in what is made from now on. Python says it before the first shape. nodes: the first is
+/// the empty shape. free: places of nodes that are gone. answer: what the last call has to say. known: simple shapes by
+/// what makes them, so that 400 equal holes are one
+pub struct Graph { pub off: f64 = 0.0, pub nodes: Vec<Node>, pub free: Vec<u64> = [], pub answer: Vec<u8> = [], pub known: Map<Vec<u64>, u64> = Map.new() }
 
 pub fn Make.args(make: Make) -> Vec<u64> {
     match make {
@@ -48,7 +51,7 @@ pub fn Make.args(make: Make) -> Vec<u64> {
         .Revolve { a, .. } | .Twist { a, .. } => [a],
         .Shrink { a, .. } | .Soften { a, .. } => [a],
         .Hull(all) => all.clone(),
-        .Given | .Disc { .. } | .Sphere { .. } | .Thread { .. } | .Arc(_) | .Spline { .. } | .Path { .. } | .Text { .. } => [],
+        .Given | .Disc { .. } | .Sphere { .. } | .Thread { .. } | .Cone { .. } | .Arc(_) | .Spline { .. } | .Path { .. } | .Text { .. } => [],
     }
 }
 priv fn Make.is_round(make: Make) -> bool {
@@ -62,7 +65,11 @@ priv fn Make.is_round(make: Make) -> bool {
 pub fn Graph.known_kind(g: Graph, make: Make) -> Option<Kind> {
     match make {
         .Add { a, b } => if g.go_together(a, b) { .Some(g.nodes[a].kind.clone()) } else { .None },
-        .Cut { a, .. } => .Some(g.nodes[a].kind.clone()),
+        .Cut { a, .. } | .Soften { a, .. } => .Some(g.nodes[a].kind.clone()),
+        .Sphere { .. } | .Cone { .. } | .Thread { .. } | .Twist { .. } => .Some(Kind { solid: true }),
+        .Disc { .. } | .Text { .. } => .Some(Kind { planes: [ground()] }),
+        .Arc(_) | .Spline { .. } => .Some(Kind { curves: true }),
+        .Times { a, b } => if g.is_solid_times(a, b) || g.is_pulled_up(a, b) || g.is_pulled_up(b, a) { .Some(Kind { solid: true }) } else { .None },
         .Placed { a, by } => {
             let kind = g.nodes[a].kind.clone()
             for i in 0..kind.planes.len() { kind.planes[i] = kind.planes[i].turned(by.turn).0.moved(by.move_by) }
@@ -70,6 +77,21 @@ pub fn Graph.known_kind(g: Graph, make: Make) -> Option<Kind> {
         }
         _ => .None,
     }
+}
+/// a solid times anything is one
+priv fn Graph.is_solid_times(g: Graph, a: u64, b: u64) -> bool {
+    let one = g.nodes[a].kind
+    let two = g.nodes[b].kind
+    one.count() == 1 && two.count() == 1 && (one.solid || two.solid)
+}
+/// a flat times one straight line that leads out of its plane
+priv fn Graph.is_pulled_up(g: Graph, flat: u64, line: u64) -> bool {
+    let one = g.nodes[flat].kind
+    let two = g.nodes[line]
+    if one.count() != 1 || one.planes.len() != 1 || two.kind.count() != 1 || !two.kind.curves || two.drawn.len() == 0 { return false }
+    let curves = two.drawn[0].shape.curves
+    if curves.len() != 1 || curves[0].len() != 2 { return false }
+    curves[0][1].minus(curves[0][0]).leads_out(one.planes[0])
 }
 /// two solids and nothing else, or two flats in the same plane
 pub fn Graph.go_together(g: Graph, a: u64, b: u64) -> bool {
@@ -86,7 +108,8 @@ pub fn Graph.given(mut g: Graph, shape: Shape) -> u64 needs { Kernel } {
     id
 }
 
-/// a shape made from others. mistakes have to show right away, so all is drawn at once whose dimension is not clear before
+/// a shape that is drawn when something needs it, unless its dimension is not clear before. what can still go wrong in
+/// drawn_from must not have a known kind, as mistakes have to show right away
 pub fn Graph.made(mut g: Graph, move make: Make) -> u64 needs { Kernel } fails { Bad } {
     match g.known_kind(make) {
         .Some(kind) => g.insert(move make, move kind),
@@ -109,7 +132,7 @@ priv fn Graph.insert(mut g: Graph, move make: Make, move kind: Kind) -> u64 {
         round = round || node.round
     }
     for a in args { g.nodes[a].parents += 1 }
-    let node = Node { make, kind, round, depth, held: 1, parents: 0, drawn: [] }
+    let node = Node { make, kind, round, depth, off: g.off, held: 1, parents: 0, drawn: [] }
     if g.free.try_pop() is .Some(id) {
         g.nodes[id] = move node
         id
