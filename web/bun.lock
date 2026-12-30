@@ -4,7 +4,7 @@
   "workspaces": {
     "": {
       "dependencies": {
-        "b44ui": "^2.0.1",
+        "b44ui": "^2.0.2",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
       },
@@ -162,7 +162,7 @@
 
     "ansi-styles": ["ansi-styles@6.2.3", "", {}, "sha512-4Dj6M28JB+oAH8kFkTLUo+a2jwOFkuqb3yucU0CANcRRUbxS0cP0nZYCGjcc3BNXwRIsUVmDGgzawme7zvJHvg=="],
 
-    "b44ui": ["b44ui@2.0.1", "", { "dependencies": { "esbuild": "^0.28.0", "marked": "^18.0.3", "marked-react": "^4.0.0", "react-syntax-highlighter": "^16.1.1" }, "peerDependencies": { "react": ">=19", "react-dom": ">=19" } }, "sha512-n+FG040K8T4RRbHwylhFZb/DFyaUW3dXNIlsbHxYJzhOGLeIHQtzPaejyLZHKGEwpfad5aEJBqFU7Bk1XhNu2w=="],
+    "b44ui": ["b44ui@2.0.2", "", { "dependencies": { "esbuild": "^0.28.0", "marked": "^18.0.3", "marked-react": "^4.0.0", "react-syntax-highlighter": "^16.1.1" }, "peerDependencies": { "react": ">=19", "react-dom": ">=19" } }, "sha512-tSEdSUfHW32ahiLuYjDULGGhDDDsg2VfdfCpBzKIUBlTPnDhN7lYM0YvWO1YkOe0qV+UTMlMGyNL+beaooKboQ=="],
 
     "bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
 

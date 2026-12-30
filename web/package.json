@@ -20,7 +20,7 @@
     "typescript": "^7.1.2"
   },
   "dependencies": {
-    "b44ui": "^2.0.1",
+    "b44ui": "^2.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }
