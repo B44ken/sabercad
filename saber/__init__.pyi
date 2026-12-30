@@ -19,6 +19,7 @@ A point is a tuple, and a list of points is a set of points. So with *
     curve * Sphere(r=2)     is a rod with round ends; band and rod reach 2 past the ends of the curve
     flat * Disc(r=2)        grows it by 2 and rounds its corners
 
+sum(parts) is the union of a list of shapes, as fast as one step. The list itself is not a shape.
 * and @ come before + and -, and go from left to right.
 
     from saber import *
@@ -110,9 +111,11 @@ def Mirror(x: bool = False, y: bool = False, z: bool = False) -> Matrix:
 @overload
 def Scale(size: float, /) -> Matrix: ...
 @overload
+def Scale(size: Vec3, /) -> Matrix: ...
+@overload
 def Scale(x: float = 1, y: float = 1, z: float = 1) -> Matrix: ...
-def Scale(*size: float, **axes: float) -> Matrix:
-    """Disc(r=10) @ Scale(2, 1, 1) is an ellipse."""
+def Scale(*size: float | Vec3, **axes: float) -> Matrix:
+    """Disc(r=10) @ Scale(2, 1, 1) is an ellipse. Scale((2, 1, 1)) does the same."""
     ...
 
 
@@ -238,8 +241,12 @@ def RectangularPrism(x: float, y: float, z: float) -> Shape: ...
 # ---------------------------------------------------------------- what the operators can't say
 
 
-def hull(*shapes: SetLike) -> Shape:
-    """The smallest convex solid around all of them, or flat if they all lie in one plane.
+@overload
+def hull(shapes: Iterable[SetLike], /) -> Shape: ...
+@overload
+def hull(*shapes: SetLike) -> Shape: ...
+def hull(*shapes: object) -> Shape:
+    """The smallest convex solid around all of them, or flat if they all lie in one plane. hull(parts) takes a list too.
     hull(Disc(r=5), Disc(r=2) * (0, 0, 3)) is a cone, and this cuts a countersunk hole from the top at z = 0:
     Disc(d=4.5) * Line(z=-20) + hull(Disc(d=9), Disc(d=4.5) * (0, 0, -2.25))"""
     ...
@@ -291,9 +298,13 @@ def dim(label: str, *what: object) -> None:
     ...
 
 
-def export(*parts: Shape | Zero | Iterable[Shape | Zero], title: str = "", file: str | None = None) -> None:
-    """The last line of a model. Several parts are printed as separate pieces.
-    Lists of parts work too: export(map(soften, parts)).
+@overload
+def export(parts: Iterable[Shape | Zero], /, *, title: str = "", file: str | None = None) -> None: ...
+@overload
+def export(*parts: Shape | Zero, title: str = "", file: str | None = None) -> None: ...
+def export(*parts: object, title: str = "", file: str | None = None) -> None:
+    """The last line of a model. export(a, b) is export(a + b). Pieces that don't touch are printed separately.
+    It takes a list of parts too: export(map(soften, parts)).
     An error if there is nothing solid, or something flat is left over.
     Writes file, or without it an STL named after the script: gear.py gives gear.stl."""
     ...

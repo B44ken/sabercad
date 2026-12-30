@@ -6,7 +6,7 @@ import numpy as np
 from .again import drawn_again, remember
 from .flat import merged, rings
 from .later import Later
-from .matrix import Matrix, is_number, is_point, point, vector
+from .matrix import Matrix, brief, is_list, is_number, is_point, point, vector
 from .solids import ADD, COMMON, CUT
 
 NAMES = 'points', 'a curve', 'a flat', 'a solid'
@@ -129,16 +129,18 @@ def as_shape(x, times=False):
         return Shape([point(x)])
     if isinstance(x, (list, tuple)) and x and all(map(is_point, x)):
         return Shape(map(point, x))
-    if isinstance(x, (list, tuple)) and any(isinstance(one, Shape) for one in x):
+    if is_list(x) and any(isinstance(one, Shape) for one in x):
         raise TypeError('a list of shapes is not a shape. sum([...]) joins them')
-    raise TypeError(f'this has to be a shape, a point or a list of points, not {x!r}')
+    raise TypeError(f'this has to be a shape, a point or a list of points, not {brief.repr(x)}')
 
 
 def need(x, name, *dimensions):
     """x, if it is a shape of one of these dimensions and nothing else"""
     wanted = ' or '.join(NAMES[d] for d in dimensions)
+    if is_list(x):
+        x = as_shape(x)
     if not isinstance(x, Shape):
-        raise TypeError(f'{name} takes {wanted}, not {x!r}')
+        raise TypeError(f'{name} takes {wanted}, not {brief.repr(x)}')
     if x.dimension not in dimensions or sum(map(bool, x.parts)) != 1:
         raise ValueError(f'{name} takes {wanted}, not {x.name}')
     return x
@@ -150,7 +152,9 @@ def cut(a, b, how):
     a, b = [Shape() if is_number(x) and x == 0 else x for x in (a, b)]
     for x in a, b:
         if not isinstance(x, Shape):
-            raise TypeError(f'- and & take a shape on both sides, not {x!r}')
+            if is_list(x):
+                as_shape(x)  # its error says what to do with a list of shapes
+            raise TypeError(f'- and & take a shape on both sides, not {brief.repr(x)}')
     if not any(a.parts) or not any(b.parts):
         return a if how == CUT else Shape()
     if a.dimension != b.dimension or a.dimension < 2 or any(sum(map(bool, x.parts)) > 1 for x in (a, b)):

@@ -240,6 +240,26 @@ def _():
     near(area(grown - soften(Square(14), 2)), 0, .01)
 
 
+@says('sum(parts) is the union of a list of shapes, as fast as one step.', 'The list itself is not a shape.')
+def _():
+    parts = [Cube(2) * (3 * i, 0) for i in range(4)]
+    same(sum(parts), parts[0] + parts[1] + parts[2] + parts[3])
+    same(Cube(1) + sum([]), Cube(1))
+    line = Line(z=1)
+    for some in (lambda: parts), (lambda: tuple(parts)), (lambda: map(soften, parts)):
+        for wrong in (lambda: Cube(9) - some()), (lambda: Cube(9) & some()), (lambda: Cube(9) + some()), \
+                     (lambda: some() - Cube(9)), (lambda: some() * line), (lambda: line * some()), (lambda: soften(some())), \
+                     (lambda: shrink(some(), 1)), (lambda: twist(some(), 9)), (lambda: revolve(some())):
+            fails(wrong, 'sum([...]) joins them')
+    fails(lambda: parts @ Turn(z=9), 'can be turned')
+    fails(lambda: Cube(9) - [(1, 2), (3, 4)], 'on both sides')
+    for wrong in (lambda: Cube(9) - [5] * 400), (lambda: Cube('x' * 400)), (lambda: [5] * 400 @ Turn(z=9)):
+        try:
+            wrong()
+        except TypeError as error:
+            assert len(str(error)) < 200
+
+
 @says('* and @ come before + and -, and go from left to right.')
 def _():
     same(Cube(1) + Cube(2) * (5, 0) @ Turn(z=90), Cube(1) + ((Cube(2) * (5, 0)) @ Turn(z=90)))
@@ -251,7 +271,7 @@ def _():
 def _():
     code = re.search(r'    from saber import \*\n.*?export\(mug\)', SPEC, re.S)[0]
     exec(inspect.cleandoc(code).replace('export(mug)', 'export(mug, file=OUT)'), dict(OUT=OUT))
-    cup, = shown['parts']
+    cup = shown['shape']
     box(cup, (-46, -46, 0), (46, 85, 100), .1)
     assert count(cup) == 1
 
@@ -395,8 +415,9 @@ def _():
     fails(lambda: Mirror((1, 0, 0)))
 
 
-@says('Disc(r=10) @ Scale(2, 1, 1) is an ellipse.')
+@says('Disc(r=10) @ Scale(2, 1, 1) is an ellipse.', 'Scale((2, 1, 1)) does the same.')
 def _():
+    assert Scale((2, 1, 1)).rows == Scale(2, 1, 1).rows
     ellipse = Disc(r=10) @ Scale(2, 1, 1)
     box(ellipse, (-20, -10, 0), (20, 10, 0))
     near(area(ellipse), 200 * pi, 2)
@@ -577,12 +598,15 @@ def solids():
     fails(lambda: Cube(0))
 
 
-@says('The smallest convex solid around all of them, or flat if they all lie in one plane.',
+@says('The smallest convex solid around all of them, or flat if they all lie in one plane.', 'hull(parts) takes a list too.',
       'hull(Disc(r=5), Disc(r=2) * (0, 0, 3)) is a cone, and this cuts a countersunk hole from the top at z = 0: '
       'Disc(d=4.5) * Line(z=-20) + hull(Disc(d=9), Disc(d=4.5) * (0, 0, -2.25))')
 def _():
     near(hull(Disc(r=5), Disc(r=2) * (0, 0, 3)).volume, pi * 39, .6)
     near(hull(Cube(2), (0, 0, 7)).volume, 16)
+    near(hull([Cube(2), (0, 0, 7)]).volume, 16)
+    near(hull(cube * (0, 0, z) for cube, z in ((Cube(2), 0), (Cube(2), 7))).volume, 36)
+    fails(lambda: hull([]), 'hull needs')
     near(hull([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]).volume, 1 / 6)
     hole = Disc(d=4.5) * Line(z=-20) + hull(Disc(d=9), Disc(d=4.5) * (0, 0, -2.25))
     plate = Square(20) * Line(z=-6)
@@ -707,26 +731,24 @@ def _():
         fails(wrong)
 
 
-@says('The last line of a model.', 'Several parts are printed as separate pieces.')
+@says('The last line of a model.', 'export(a, b) is export(a + b).', "Pieces that don't touch are printed separately.",
+      'It takes a list of parts too: export(map(soften, parts)).')
 def _():
-    export(Cube(1), Cube(2) * (5, 0), title='Two', file=OUT)
-    assert len(shown['parts']) == 2 and shown['title'] == 'Two'
+    def written(*parts):
+        export(*parts, title='Two', file=OUT)
+        assert shown['title'] == 'Two'
+        return Path(OUT).read_bytes()
 
-
-@says('Lists of parts work too: export(map(soften, parts)).')
-def _():
-    cubes = [Cube(9), Cube(8) * (20, 0)]
-    for parts, count in ((cubes,), 2), ((tuple(cubes),), 2), ((map(soften, cubes),), 2), ((Cube(1), (c for c in cubes)), 3), \
-                        ((cubes, 0, Cube(1), [0]), 3):
-        export(*parts, file=OUT)
-        assert len(shown['parts']) == count
-    export(map(soften, cubes), file=OUT)
-    near(shown['parts'][1].volume, soften(cubes[1], 1).volume)
+    a, b, c = Cube(9), Cube(8) * (20, 0), Cube(5) * (3, 0, 4)
+    whole = written(a + b + c)
+    assert count(shown['shape']) == 2
+    assert whole == written(a, b, c) == written([a, b, c]) == written(one for one in (a, 0, b, c))
+    assert written(map(soften, [a, b])) == written(soften(a) + soften(b))
 
 
 @says('An error if there is nothing solid, or something flat is left over.')
 def _():
-    for wrong in (Disc(4),), (), (Cube(2), Disc(4)), ([],), (iter(()),), ([[Cube(2)]],), ([Cube(2), 5],), (Cube(2) - Cube(3),):
+    for wrong in (Disc(4),), (), (Cube(2), Disc(4)), ([],), (iter(()),), ([[Cube(2)]],), ([Cube(2), 5],), (Cube(2), [Cube(1)]), (5,), (Cube(2) - Cube(3),):
         fails(lambda: export(*wrong, file=OUT))
     for left in Disc(4), Line((9, 9)), (9, 9):
         fails(lambda: export(Cube(2) + left, file=OUT), 'left over')

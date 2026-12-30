@@ -6,14 +6,18 @@ import numpy as np
 from ..core.again import is_round, off, remember
 from ..core.flat import Flat, on_grid, rounded, sides
 from ..core.join import join
-from ..core.matrix import frame, is_number, number
+from ..core.matrix import frame, is_number, number, spread
 from ..core.shape import Shape, as_shape, bodies, mesh, need
 from ..core.solids import ADD, CUT, CrossSection, JoinType, Manifold
 from .soften import soften as soften_solid
 
 
-@remember
 def hull(*shapes):
+    return around(*spread(shapes))
+
+
+@remember
+def around(*shapes):
     if not shapes:
         raise TypeError('hull needs a shape')
     corners = np.concatenate([as_shape(shape).corners for shape in shapes])
