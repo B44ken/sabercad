@@ -74,6 +74,8 @@ priv fn Net.rise(net: Net, mut out: Cutter, ends: Vec<End>, ways: Vec<(V3, V3)>)
         for (at, beside, tip, side, here, there) in [(3u64, 2u64, 1u64, end.left, ways[2 * i].0, ways[2 * i + 1].1),
             (n - 3, n - 2, n - 1, net.sides[end.left].back, ways[2 * i].1, ways[2 * i + 1].0)] {
             let high = net.height(side, place, out.points[one[at]], out.points[two[at]], (here, there))
+            // behind the faces of a fill is the part, and that can be thin
+            if net.how == .Add { high = high.min(ends[2 * i].radius.max(ends[2 * i + 1].radius) / 2.0) }
             for k in [beside, tip] {
                 if high > more[one[k]].length() { more[one[k]] = here.times(high) }
                 if high > more[two[k]].length() { more[two[k]] = there.times(high) }
@@ -108,7 +110,7 @@ priv fn Net.build(mut net: Net) -> (Cutter, Vec<u64>, Vec<u64>) {
         if here.len() == 0 { continue }
         let place = net.points[at]
         if here.len() == 3 && !net.hollow[at] && out.add_ball(net, place, here, ends) { continue }
-        let sections = [net.section(ends[i]) for i in here]
+        let sections = [net.section(ends[i], here.len() == 1) for i in here]
         let wild = false
         for section in sections { for p in section.0 { wild = wild || p.largest() > 4.0 * net.size } }
         if here.len() == 2 && !wild {
@@ -152,16 +154,15 @@ priv fn Net.build(mut net: Net) -> (Cutter, Vec<u64>, Vec<u64>) {
                 continue
             }
         }
-        let wall = walls[at]
-        let into_wall = here.len() == 1 && net.hollow[at] && !wild && wall.dot(ends[here[0]].way).abs() > 0.3
-        net.faded[at] = !into_wall
+        let lone: Option<Vec<V3>> = if here.len() == 1 && !wild { net.lone(ends[here[0]], sections[0].0, walls.lookup(at) ?? []) } else { .None }
+        net.faded[at] = lone.is_none()
         for k in 0..here.len() {
-            if !into_wall {  // it ends in one point
+            let .Some(ring) = lone else {  // it ends in one point
                 let name = out.add_points([place])[0]
                 out.rings[here[k]] = Vec.filled<u64>(sections[k].0.len(), name)
                 continue
             }
-            let names = out.add_points([place.plus(onto(p, wall, ends[here[k]].way)) for p in sections[k].0])
+            let names = out.add_points([place.plus(p) for p in ring])
             for j in 1..names.len() - 1 { out.triangles.push(Triangle { a: names[0], b: names[j], c: names[j + 1] }) }
             out.rings[here[k]] = move names
         }
@@ -209,13 +210,13 @@ pub fn Cutter.add_points(mut out: Cutter, points: Vec<V3>) -> Vec<u64> {
     [i for i in first..out.points.len()]
 }
 
-/// the way out of the faces that a lone edge runs into, at each point
-priv fn Net.walls(net: Net, ends: Vec<End>, meeting: Vec<Vec<u64>>) -> Vec<V3> {
+/// the ways out of the faces across a lone end of an edge, at each point
+priv fn Net.walls(net: Net, ends: Vec<End>, meeting: Vec<Vec<u64>>) -> Map<u64, Vec<V3>> {
     let found: Map<u64, Vec<V3>> = Map.new()
     for i in 0..net.triangles.len() {
         let t = net.triangles[i]
         for at in [t.a, t.b, t.c] {
-            if meeting[at].len() != 1 || !net.hollow[at] { continue }
+            if meeting[at].len() != 1 || !(net.hollow[at] || net.open[at]) { continue }
             let left = ends[meeting[at][0]].left
             let n = net.normals[i]
             let beside = n.dot(net.normals[left / 3]).max(n.dot(net.normals[net.sides[left].back / 3]))
@@ -225,11 +226,58 @@ priv fn Net.walls(net: Net, ends: Vec<End>, meeting: Vec<Vec<u64>>) -> Vec<V3> {
             found.insert(at, all)
         }
     }
-    let out = Vec.filled<V3>(net.points.len(), V3 {})
-    found.for_each() { at, all =>
-        let sum = V3 {}
-        for n in all { sum = sum.plus(n) }
-        out[at] = sum.unit()
+    found
+}
+/// where the section at a lone end of an edge goes: into the wall there, or out through the faces across. none: it ends in a point
+priv fn Net.lone(net: Net, end: End, section: Vec<V3>, walls: Vec<V3>) -> Option<Vec<V3>> {
+    if walls.len() == 0 { return .None }
+    if net.open[end.at] {
+        for n in walls { if n.dot(end.way) > -0.3 { return .None } }
+        return .Some([p.minus(end.way.times(most([(p.dot(n) - OUT) / n.dot(end.way) for n in walls]))) for p in section])
     }
+    let sum = V3 {}
+    for n in walls { sum = sum.plus(n) }
+    let wall = sum.unit()
+    if net.how == .Add {  // what sticks out of a part does harm: it ends where the ball leaves its faces
+        let n = section.len()
+        let .Some(left) = net.leaves(end, end.left, section[3]) else { return .None }
+        let .Some(right) = net.leaves(end, net.sides[end.left].back, section[n - 3]) else { return .None }
+        wall = left.cross(right).unit()
+        if wall.dot(end.way).abs() <= 0.3 { return .None }
+        // the little it reaches behind the faces stays as little, however the wall leans
+        let ring = [onto(p, wall, end.way) for p in section]
+        // from the one place to the other, exactly
+        let (first, last) = (left.minus(ring[3]), right.minus(ring[n - 3]))
+        for k in 1..n {
+            let share = (k.to_f64() - 3.0).max(0.0).min((n - 6).to_f64()) / (n - 6).to_f64()
+            ring[k] = ring[k].plus(first.times(1.0 - share)).plus(last.times(share))
+        }
+        for (behind, face) in [(0u64, V3 {}), (1u64, ring[3].times(0.5)), (2u64, ring[3]), (n - 1, ring[n - 3].times(0.5)), (n - 2, ring[n - 3])] {
+            let more = ring[behind].minus(face)
+            ring[behind] = face.plus(more.times((OUT / more.length().max(1e-12)).min(1.0)))
+        }
+        return .Some(ring)
+    }
+    if wall.dot(end.way).abs() <= 0.3 { return .None }
+    .Some([onto(p, wall, end.way) for p in section])
+}
+/// where the line on which the ball touches a face leaves it over a sharp edge, seen from the end of the edge
+priv fn Net.leaves(net: Net, end: End, side: u64, contact: V3) -> Option<V3> {
+    let edge = net.edges[end.edge]
+    let place = net.points[end.at]
+    let inside = (edge.high - edge.low).min(2.0 * net.size)
+    let across = contact.minus(end.way.times(contact.dot(end.way))).length()
+    let there = net.walk(side, place.plus(end.way.times(inside)), across)
+    if there.hit.is_some() { return .None }
+    let out = net.toward(net.sides.len(), there.face, there.place, there.place.minus(end.way.times(inside + 2.0 * net.size)), mut [])
+    let .Some(hit) = out.hit else { return .None }
+    // exactly on that edge: where it lies on the bed nothing may be lower
+    let from = net.points[net.sides[hit].from]
+    let way = net.points[net.sides[hit].to].minus(from)
+    .Some(from.plus(way.times(out.place.minus(from).dot(way) / way.dot(way).max(1e-18))).minus(place))
+}
+priv fn most(all: Vec<f64>) -> f64 {
+    let out = all[0]
+    for one in all { out = out.max(one) }
     out
 }

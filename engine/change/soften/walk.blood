@@ -5,11 +5,12 @@ namespace engine
 @derive(Copy) pub struct Walk { pub gone: f64, pub hit: Option<u64>, pub face: u64, pub place: V3, pub way: V3 }
 
 /// the corners of the same walk, that starts beside a corner of the net. past a sharp edge from that same corner the last face goes
-/// straight on: what happens there is up to the corner
-pub fn Net.path(net: Net, side: u64, place: V3, far: f64, corner: u64) -> Vec<V3> {
+/// straight on: what happens there is up to the corner. only if it may go past, a fill
+/// would stick out of the part
+pub fn Net.path(net: Net, side: u64, place: V3, far: f64, corner: u64, past: bool) -> Vec<V3> {
     let out: Vec<V3> = [place]
     let walk = net.go(side, side / 3, place, net.sides[side].inward, far, mut out)
-    if walk.hit is .Some(hit) && (net.sides[hit].from == corner || net.sides[hit].to == corner) { out.push(walk.place.plus(walk.way.times(far))) }
+    if past && walk.hit is .Some(hit) && (net.sides[hit].from == corner || net.sides[hit].to == corner) { out.push(walk.place.plus(walk.way.times(far))) }
     out
 }
 /// straight on over the faces from a place on a side, up to a sharp edge or as far as asked
@@ -33,7 +34,8 @@ pub fn Net.height(net: Net, side: u64, place: V3, one: V3, two: V3, ways: (V3, V
     }
     high
 }
-priv fn Net.toward(net: Net, came: u64, face: u64, place: V3, goal: V3, mut path: Vec<V3>) -> Walk {
+/// over the faces towards a place
+pub fn Net.toward(net: Net, came: u64, face: u64, place: V3, goal: V3, mut path: Vec<V3>) -> Walk {
     let way = goal.minus(place)
     let along = way.minus(net.normals[face].times(way.dot(net.normals[face])))
     net.go(came, face, place, along.times(1.0 / along.length().max(1e-12)), way.length(), mut path)

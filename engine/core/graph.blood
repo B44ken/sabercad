@@ -19,7 +19,7 @@ pub enum Make {
     Revolve { a: u64, angle: f64 }
     Twist { a: u64, angle: f64 }
     Shrink { a: u64, by: f64 }
-    Soften { a: u64, by: f64 }
+    Soften { a: u64, by: f64, inside: bool }
 }
 
 /// a shape as drawn for something that makes it this much larger later. fine: how much that can be before its circles need more sides

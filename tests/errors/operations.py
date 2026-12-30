@@ -12,6 +12,8 @@ for wrong in [
     lambda: shrink(Square(3), 2),
     lambda: shrink(Cube(9)),
     lambda: soften(Circle(3), 1),
+    lambda: soften(Cube(9), 1, inside=2),
+    lambda: soften(Square(9), 1, inside=True),
     lambda: param('Width', 60, 10, 50),
     lambda: dim('w', 'q'),
     lambda: dim('w', 5),
