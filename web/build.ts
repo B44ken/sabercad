@@ -10,7 +10,7 @@ async function build() {
   await rm(out, { recursive: true, force: true })
   await mkdir(out, { recursive: true })
   for (const [entry, target] of [['index.html', 'browser'], ['src/run/worker.ts', 'browser']] as const) {
-    await Bun.build({ entrypoints: [`${here}/${entry}`], outdir: out, target, minify: true, publicPath: './', naming: { entry: '[name].[ext]' } })
+    await Bun.build({ entrypoints: [`${here}/${entry}`], outdir: out, target, minify: true, define: { 'process.env.NODE_ENV': '"production"' }, publicPath: './', naming: { entry: '[name].[ext]' } })
   }
 
   // saber's own files, except for the engine, and what the browser needs besides

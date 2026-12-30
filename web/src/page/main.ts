@@ -6,38 +6,50 @@ import type { V3 } from '../view/matrix'
 import { type Scene, Scenes } from '../view/scene'
 import { drawSizes, type Size, sizesOf } from '../view/sizes'
 import { View } from '../view/view'
+import { createElement } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
 import { Editor, type Mistake } from './editor'
-import { h } from './h'
+import { Page, type Param, type Shown } from './page'
 import { EXAMPLES, first, keep } from './script'
 
-const examples: HTMLElement = <nav class="examples" aria-label="Examples">
-  {Object.keys(EXAMPLES).map(name => <button onclick={() => open(EXAMPLES[name])}>{name}</button>)}
-</nav>
-const script: HTMLElement = <div class="editor" />
-const params: HTMLElement = <div class="params" hidden />
-const said: HTMLElement = <pre class="said" hidden />
-const canvas: HTMLCanvasElement = <canvas tabindex="0" role="img" aria-label="the model" ondblclick={() => fit(false)} />
+const make = <T extends keyof HTMLElementTagNameMap>(tag: T, className: string) => Object.assign(document.createElement(tag), { className })
+const canvas = Object.assign(make('canvas', ''), { tabIndex: 0, role: 'img', ariaLabel: 'the model', ondblclick: () => fit(false) })
 const sizes = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
 sizes.setAttribute('class', 'sizes')
-const status: HTMLElement = <p class="status" role="status" />
-const button: HTMLButtonElement = <button onclick={() => playing ? pause() : play(time >= steps.length ? 0 : time, steps.length)} disabled>Play</button>
-const slider: HTMLInputElement = <input type="range" min="0" max="1" step="0.01" aria-label="position in the steps" disabled oninput={() => { pause(); go(Number(slider.value)) }} />
-const facts: HTMLElement = <span />
-const save: HTMLButtonElement = <button onclick={download} disabled>Download STL</button>
+const stage = make('div', 'stage'), script = make('div', 'editor')
+stage.append(canvas, sizes)
+let slider: HTMLInputElement | null = null
 
-document.body.append(
-  <section class="script">{examples}{script}{params}{said}</section>,
-  <main class="model">
-    <div class="stage">{canvas}{sizes}{status}</div>
-    <div class="controls">{button}{slider}</div>
-    <div class="facts">{facts}{save}</div>
-  </main>,
-)
+const root = createRoot(document.querySelector('#page')!), narrow = matchMedia('(max-width: 760px)')
+let shown: Shown = { examples: Object.keys(EXAMPLES), said: '', params: [], steps: 0, playing: false, dead: false, size: '', canSave: false, waiting: false, failed: '', narrow: narrow.matches }
+const does = {
+  open: (name: string) => { open(EXAMPLES[name]) },
+  play: () => shown.playing ? pause() : play(time >= steps.length ? 0 : time, steps.length),
+  slide: (to: number) => { pause(); go(to) },
+  stop: () => { runs++; stop() },
+  save: download, param: setParam,
+}
+const parts = { editor: script, stage, slider: (at: HTMLInputElement | null) => { slider = at; if (at) at.value = `${time}` } }
+/** changes what the controls show, at once */
+function show(changes: Partial<Shown>) {
+  shown = { ...shown, ...changes }
+  flushSync(() => root.render(createElement(Page, { shown, does, parts })))
+}
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+let time = 0, until = 0, last = 0, drawing = 0
+show({})
+narrow.addEventListener('change', () => show({ narrow: narrow.matches }))
 
 const view = new View(canvas)
 const editor = new Editor(script, () => soon(), (step, clicked) => clicked && !calm.matches ? play(step, step + 1) : (pause(), go(step + 1)))
-const runner = new Runner(text => { if (!/\.stl: size /.test(text)) { said.hidden = false; said.textContent += text + '\n' } })
-const calm = matchMedia('(prefers-reduced-motion: reduce)')
+let said = '', saying = 0
+const runner = new Runner(text => {
+  if (/\.stl: size /.test(text)) return
+  said += text + '\n'
+  saying ||= requestAnimationFrame(() => { saying = 0; show({ said }) })  // a script may print a lot
+})
 
 // ---------- running the script
 
@@ -64,18 +76,16 @@ async function run() {
   const source = editor.text, { code, places } = translate(source), id = ++runs
   if (running && performance.now() - running > 700) stop()  // what still runs is for an older script
   running ||= performance.now()
-  const waiting = setTimeout(() => { if (id === runs) status.replaceChildren('still working on it ', <button onclick={() => { runs++; stop() }}>Stop</button>) }, 1500)
-  said.textContent = ''
-  said.hidden = true
+  const waiting = setTimeout(() => { if (id === runs) show({ waiting: true }) }, 1500)
+  said = ''
   let now
   try { now = await runner.run(code, !steps.length) } catch (error) {
-    if (id === runs) { running = 0; status.textContent = (error as Error).message }
+    if (id === runs) { running = 0; show({ said, waiting: false, failed: (error as Error).message }) }
     return
   } finally { clearTimeout(waiting) }
   if (id !== runs) return
   running = 0
-  status.textContent = ''
-  for (const one of examples.children) one.setAttribute('aria-pressed', `${EXAMPLES[one.textContent!] === source}`)
+  show({ said, waiting: false, failed: '', example: shown.examples.find(name => EXAMPLES[name] === source) })
   keep(source)
   const { error, left } = now.ran, mistake = error ? mistakeOf(error, places, source) : undefined
   if (left === 'nothing') forget()
@@ -89,12 +99,11 @@ async function run() {
   scenes = new Scenes(steps, shapes)
   dims = []
   if (ran.shape && ran.dims.length) shapes.boxes([ran.shape]).then(([box]) => { dims = sizesOf(now.ran.dims, box); draw() }, () => {})
-  slider.max = `${steps.length}`
-  slider.disabled = button.disabled = !steps.length
-  save.disabled = !ran.shape
-  facts.textContent = ran.size ? `${ran.size.slice(0, 3).map(x => x.toFixed(1)).join(' × ')} mm, ${(ran.size[3] / 1000).toFixed(1)} cm³` : ''
+  show({
+    steps: steps.length, dead: false, canSave: !!ran.shape, params: paramsOf(ran, places),
+    size: ran.size ? `${ran.size.slice(0, 3).map(x => x.toFixed(1)).join(' × ')} mm, ${(ran.size[3] / 1000).toFixed(1)} cm³` : '',
+  })
   editor.show(steps.map((step, i) => ({ chip: step.chip, whole: step.place, step: i })), mistake)
-  showParams(ran, places)
   if (old) {
     pause()
     go(atEnd ? steps.length : nearest(old) + part)
@@ -112,7 +121,7 @@ function nearest(from: number) {
 /** the last picture stays, but there is nothing behind it any more */
 function forget() {
   scenes = undefined
-  slider.disabled = button.disabled = save.disabled = true
+  show({ dead: true })
 }
 
 function stop() {
@@ -120,7 +129,7 @@ function stop() {
   runner.stop()
   pause()
   forget()
-  status.textContent = ''
+  show({ waiting: false })
 }
 
 function mistakeOf({ kind, text, trace, place }: NonNullable<Ran['error']>, places: Place[], source: string): Mistake {
@@ -131,39 +140,32 @@ function mistakeOf({ kind, text, trace, place }: NonNullable<Ran['error']>, plac
   return { line, at: fits ? at : undefined, text: kind === 'ValueError' || kind === 'TypeError' ? text : `${kind}: ${text}` }
 }
 
-// ---------- sliders for param(...). They write into the script
+// ---------- param(...): its slider writes into the script
 
-function showParams({ params: all }: Ran, places: Place[]) {
-  const once = all.filter(([place], i) => all.findIndex(one => one[0] === place) === i && all.filter(one => one[0] === place).length === 1)
-  params.hidden = !once.length
-  if (params.contains(document.activeElement)) return  // it is being dragged
-  params.replaceChildren(...once.flatMap(([place, args, more]) => {
+const valueAt = (place?: Place) => place?.args.find((one, i) => one.name === 'value' || i === 1 && !one.name)
+
+/** those that are called once: a place in the script that runs twice has two values, or two names */
+function paramsOf({ params }: Ran, places: Place[]): Param[] {
+  return params.filter(([place]) => valueAt(places[place]) && params.filter(one => one[0] === place).length === 1).map(([place, args, more]) => {
     const get = (i: number, name: string) => (args[i] ?? more[name]) as number
-    const at = places[place].args.find((one, i) => one.name === 'value' || i === 1 && !one.name)
-    if (!at) return []
-    const shown: HTMLElement = <output>{get(1, 'value')}</output>
-    const span = { from: at.from, to: at.to }
-    const input: HTMLInputElement = <input type="range" min={get(2, 'min')} max={get(3, 'max')} step={get(4, 'step') ?? 1} value={get(1, 'value')}
-      aria-label={args[0] ?? more.label} oninput={() => {
-        // other sliders may have moved it
-        const now = translate(editor.text).places[place].args.find((one, i) => one.name === 'value' || i === 1 && !one.name) ?? span
-        editor.replace({ from: now.from, to: now.to }, input.value)
-        shown.textContent = input.value
-        soon(60)
-      }} />
-    return [<span>{args[0] ?? more.label}</span>, input, shown]
-  }))
+    return { place, label: String(args[0] ?? more.label), value: get(1, 'value'), min: get(2, 'min'), max: get(3, 'max'), step: get(4, 'step') ?? 1 }
+  })
+}
+function setParam(place: number, value: string) {
+  const at = valueAt(translate(editor.text).places[place])  // other sliders may have moved it
+  if (!at) return
+  editor.replace({ from: at.from, to: at.to }, value)
+  soon(60)
 }
 
 // ---------- the time: step 3 goes from 2 to 3
 
-let time = 0, playing = false, until = 0, last = 0, drawing = 0
 /** the number of the step that is seen */
 const current = () => Math.min(steps.length - 1, Math.max(0, Math.ceil(time - 1e-6) - 1))
 
 function go(to: number) {
   time = to
-  slider.value = `${time}`
+  if (slider) slider.value = `${time}`
   draw()
 }
 /** how long a step takes, in ms */
@@ -172,15 +174,14 @@ const long_ = (step: Step) => Math.min(5200, 1500 + 90 * (step.times.length - 1)
 function play(from: number, to: number) {
   until = to
   go(from)
-  if (playing) return
-  playing = true
-  button.textContent = 'Pause'
+  if (shown.playing) return
+  show({ playing: true })
   last = performance.now()
   requestAnimationFrame(tick)
 }
-function pause() { playing = false; button.textContent = 'Play' }
+function pause() { if (shown.playing) show({ playing: false }) }
 function tick(now: number) {
-  if (!playing) return
+  if (!shown.playing) return
   const step = steps[Math.min(steps.length - 1, Math.floor(time))]
   if (!drawing && scenes && step) go(Math.min(until, Math.min(Math.floor(time) + 1, time + Math.min(50, now - last) / long_(step))))
   last = now
@@ -199,7 +200,8 @@ async function draw() {
   if (own !== scenes) return
   if (steps[i + 1]) own.scene(i + 1).catch(() => {})
   const words = `step ${i + 1}: ${editor.wordsOf(i)}`
-  if (canvas.ariaLabel !== words) canvas.ariaLabel = slider.ariaValueText = words
+  canvas.ariaLabel = words
+  if (slider) slider.ariaValueText = words
   editor.step(i)
   view.show(scene(t))
 }
@@ -221,7 +223,7 @@ async function download() {
   if (!ran?.shape || !shapes) return
   const url = URL.createObjectURL(new Blob([await shapes.stl(ran.shape)], { type: 'model/stl' }))
   const name = Object.keys(EXAMPLES).find(name => EXAMPLES[name] === editor.text) ?? 'model'
-  ;(<a href={url} download={`${name}.stl`} /> as HTMLAnchorElement).click()
+  Object.assign(document.createElement('a'), { href: url, download: `${name}.stl` }).click()
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
@@ -229,7 +231,7 @@ document.addEventListener('keydown', event => {
   if ((event.target as Element).closest('.cm-editor, input') || event.metaKey || event.ctrlKey || event.altKey) return
   const step = { ArrowLeft: Math.ceil(time) - 1, ArrowRight: Math.floor(time) + 1 }[event.key]
   if (step !== undefined) { pause(); go(Math.min(steps.length, Math.max(0, step))) }
-  else if (event.key === ' ' && event.target === document.body || event.key === ' ' && event.target === canvas) button.click()
+  else if (event.key === ' ' && [document.body, canvas].includes(event.target as HTMLElement)) { if (steps.length && !shown.dead) does.play() }
   else return
   event.preventDefault()
 })

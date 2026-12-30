@@ -31,7 +31,7 @@ async function open(name: string) {
 const slide = (to: number) => page.evaluate(to => {
   const slider = document.querySelector<HTMLInputElement>('.controls input')!
   slider.value = `${to}`
-  slider.dispatchEvent(new Event('input'))
+  slider.dispatchEvent(new Event('input', { bubbles: true }))
 }, to)
 /** puts the cursor behind some text */
 async function behind(text: string) {
@@ -119,7 +119,7 @@ rmSync(folder, { recursive: true })
 await page.evaluate(() => {
   const input = document.querySelector<HTMLInputElement>('.params input')!
   input.value = '30'
-  input.dispatchEvent(new Event('input'))
+  input.dispatchEvent(new Event('input', { bubbles: true }))
 })
 await wait(600)
 const large = await state()
