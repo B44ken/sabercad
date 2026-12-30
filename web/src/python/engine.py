@@ -4,7 +4,7 @@ from struct import unpack
 import js
 from jsffi import to_js
 
-_make, _ask, drop = js.saber.make, js.saber.ask, js.saber.drop
+_make, _ask = js.saber.make, js.saber.ask
 
 
 def make(what, shapes=(), numbers=(), text='', font=b''):
@@ -26,3 +26,7 @@ def checked(out):
 def numbers(what, *shapes):
     data = ask(what, *shapes)
     return list(unpack(f'<{len(data) // 8}d', data))
+
+
+def drop(shape):
+    """never called: MicroPython doesn't say when a shape is gone. run/worker.ts drops all of them before the next run"""

@@ -53,7 +53,7 @@ async function start() {
     python.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')))
     python.FS.writeFile(path, text)
   }
-  python.runPython('import missing, sys; sys.argv = ["model.py"]')
+  python.runPython('import missing, sys; sys.argv.append("model.py")')
   return { python, run: python.pyimport('record').run as (code: string) => string }
 }
 

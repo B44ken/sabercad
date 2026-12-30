@@ -66,7 +66,7 @@ export class Editor {
       parent,
       state: EditorState.create({
         extensions: [
-          history(), python(), indentUnit.of('    '), bracketMatching(), colors, marks,
+          history(), EditorView.lineWrapping, python(), indentUnit.of('    '), bracketMatching(), colors, marks,
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           EditorView.contentAttributes.of({ 'aria-label': 'the script', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
           EditorView.domEventHandlers({

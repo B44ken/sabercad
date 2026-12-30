@@ -3,7 +3,6 @@ each place where that can happen, with the number of the place. They do just wha
 import io
 import json
 import sys
-from collections import OrderedDict
 
 import js
 import saber
@@ -33,7 +32,7 @@ def op(place, a, sign, b):
         out = a & b
     running.pop()
     if isinstance(out, Shape):
-        note(place, sign, (a, Matrix(b) if sign == '@' else b), out)
+        note(place, sign, (a, b if sign != '@' or isinstance(b, Matrix) else Matrix(b)), out)
     elif isinstance(out, Matrix):
         out.said = said(a) + said(b)
     return out
@@ -153,8 +152,7 @@ def run(code):
         one.clear()
     shown.update(shape=None, title='')
     error = None
-    space = dict(__name__='__main__', _saber_op=op, _saber_call=call, _saber_update=update, _saber_list=lambda *all: list(all),
-                 _saber_tuple=lambda *all: all, _saber_set=lambda *all: set(all), _saber_dict=lambda *all: OrderedDict(all))
+    space = dict(__name__='__main__', _saber_op=op, _saber_call=call, _saber_update=update)
     try:
         exec(code, space)
     except SystemExit:

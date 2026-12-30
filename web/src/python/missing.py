@@ -1,10 +1,18 @@
 """what CPython has and MicroPython doesn't, as far as saber and its scripts need it. it runs first"""
 import builtins
 import math
+import os.path
 import sys
 
+from collections import OrderedDict
+
 import js
-from jsffi import to_js
+
+# run/translate.ts writes these where MicroPython can't read [*a, b], or would forget the order of a dict
+builtins._saber_list = lambda *all: list(all)
+builtins._saber_tuple = lambda *all: all
+builtins._saber_set = lambda *all: set(all)
+builtins._saber_dict = lambda *all: OrderedDict(all)
 
 _hasattr = builtins.hasattr
 _NUMBERS = int, float, bool
@@ -47,9 +55,15 @@ def comb(n, k):
     return prod(range(n - k + 1, n + 1)) // prod(range(1, k + 1)) if 0 <= k <= n else 0
 
 
+def splitext(path):
+    dot = path.rfind('.')
+    return (path[:dot], path[dot:]) if dot > path.rfind('/') + 1 else (path, '')
+
+
 _more = dict(hypot=hypot, dist=dist, prod=prod, comb=comb, tau=2 * math.pi, inf=float('inf'), nan=float('nan'))
 Module('math', **dict({name: getattr(math, name) for name in dir(math) if name[0] != '_'}, **_more))
 Module('types', ModuleType=(type(sys), Module))
+os.path.splitext = splitext
 Module('typing', **{name: object for name in (
     'Any', 'Callable', 'Iterable', 'Iterator', 'List', 'Literal', 'NamedTuple', 'Optional', 'Sequence', 'Tuple', 'Union')})
 
