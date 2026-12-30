@@ -1,0 +1,72 @@
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#ffffff, #191919);
+  --text: light-dark(#1a1a1a, #efefef);
+  --soft: light-dark(#666666, #a0a0a0);
+  --line: light-dark(#e4e4e4, #333333);
+  --chip: light-dark(#f1f1f1, #2b2b2b);
+  --chip-over: light-dark(#e4e4e4, #3a3a3a);
+  --now: light-dark(#dcebfb, #1c3a5c);
+  --now-text: light-dark(#17508f, #a9cff5);
+  --wrong: light-dark(#a42528, #f49090);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font: 14px/1.5 ui-sans-serif, system-ui, sans-serif;
+  color: var(--text);
+  background: var(--page);
+}
+* { box-sizing: border-box }
+body { margin: 0; height: 100dvh; display: grid; grid-template-columns: minmax(340px, 5fr) 6fr }
+button, a.button {
+  font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 7px; padding: 4px 12px;
+  cursor: pointer; text-decoration: none;
+}
+button:hover { background: var(--chip) }
+button:disabled { opacity: .4; pointer-events: none }
+:focus-visible { outline: 2px solid light-dark(#5b93d3, #5b93d3); outline-offset: 1px }
+
+.script { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--line) }
+.examples { display: flex; gap: 4px; padding: 12px 16px 4px; color: var(--soft) }
+.examples button { border-color: transparent; padding: 3px 9px }
+.examples button[aria-pressed=true] { color: var(--text); background: var(--chip) }
+.editor { flex: 1; min-height: 0 }
+.cm-editor { height: 100%; font-size: 13px }
+.cm-editor.cm-focused { outline: none }
+.cm-editor .cm-scroller { font-family: var(--mono); line-height: 1.85 }
+.cm-editor .cm-content { padding: 8px 0 40px; caret-color: var(--text) }
+.cm-editor .cm-line { padding: 0 20px }
+.cm-editor .cm-matchingBracket { background: var(--chip-over) }
+.c-comment { color: var(--soft) }
+.c-string { color: light-dark(#4d6b2c, #a9c587) }
+.c-number { color: light-dark(#8a4b14, #e0ad7a) }
+.c-keyword { color: light-dark(#7a3e91, #cba0dd) }
+.step { background: var(--chip); border-radius: 5px; padding: 2px 3px; margin: 0 -3px; cursor: pointer; box-decoration-break: clone; -webkit-box-decoration-break: clone }
+.step:hover { background: var(--chip-over) }
+.step.now { background: var(--now) }
+.step.now, .step.now * { color: var(--now-text) }
+.wrong { text-decoration: underline wavy var(--wrong); text-decoration-thickness: 1px; text-underline-offset: 4px }
+.mistake { color: var(--wrong); font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; padding: 4px 20px 8px; white-space: pre-wrap }
+.said { margin: 0; padding: 8px 20px; max-height: 8em; overflow: auto; font: 12px/1.6 var(--mono); color: var(--soft); border-top: 1px solid var(--line); white-space: pre-wrap }
+.params { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 12px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--line) }
+.params output { font-variant-numeric: tabular-nums; min-width: 3em; text-align: right }
+[hidden] { display: none !important }
+
+.model { display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative }
+.stage { position: relative; flex: 1; min-height: 0 }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; outline-offset: -3px }
+canvas:active { cursor: grabbing }
+.sizes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible }
+.sizes line { stroke: var(--soft); stroke-width: 1 }
+.sizes text { fill: var(--text); font-size: 12px; text-anchor: middle; paint-order: stroke; stroke: var(--page); stroke-width: 4px }
+.caption { text-align: center; margin: 0; padding: 0 16px 8px; min-height: 2em }
+.controls { display: flex; gap: 12px; align-items: center; padding: 0 20px 8px }
+.controls button { min-width: 72px }
+input[type=range] { flex: 1; min-width: 0; margin: 0; accent-color: light-dark(#4a86c9, #6c9ddb) }
+.facts { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 4px 20px 14px; color: var(--soft); min-height: 46px }
+
+@media (max-width: 760px) {
+  body { grid-template: minmax(0, 11fr) minmax(0, 9fr) / 1fr }
+  .model { order: -1; border-bottom: 1px solid var(--line) }
+  .script { border-right: 0 }
+  .facts { padding-bottom: 8px }
+  .cm-editor { font-size: 14px }
+}

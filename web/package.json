@@ -1,0 +1,25 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts",
+    "start": "bun build.ts --watch",
+    "check": "tsc"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6",
+    "@codemirror/lang-python": "^6",
+    "@codemirror/language": "^6",
+    "@codemirror/state": "^6",
+    "@codemirror/view": "^6",
+    "@lezer/common": "^1.5.7",
+    "@lezer/highlight": "^1",
+    "@lezer/python": "^1",
+    "@micropython/micropython-webassembly-pyscript": "1.29.0-6",
+    "@types/bun": "^1.5.0",
+    "@types/three": "^0.188.0",
+    "puppeteer-core": "^26.3.0",
+    "three": "^0.188.0",
+    "typescript": "^7.1.2"
+  }
+}
