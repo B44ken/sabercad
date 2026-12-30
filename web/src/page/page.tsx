@@ -44,7 +44,7 @@ export function Page({ shown, does, parts }: { shown: Shown; does: Does; parts: 
   const { narrow, said, params, steps, dead, waiting, failed } = shown
   const script = <Card key="script" p={0} gap={0} grow={narrow} minWd={0} overflow="hidden">
     <D row p={8}><Segmented as="nav" aria-label="Examples" state={[shown.example, does.open]} options={shown.examples} /></D>
-    <Editor className="editor" grow borderRadius={0} label="the script" lang="python" state={[shown.text, does.type]} marks={shown.marks} fontSize={narrow ? 16 : 13}
+    <Editor className="editor" grow borderRadius={0} label="the script" lang="python" state={[shown.text, does.type]} marks={shown.marks}
       clickAt={does.clickAt} hoverAt={does.hoverAt} cursorAt={does.cursorAt} />
     {shown.mistake && <D p={8}><Alert className="mistake">{shown.mistake}</Alert></D>}
     {params.length > 0 && <Grid className="params" cols={2} p="12px 16px" borderRadius={0} borderTop="1px solid var(--line)">

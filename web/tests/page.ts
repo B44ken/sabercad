@@ -12,7 +12,7 @@ let bad = 0
 const check = (what: string, right: unknown, more: unknown = '') => { bad += +!right; console.log(right ? '  ok ' : '  BAD', what, right ? '' : more) }
 page.on('error', error => check('the page lives', false, error))
 let over = false
-browser.on('disconnected', () => { if (!over) console.log('  BAD Chrome was closed from outside, or broke down') })
+browser.process()!.on('exit', (code, signal) => { if (!over) console.log('  BAD Chrome went away', new Date().toLocaleTimeString(), code, signal) })
 page.on('pageerror', error => check('no error on the page', false, error))
 page.on('console', message => { if (message.type() === 'error') check('nothing on the console', false, message.text()) })
 await page.setViewport({ width: 1200, height: 760 })
