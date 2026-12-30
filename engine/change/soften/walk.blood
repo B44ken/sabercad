@@ -16,16 +16,20 @@ pub fn Net.path(net: Net, side: u64, place: V3, far: f64, corner: u64) -> Vec<V3
 pub fn Net.walk(net: Net, side: u64, place: V3, far: f64) -> Walk {
     net.go(side, side / 3, place, net.sides[side].inward, far, mut [])
 }
-/// how high the faces rise over the straight line from one place to another, near a place on a side
-pub fn Net.height(net: Net, side: u64, place: V3, one: V3, two: V3, up: V3) -> f64 {
+/// how far up a straight line has to go at its ends, to stay above the faces from one place to another, near a place on a side.
+/// a cutter that ends in a point goes up at its other end only
+pub fn Net.height(net: Net, side: u64, place: V3, one: V3, two: V3, ways: (V3, V3)) -> f64 {
     let there = net.toward(side, side / 3, place, one, mut [])
     let path: Vec<V3> = []
     if there.hit.is_none() { net.toward(net.sides.len(), there.face, there.place, two, mut path) }
     let line = two.minus(one)
+    let sum = ways.0.plus(ways.1)
+    let up = sum.times(1.0 / sum.length().max(1e-12))
     let high: f64 = 0.0
     for p in path {
         let share = (p.minus(one).dot(line) / line.dot(line).max(1e-18)).clamp(0.0, 1.0)
-        high = high.max(p.minus(one.plus(line.times(share))).dot(up))
+        let moves = (1.0 - share) * ways.0.length() + share * ways.1.length()
+        high = high.max(p.minus(one.plus(line.times(share))).dot(up) / moves.max(1e-3))
     }
     high
 }
