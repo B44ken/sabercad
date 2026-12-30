@@ -21,14 +21,22 @@ priv fn Flat.covered(flat: Flat, solid: Solid) -> bool needs { Kernel } {
     left.area() < 1e-4 * flat.outline.area().max(1.0)
 }
 
-/// the file for the printer: of each triangle the way out and the corners
+/// the file for the printer: of each triangle the way out and the corners. It holds f32, where two corners of a sliver can
+/// become one. Such a triangle is left out, and its other two edges cancel, so nothing opens. Three corners on a line stay
 pub fn stl(mesh: Mesh) -> Vec<u8> {
     let out = Vec.filled<u8>(80, 0)
     let name = b"saber"
     for i in 0..name.len() { out[i] = name[i] }
-    out.reserve(50 * mesh.triangles.len() + 4)
-    out.push_u32_le(mesh.triangles.len().to_u32())
+    let kept: Vec<Triangle> = Vec.with_capacity(mesh.triangles.len())
     for t in mesh.triangles {
+        let a = mesh.corners[t.a]
+        let b = mesh.corners[t.b]
+        let c = mesh.corners[t.c]
+        if !a.same_in_file(b) && !b.same_in_file(c) && !c.same_in_file(a) { kept.push(t) }
+    }
+    out.reserve(50 * kept.len() + 4)
+    out.push_u32_le(kept.len().to_u32())
+    for t in kept {
         let across = mesh.across(t)
         for p in [across.times(1.0 / across.length().max(1e-12)), mesh.corners[t.a], mesh.corners[t.b], mesh.corners[t.c]] {
             for x in [p.x, p.y, p.z] { out.push_u32_le(x.to_f32().to_bits()) }
@@ -36,4 +44,7 @@ pub fn stl(mesh: Mesh) -> Vec<u8> {
         out.push_u16_le(0)
     }
     out
+}
+priv fn V3.same_in_file(a: V3, b: V3) -> bool {
+    a.x.to_f32() == b.x.to_f32() && a.y.to_f32() == b.y.to_f32() && a.z.to_f32() == b.z.to_f32()
 }
