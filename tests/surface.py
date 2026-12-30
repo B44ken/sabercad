@@ -114,9 +114,9 @@ def tree(corners):
 
 
 def farthest(points, mesh):
-    """the largest distance from a point to the surface, and where. 0 if none is more than OFF"""
+    """the largest distance from a point to the surface, and where"""
     corners, starts, levels = tree(mesh[0][mesh[1]])
-    near = np.zeros(len(points), bool)
+    nearest = np.full(len(points), np.inf)  # right wherever it is OFF or less
     for first in range(0, len(points), 5000):
         point = np.arange(first, min(first + 5000, len(points)))
         part = np.zeros(len(point), int)
@@ -128,18 +128,18 @@ def farthest(points, mesh):
         counts = starts[part + 1] - starts[part]
         point = np.repeat(point, counts)
         triangle = np.repeat(starts[part] - counts.cumsum() + counts, counts) + np.arange(counts.sum())
-        near[point[distance(points[point], *corners[triangle].transpose(1, 0, 2)) <= OFF]] = True
-    if near.all():
-        return 0, None
-    far = points[~near]
+        np.minimum.at(nearest, point, distance(points[point], *corners[triangle].transpose(1, 0, 2)))
+    if (nearest <= OFF).all():
+        return nearest.max(), points[nearest.argmax()]
+    far = points[nearest > OFF]
     far = far[:: len(far) // 200 + 1]
     a, b, c = corners.transpose(1, 0, 2)
     exact = np.array([distance(p, a, b, c).min() for p in far])
     return exact.max(), far[exact.argmax()]
 
 
-def compare(got, want):
-    """what differs, as messages"""
+def compare(got, want, offs=None):
+    """what differs, as messages. offs collects how far apart the surfaces are"""
     _, bodies, tunnels, volume = shape_of(*got)
     _, wanted_bodies, wanted_tunnels, wanted_volume = shape_of(*want)
     wrong = []
@@ -155,6 +155,8 @@ def compare(got, want):
         if not len(unlike):
             continue
         off, place = farthest(spread(one[0], unlike), two)
+        if offs is not None:
+            offs.append(off)
         if off > OFF:
             wrong.append(f'{what}: {off:.3f} mm off at {place.round(2).tolist()}')
     if wrong:

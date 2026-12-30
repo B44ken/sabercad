@@ -2,7 +2,7 @@
 
 NAME.stl beside it: the STL it has to write. Closed, as many bodies and tunnels, not through itself, and nowhere further
 than 0.04 mm from the one here, both ways. The very same triangles need no look.  NAME.txt beside it: what it has to print, and the error it ends with.
---accept: what comes out now is right. Another engine than the one here: PYTHONPATH=its/folder python3 tests"""
+--accept: what comes out now is right, and it says how far each new STL is from the old one. Another engine than the one here: PYTHONPATH=its/folder python3 tests"""
 import os
 import shutil
 import subprocess
@@ -44,7 +44,7 @@ def check(script, accept):
         if run.returncode or not out.exists():
             return (run.stderr.strip().splitlines() or ['wrote no STL'])[-1]
         reference = script.with_suffix('.stl')
-        if not accept and reference.exists() and same(out, reference):
+        if reference.exists() and same(out, reference):
             return ''  # it was looked at when it was accepted
         points, triangles = read(out)
         want = read(reference) if not accept and reference.exists() else None
@@ -56,6 +56,11 @@ def check(script, accept):
         if len(places):
             wrong.append(f'goes through itself in {len(places)} places, one is {places[0].round(2).tolist()}')
         if accept:
+            if reference.exists():
+                offs = []
+                found = compare((points, triangles), read(reference), offs)
+                name = f'{script.parent.name}/{script.stem}'
+                print(f'{name}: {max(offs, default=0):.3f} mm from the old one', *found, sep=', ')
             shutil.copy(out, reference)
         elif want is None:
             wrong.append('there is no STL to compare with, --accept makes one')
