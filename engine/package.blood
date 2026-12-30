@@ -3,8 +3,9 @@ Package {
     version: "0.1.0"
     ffi: Ffi {
         symbols: ["manifold_*", "memcpy", "saber_*"]
-        common: Link { libs: ["manifoldc", "manifold", "tbb"] }
-        macos: Link { lib_dirs: ["manifold/lib/macos-arm64"], libs: ["c++"] }
-        linux: Link { lib_dirs: ["manifold/lib/linux-x86_64"], libs: ["stdc++", "m"] }
+        common: Link { libs: ["manifoldc", "manifold"], lib_dirs: ["manifold/lib/native"] }
+        macos: Link { libs: ["tbb", "c++"] }
+        linux: Link { libs: ["tbb", "stdc++", "m", "dl", "pthread"] }
+        windows: Link { libs: ["tbb12"] }
     }
 }

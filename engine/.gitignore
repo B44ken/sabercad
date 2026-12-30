@@ -7,3 +7,5 @@
 *.o
 *.obj
 /engine
+/manifold/lib/native/
+/manifold/lib/wasm32/

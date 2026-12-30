@@ -1,0 +1,177 @@
+# makes a release: saber for pip on every system, and the libraries of manifold for those who build the engine themselves.
+# everything is tested on the system it is for. the release is a draft, somebody has to look at it and publish it
+name: release
+on:
+  workflow_dispatch:
+  push:
+    tags: [v*]
+permissions:
+  contents: read
+env:
+  BLOOD: 0.0.26
+defaults:
+  run:
+    shell: bash
+jobs:
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # these containers have glibc 2.28, so the wheel runs on every Linux since 2018
+          - {system: linux-x86_64, tag: manylinux_2_28_x86_64, on: ubuntu-24.04, container: quay.io/pypa/manylinux_2_28_x86_64}
+          - {system: linux-arm64, tag: manylinux_2_28_aarch64, on: ubuntu-24.04-arm, container: quay.io/pypa/manylinux_2_28_aarch64}
+          - {system: macos-arm64, tag: macosx_15_0_arm64, on: macos-15}
+          - {system: windows-x86_64, tag: win_amd64, on: windows-2022}
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.on }}
+    container: ${{ matrix.container }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: clang and Python
+        if: runner.os == 'Linux'
+        run: |
+          dnf install -y -q clang lld
+          clang --version
+          echo /opt/python/cp312-cp312/bin >> "$GITHUB_PATH"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os != 'Linux'
+        with:
+          python-version: '3.12'
+      - name: Blood
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" | sh -s -- --version "$BLOOD"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Blood
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl.exe -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD/tools/install/install.ps1"
+          ./install.ps1 -Version $env:BLOOD -InstallRoot "$env:RUNNER_TEMP\blood" -NoPathUpdate
+          "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: manifold
+        with:
+          path: engine/manifold/lib/native
+          key: manifold-${{ matrix.system }}-${{ hashFiles('engine/manifold/build.sh') }}
+      - name: Manifold
+        if: steps.manifold.outputs.cache-hit != 'true'
+        run: engine/manifold/build.sh
+      - name: the engine
+        run: |
+          case ${{ runner.os }} in macOS) end=dylib ;; Windows) end=dll ;; *) end=so ;; esac
+          cd engine
+          blood build --emit cdylib -o ../saber/core/libsaber.$end
+          cd ../saber/core
+          if [ $end != dll ]; then strip -x libsaber.$end; fi
+          rm -f libsaber.lib libsaber.exp libsaber.pdb
+          ls -l
+      - name: the wheel
+        run: |
+          mkdir out
+          pip wheel -q . --no-deps -w out -C--build-option=--plat-name=${{ matrix.tag }}
+          python -m zipfile -l out/*.whl
+      - name: tests, with the wheel in a clean environment
+        run: |
+          rm -r saber
+          python -m venv "$RUNNER_TEMP/clean"
+          . "$RUNNER_TEMP"/clean/*/activate
+          pip install -q "$(ls out/*.whl)[tests]"
+          python tests
+      - name: Manifold as an archive
+        run: |
+          file=manifold-${{ matrix.system }}.tar.gz
+          cp engine/manifold/lib/license-*.txt engine/manifold/lib/native
+          tar czf out/$file -C engine/manifold/lib/native .
+          cd out
+          python -c "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest(), sys.argv[1], sep='  ')" $file | tr -d '\r' > $file.sha256
+          ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.system }}
+          path: out/*
+          if-no-files-found: error
+
+  wasm32:
+    runs-on: ubuntu-24.04
+    container: emscripten/emsdk:5.0.5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: manifold
+        with:
+          path: engine/manifold/lib/wasm32
+          key: manifold-wasm32-${{ hashFiles('engine/manifold/build.sh') }}
+      - name: Manifold
+        if: steps.manifold.outputs.cache-hit != 'true'
+        run: |
+          command -v cmake || (apt-get update -q && apt-get install -y -q cmake)
+          engine/manifold/build.sh wasm32
+      - name: the engine for the browser, tested in node
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" | sh -s -- --version "$BLOOD"
+          export PATH="$HOME/.blood/bin:$PATH"
+          web/build.sh
+          ls -l web/engine.wasm
+          apt-get update -q && apt-get install -y -q python3-venv
+          python3 -m venv /tmp/clean
+          . /tmp/clean/bin/activate
+          pip install -q numpy "manifold3d>=3.5,<4"
+          python web/tests/run.py
+      - name: Manifold as an archive
+        run: |
+          mkdir out
+          file=manifold-wasm32.tar.gz
+          cp engine/manifold/lib/license-*.txt engine/manifold/lib/wasm32
+          tar czf out/$file -C engine/manifold/lib/wasm32 .
+          cd out
+          sha256sum $file > $file.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm32
+          path: out/*
+          if-no-files-found: error
+
+  draft:
+    needs: [wheel, wasm32]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+      - name: a draft of the release
+        run: |
+          tag=v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+              case $GITHUB_REF_NAME in $tag|$tag-rc*) tag=$GITHUB_REF_NAME ;; *) echo "pyproject.toml says $tag"; exit 1 ;; esac
+          fi
+          cd files
+          # pip reads this page and follows these links
+          {
+              echo '```bash'
+              echo "pip install saber --no-index -f https://github.com/$GITHUB_REPOSITORY/releases/latest"
+              echo '```'
+              echo
+              for wheel in *.whl; do
+                  sum=$(sha256sum "$wheel" | cut -d ' ' -f 1)
+                  echo "- [$wheel](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$wheel#sha256=$sum)"
+              done
+              echo
+              echo 'The archives are the libraries of Manifold, for building the engine yourself: `engine/manifold/get.sh` fetches them.'
+          } > ../notes.md
+          cat ../notes.md
+          gh release create "$tag" * -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$tag" --notes-file ../notes.md

@@ -5,11 +5,11 @@ from os.path import abspath, dirname, exists
 from struct import iter_unpack
 
 root = dirname(dirname(dirname(abspath(__file__))))
-name = 'libsaber.dylib' if sys.platform == 'darwin' else 'libsaber.so'
+name = 'libsaber.' + {'darwin': 'dylib', 'win32': 'dll'}.get(sys.platform, 'so')
 file = f'{root}/saber/core/{name}'
 if not exists(file):
     raise ImportError(f"saber's engine is not built yet. This builds it:\n"
-                      f'cd {root}/engine; blood build --emit cdylib -o ../saber/core/{name}')
+                      f'cd {root}/engine; manifold/get.sh; blood build --emit cdylib -o ../saber/core/{name}')
 library = PyDLL(file)  # one call at a time, whatever thread it comes from
 LIST = [POINTER(c_double), c_size_t]
 SHAPES = [POINTER(c_uint64), c_size_t]
