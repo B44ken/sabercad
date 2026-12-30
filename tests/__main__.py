@@ -1,7 +1,7 @@
 """python3 tests [--accept] [NAME ...]: runs tests/*/NAME.py and compares what comes out.
 
 NAME.stl beside it: the STL it has to write. Closed, as many bodies and tunnels, not through itself, and nowhere further
-than 0.04 mm from the one here, both ways. The very same triangles need no look.  NAME.txt beside it: what it has to print, and the error it ends with.
+than 0.04 mm from the one here, both ways, without new lips. The very same triangles need no look.  NAME.txt beside it: what it has to print, and the error it ends with.
 --accept: what comes out now is right, and it says how far each new STL is from the old one. Another engine than the one here: PYTHONPATH=its/folder python3 tests"""
 import os
 import shutil
@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from crossing import crossings
-from surface import compare, new, read, same, shape_of
+from surface import OFF, compare, distance, lips, new, read, same, shape_of
 
 HERE = Path(__file__).resolve().parent
 LIMIT = 15  # seconds for one program
@@ -66,6 +66,10 @@ def check(script, accept):
             wrong.append('there is no STL to compare with, --accept makes one')
         else:
             wrong += compare((points, triangles), want)
+            (start, end), old = lips(points, triangles), lips(*want)
+            extra = [m for m in (start + end) / 2 if not (distance(m, old[0], old[1], old[1]) < OFF).any()]
+            if extra:
+                wrong.append(f'{len(extra)} lips or slits that were not there, one is at {extra[0].round(2).tolist()}')
         return ', '.join(wrong)
 
 
