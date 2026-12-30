@@ -1,0 +1,51 @@
+namespace engine
+
+/// what a flat leaves behind when it moves straight out of its plane. columns that stand side by side and start and end
+/// together, or a cut that goes all the way through one, are worked out in the plane, which is much less work
+@derive(Copy) pub struct Column { pub flat: Flat, pub way: V3 }
+
+pub fn Flat.column(flat: Flat, way: V3) -> Shape needs { Kernel } {
+    let column = Column { flat, way }
+    Shape { solid: .Some(flat.pushed(way)), column: if column.is_straight() { .Some(column) } else { .None } }
+}
+priv fn Column.is_straight(c: Column) -> bool { c.way.cross(c.flat.plane.rows.z).length() < 1e-12 * c.way.length() }
+pub fn Column.placed(c: Column, by: Placing) -> Option<Column> needs { Kernel } {
+    let out = Column { flat: c.flat.placed(by), way: c.way.at(by.turn) }
+    if out.is_straight() { .Some(out) } else { .None }
+}
+
+/// whether the two can go together in the plane of the first
+priv fn Column.fits(a: Column, b: Column, how: How) -> bool {
+    let height = a.way.length()
+    let out = a.way.times(1.0 / height)
+    if b.way.cross(out).length() > 1e-9 * b.way.length() { return false }
+    let start = b.flat.plane.origin.minus(a.flat.plane.origin).dot(out)
+    let end = start + b.way.dot(out)
+    let (low, high) = (start.min(end), start.max(end))
+    if how == .Add { low.abs() < 1e-7 && (high - height).abs() < 1e-7 } else { low < 1e-7 && high > height - 1e-7 }
+}
+
+/// the solids of all these shapes. first in the plane what can be, then the rest
+pub fn solids_together(shapes: [Shape], how: How) -> Shape needs { Kernel } {
+    let left: Vec<Shape> = [Shape { solid: one.solid, column: one.column } for one in shapes if one.solid.is_some()]
+    let done: Vec<Solid> = []
+    while left.len() > 0 {
+        let first = left[0].clone()
+        let rest: Vec<Shape> = []
+        if first.column is .Some(column) && (how == .Add || done.len() == 0) {
+            let outlines: Vec<Outline> = [column.flat.outline]
+            for one in left[1..] {
+                if one.column is .Some(other) && column.fits(other, how) { outlines.push(column.flat.plane.view(other.flat)) } else { rest.push(one.clone()) }
+            }
+            if outlines.len() > 1 {
+                first = Flat { outline: boolean_flat(outlines, how), plane: column.flat.plane }.column(column.way)
+            }
+        } else {
+            rest = left[1..].to_vec()
+        }
+        if done.len() == 0 && rest.len() == 0 { return first }
+        if first.solid is .Some(solid) { done.push(solid) }
+        left = move rest
+    }
+    if done.len() == 0 { Shape {} } else { Shape { solid: .Some(join(done, how)) } }
+}

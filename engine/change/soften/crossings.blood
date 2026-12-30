@@ -1,0 +1,65 @@
+namespace engine
+
+priv const FOLD: f64 = 1e-3  // crossings that are less deep than this are noise
+
+/// where a surface goes through itself
+pub fn crossings(corners: Vec<V3>, triangles: Vec<Triangle>) -> Vec<V3> {
+    let all: Vec<(Box, Triangle)> = []
+    for t in triangles {
+        all.push((empty_box().with(corners[t.a]).with(corners[t.b]).with(corners[t.c]).wider(-FOLD / 2.0), t))
+    }
+    let out: Vec<V3> = []
+    // the space in halves until few are left. what lies in both halves is looked at twice, that does no harm
+    let whole = empty_box()
+    for one in all { whole = whole.with(one.0.low).with(one.0.high) }
+    let todo: Vec<(Box, Vec<(Box, Triangle)>)> = [(whole, move all)]
+    while todo.try_pop() is .Some(next) {
+        let (space, some) = move next
+        let size = space.high.minus(space.low)
+        let way: V3 = if size.x == size.largest() { v3(1.0, 0.0, 0.0) } else if size.y == size.largest() { v3(0.0, 1.0, 0.0) } else { v3(0.0, 0.0, 1.0) }
+        let middle = space.low.plus(space.high).dot(way) / 2.0
+        let first = [one for one in some if one.0.low.dot(way) <= middle]
+        let second = [one for one in some if one.0.high.dot(way) >= middle]
+        if some.len() <= 16 || size.largest() < 0.01 || first.len() + second.len() > some.len() * 3 / 2 {
+            all_with_all(corners, some, mut out)
+            continue
+        }
+        let half = way.times(size.largest() / 2.0)
+        todo.push((Box { low: space.low, high: space.high.minus(half) }, move first))
+        todo.push((Box { low: space.low.plus(half), high: space.high }, move second))
+    }
+    out
+}
+priv fn all_with_all(corners: Vec<V3>, some: Vec<(Box, Triangle)>, mut out: Vec<V3>) {
+    for i in 0..some.len() {
+        let (box, t) = some[i]
+        for k in i + 1..some.len() {
+            let (other, u) = some[k]
+            if !box.meets(other) || t.touches(u) { continue }
+            let (one, two) = ([corners[t.a], corners[t.b], corners[t.c]], [corners[u.a], corners[u.b], corners[u.c]])
+            through(one, two, mut out)
+            through(two, one, mut out)
+        }
+    }
+}
+priv fn Triangle.touches(t: Triangle, u: Triangle) -> bool {
+    for i in [t.a, t.b, t.c] { if i == u.a || i == u.b || i == u.c { return true } }
+    false
+}
+/// where the sides of one triangle go through the other
+priv fn through(one: [V3; 3], other: [V3; 3], mut out: Vec<V3>) {
+    let across = other[1].minus(other[0]).cross(other[2].minus(other[0]))
+    let normal = across.times(1.0 / across.length().max(1e-12))
+    for k in 0..3 {
+        let (start, end) = (one[k], one[(k + 1) % 3])
+        let (above, below) = (start.minus(other[0]).dot(normal), end.minus(other[0]).dot(normal))
+        if above * below >= 0.0 || above.abs().min(below.abs()) <= FOLD { continue }
+        let place = start.plus(end.minus(start).times(above / (above - below)))
+        let inside = true
+        for j in 0..3 {
+            let side = other[(j + 1) % 3].minus(other[j])
+            if place.minus(other[j]).dot(normal.cross(side)) <= 0.0 { inside = false }
+        }
+        if inside { out.push(place) }
+    }
+}

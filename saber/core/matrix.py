@@ -1,10 +1,7 @@
 """points, matrices, and clear errors for what is neither. A point is a row, and the matrix stands on its right"""
 import reprlib
 from collections.abc import Iterable
-from math import cos, radians, sin
-
-import numpy as np
-
+from math import cos, hypot, isfinite, radians, sin
 
 brief = reprlib.Repr()  # a value for an error message, not longer than a line
 brief.maxlist = brief.maxtuple = 3
@@ -12,7 +9,7 @@ brief.maxother = brief.maxstring = 60
 
 
 def is_number(x):
-    return isinstance(x, (int, float, np.number)) and not isinstance(x, bool)
+    return hasattr(type(x), '__float__') and not isinstance(x, bool) and not hasattr(x, '__len__')
 
 
 def is_point(x):
@@ -20,7 +17,7 @@ def is_point(x):
 
 
 def number(x, name, above=None):
-    if not is_number(x) or not np.isfinite(x):
+    if not is_number(x) or not isfinite(x):
         raise TypeError(f'{name} has to be a number, not {brief.repr(x)}')
     if above is not None and x <= above:
         raise ValueError(f'{name} has to be more than {above}, not {x}')
@@ -29,7 +26,7 @@ def number(x, name, above=None):
 
 def is_list(x):
     """anything that holds several, but one point"""
-    return isinstance(x, Iterable) and not isinstance(x, (str, np.ndarray)) and not is_point(x)
+    return isinstance(x, Iterable) and not isinstance(x, str) and not is_point(x)
 
 
 def spread(shapes):
@@ -40,11 +37,15 @@ def spread(shapes):
 def point(x, name='a point', sizes=(2, 3)):
     if not is_point(x) or len(x) not in sizes:
         raise TypeError(f'{name} is a tuple of {" or ".join(map(str, sizes))} numbers, not {brief.repr(x)}')
-    return np.array([*map(float, x), 0.0][:3])
+    return (*map(float, x), 0.0)[:3]
 
 
-def vector(row):
-    return tuple(float(x) for x in row)
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def cross(a, b):
+    return a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]
 
 
 class Matrix:
@@ -55,64 +56,54 @@ class Matrix:
             raise TypeError(f'@ takes a matrix, not a direction. Use @ Facing({rows})')
         if not isinstance(rows, (list, tuple)) or len(rows) != 3 or not all(is_point(r) and len(r) == 3 for r in rows):
             raise TypeError(f'a matrix is three rows of three numbers, where x, y and z go, not {brief.repr(rows)}')
-        self.rows = tuple(vector(row) for row in rows)
+        self.rows = tuple(point(row) for row in rows)
 
-    @classmethod
-    def of(cls, array):
-        return cls([vector(row) for row in array])
-
-    @property
-    def array(self):
-        return np.array(self.rows)
+    def of(self, point):
+        return tuple(dot(point, column) for column in zip(*self.rows))
 
     def __matmul__(self, other):
-        return Matrix.of(self.array @ Matrix(other).array)
+        other = Matrix(other)
+        return Matrix([other.of(row) for row in self.rows])
 
     def __rmatmul__(self, left):
         if not is_point(left):
             raise TypeError(f'only a shape, a matrix or one point can be turned, not {brief.repr(left)}')
-        return vector(point(left) @ self.array)
+        return self.of(point(left))
 
     def __repr__(self):
         return f'Matrix({[tuple(round(x, 4) for x in row) for row in self.rows]})'
 
 
-def frame(direction, up=None):
-    """where x, y and z go if z goes along direction and y as far towards up as it can"""
-    z = direction / np.linalg.norm(direction)
-    if up is None:
-        up = np.array((0, 0, 1.0)) if np.hypot(z[0], z[1]) > 1e-9 else np.array((0, 1.0, 0))
-    y = up - (up @ z) * z
-    if np.linalg.norm(y) < 1e-9 * np.linalg.norm(up):
-        raise ValueError('up lies along direction, so it does not say which way is up')
-    y /= np.linalg.norm(y)
-    return np.array([np.cross(y, z), y, z])
-
-
 def Facing(direction, up=None):
     direction = point(direction, 'direction', (3,))
     up = None if up is None else point(up, 'up', (3,))
-    if not direction.any() or up is not None and not up.any():
+    if not any(direction) or up is not None and not any(up):
         raise ValueError('(0, 0, 0) is no direction')
-    return Matrix.of(frame(direction, up))
+    z = tuple(x / hypot(*direction) for x in direction)
+    up = up or ((0, 0, 1) if hypot(z[0], z[1]) > 1e-9 else (0, 1, 0))
+    y = tuple(a - dot(up, z) * b for a, b in zip(up, z))
+    if hypot(*y) < 1e-9 * hypot(*up):
+        raise ValueError('up lies along direction, so it does not say which way is up')
+    y = tuple(x / hypot(*y) for x in y)
+    return Matrix([cross(y, z), y, z])
 
 
 def Turn(x=0, y=0, z=0):
-    out = np.eye(3)
+    out = Matrix([(1, 0, 0), (0, 1, 0), (0, 0, 1)])
     for axis, angle in enumerate((x, y, z)):
-        a, b = (axis + 1) % 3, (axis + 2) % 3
         angle = radians(number(angle, 'an angle'))
-        turn = np.eye(3)
-        turn[a, a] = turn[b, b] = cos(angle)
-        turn[a, b], turn[b, a] = sin(angle), -sin(angle)
-        out = out @ turn
-    return Matrix.of(np.where(abs(out) < 1e-15, 0, out))  # 90 degrees are exact
+        a, b = (axis + 1) % 3, (axis + 2) % 3
+        turn = [[float(i == k) for k in range(3)] for i in range(3)]
+        turn[a][a] = turn[b][b] = cos(angle)
+        turn[a][b], turn[b][a] = sin(angle), -sin(angle)
+        out = out @ [tuple(row) for row in turn]
+    return Matrix([tuple(0.0 if abs(x) < 1e-15 else x for x in row) for row in out.rows])  # 90 degrees are exact
 
 
 def Mirror(x=False, y=False, z=False):
     if not all(isinstance(axis, bool) for axis in (x, y, z)) or not (x or y or z):
         raise TypeError('say which: Mirror(x=True), y=True or z=True')
-    return Matrix.of(np.diag([-1.0 if axis else 1.0 for axis in (x, y, z)]))
+    return Scale(*(-1 if axis else 1 for axis in (x, y, z)))
 
 
 def Scale(*size, **axes):
@@ -123,4 +114,5 @@ def Scale(*size, **axes):
     left = 'xyz'[len(size):]
     if not size and not axes or len(size) > 3 or set(axes) - set(left):
         raise TypeError('Scale(2), Scale(2, 1, 1), Scale((2, 1, 1)) or Scale(x=2)')
-    return Matrix.of(np.diag([number(s, 'a scale') for s in (*size, *(axes.get(axis, 1) for axis in left))]))
+    x, y, z = (number(s, 'a scale') for s in (*size, *(axes.get(axis, 1) for axis in left)))
+    return Matrix([(x, 0, 0), (0, y, 0), (0, 0, z)])

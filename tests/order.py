@@ -1,6 +1,8 @@
 """+, - and & are worked out late and in batches. random chains of them have to give what they give one step at a time"""
 import random
 
+import inside
+
 from saber import Cube, Disc, Line, RectangularPrism, Square, Turn
 
 
@@ -36,9 +38,9 @@ def chain(seed, at_once):
         if r.random() < .2:
             kept.append(shape)
         if at_once and shape.later:
-            shape.solid
+            shape.volume
         for one in shape.flats if at_once else ():
-            one.outline
+            one.outline.area()
     return shape
 
 

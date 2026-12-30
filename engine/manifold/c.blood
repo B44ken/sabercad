@@ -1,0 +1,97 @@
+namespace engine
+
+/// the C functions of manifold 3.5.2 that are used here. everything that is made gets the place it is made in first
+@repr(transparent) @derive(Copy) pub struct Solid { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Outline { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Solids { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Outlines { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct CMesh { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Ring { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Rings { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Cut { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Box3 { priv raw: u64 }
+
+extern service C {
+    fn solid() -> Solid = "manifold_alloc_manifold"
+    fn solid_copy(at: Solid, a: Solid) -> Solid = "manifold_copy"
+    fn solid_delete(a: Solid) = "manifold_delete_manifold"
+    fn cube(at: Solid, x: f64, y: f64, z: f64, center: i32) -> Solid = "manifold_cube"
+    fn sphere(at: Solid, radius: f64, sides: i32) -> Solid = "manifold_sphere"
+    fn hull(at: Solid, @ptr corners: [V3], count: u64) -> Solid = "manifold_hull_pts"
+    fn solid_hull(at: Solid, a: Solid) -> Solid = "manifold_hull"
+    fn transform(at: Solid, a: Solid, xx: f64, xy: f64, xz: f64, yx: f64, yy: f64, yz: f64, zx: f64, zy: f64, zz: f64,
+        x: f64, y: f64, z: f64) -> Solid = "manifold_transform"
+    fn revolve(at: Solid, rings: Rings, sides: i32, angle: f64) -> Solid = "manifold_revolve"
+    fn refine(at: Solid, a: Solid, length: f64) -> Solid = "manifold_refine_to_length"
+    fn simplify(at: Solid, a: Solid, off: f64) -> Solid = "manifold_simplify"
+    fn minkowski(at: Solid, a: Solid, b: Solid) -> Solid = "manifold_minkowski_sum"
+    fn slice(at: Rings, a: Solid, height: f64) -> Rings = "manifold_slice"
+    fn volume(a: Solid) -> f64 = "manifold_volume"
+    fn surface(a: Solid) -> f64 = "manifold_surface_area"
+    fn genus(a: Solid) -> i32 = "manifold_genus"
+    fn triangle_count(a: Solid) -> u64 = "manifold_num_tri"
+
+    fn solids() -> Solids = "manifold_alloc_manifold_vec"
+    fn solids_empty(at: Solids) -> Solids = "manifold_manifold_empty_vec"
+    fn solids_delete(a: Solids) = "manifold_delete_manifold_vec"
+    fn solids_push(a: Solids, one: Solid) = "manifold_manifold_vec_push_back"
+    fn solids_count(a: Solids) -> u64 = "manifold_manifold_vec_length"
+    fn solids_get(at: Solid, a: Solids, i: u64) -> Solid = "manifold_manifold_vec_get"
+    fn solids_boolean(at: Solid, a: Solids, how: How) -> Solid = "manifold_batch_boolean"
+    fn solid_decompose(at: Solids, a: Solid) -> Solids = "manifold_decompose"
+
+    fn mesh() -> CMesh = "manifold_alloc_meshgl64"
+    fn mesh_delete(a: CMesh) = "manifold_delete_meshgl64"
+    fn mesh_of(at: CMesh, a: Solid) -> CMesh = "manifold_get_meshgl64"
+    fn mesh_new(at: CMesh, @ptr corners: [V3], count: u64, numbers: u64, @ptr triangles: [Triangle], triangle_count: u64) -> CMesh
+        = "manifold_meshgl64"
+    fn mesh_corner_count(a: CMesh) -> u64 = "manifold_meshgl64_num_vert"
+    fn mesh_triangle_count(a: CMesh) -> u64 = "manifold_meshgl64_num_tri"
+    fn mesh_corners(@ptr mut out: [V3], a: CMesh) -> u64 = "manifold_meshgl64_vert_properties"
+    fn mesh_triangles(@ptr mut out: [Triangle], a: CMesh) -> u64 = "manifold_meshgl64_tri_verts"
+    fn solid_of(at: Solid, a: CMesh) -> Solid = "manifold_of_meshgl64"
+
+    fn box() -> Box3 = "manifold_alloc_box"
+    fn box_delete(a: Box3) = "manifold_delete_box"
+    fn box_of(at: Box3, a: Solid) -> Box3 = "manifold_bounding_box"
+    fn box_low(a: Box3) -> V3 = "manifold_box_min"
+    fn box_high(a: Box3) -> V3 = "manifold_box_max"
+
+    fn ring() -> Ring = "manifold_alloc_simple_polygon"
+    fn ring_new(at: Ring, @ptr corners: [V2], count: u64) -> Ring = "manifold_simple_polygon"
+    fn ring_delete(a: Ring) = "manifold_delete_simple_polygon"
+    fn rings() -> Rings = "manifold_alloc_polygons"
+    fn rings_new(at: Rings, @ptr rings: [Ring], count: u64) -> Rings = "manifold_polygons"
+    fn rings_delete(a: Rings) = "manifold_delete_polygons"
+    fn rings_count(a: Rings) -> u64 = "manifold_polygons_length"
+    fn rings_length(a: Rings, i: u64) -> u64 = "manifold_polygons_simple_length"
+    fn rings_corner(a: Rings, i: u64, k: u64) -> V2 = "manifold_polygons_get_point"
+
+    fn outline() -> Outline = "manifold_alloc_cross_section"
+    fn outline_copy(at: Outline, a: Outline) -> Outline = "manifold_cross_section_copy"
+    fn outline_delete(a: Outline) = "manifold_delete_cross_section"
+    fn outline_of(at: Outline, rings: Rings, fill: i32) -> Outline = "manifold_cross_section_of_polygons"
+    fn outline_circle(at: Outline, radius: f64, sides: i32) -> Outline = "manifold_cross_section_circle"
+    fn outline_square(at: Outline, x: f64, y: f64, center: i32) -> Outline = "manifold_cross_section_square"
+    fn outline_hull(at: Outline, a: Outline) -> Outline = "manifold_cross_section_hull"
+    fn outline_hull_of(at: Outline, a: Ring) -> Outline = "manifold_cross_section_hull_simple_polygon"
+    fn outline_transform(at: Outline, a: Outline, xx: f64, xy: f64, yx: f64, yy: f64, x: f64, y: f64) -> Outline
+        = "manifold_cross_section_transform"
+    fn outline_offset(at: Outline, a: Outline, by: f64, corners: i32, miter: f64, sides: i32) -> Outline = "manifold_cross_section_offset"
+    fn outline_area(a: Outline) -> f64 = "manifold_cross_section_area"
+    fn outline_rings(at: Rings, a: Outline) -> Rings = "manifold_cross_section_to_polygons"
+    fn outline_decompose(at: Outlines, a: Outline) -> Outlines = "manifold_cross_section_decompose"
+    fn outlines() -> Outlines = "manifold_alloc_cross_section_vec"
+    fn outlines_empty(at: Outlines) -> Outlines = "manifold_cross_section_empty_vec"
+    fn outlines_delete(a: Outlines) = "manifold_delete_cross_section_vec"
+    fn outlines_push(a: Outlines, one: Outline) = "manifold_cross_section_vec_push_back"
+    fn outlines_count(a: Outlines) -> u64 = "manifold_cross_section_vec_length"
+    fn outlines_get(at: Outline, a: Outlines, i: u64) -> Outline = "manifold_cross_section_vec_get"
+    fn outlines_boolean(at: Outline, a: Outlines, how: How) -> Outline = "manifold_cross_section_batch_boolean"
+
+    fn cut() -> Cut = "manifold_alloc_triangulation"
+    fn cut_new(at: Cut, rings: Rings, off: f64) -> Cut = "manifold_triangulate"
+    fn cut_delete(a: Cut) = "manifold_delete_triangulation"
+    fn cut_count(a: Cut) -> u64 = "manifold_triangulation_num_tri"
+    fn cut_corners(@ptr mut out: [i32], a: Cut) -> u64 = "manifold_triangulation_tri_verts"
+}

@@ -1,0 +1,72 @@
+namespace engine
+
+/// a point of a letter's outline: on it, or beside it and only pulling it
+@derive(Copy) pub struct Pull { pub at: V2, pub on: bool }
+
+/// letters from the bytes of a TrueType font, with capitals as high as size
+pub fn letters_of(font: [u8], text: str, size: f64) -> Vec<Vec<Vec<Pull>>> fails { Bad } {
+    let hhea = table(font, "hhea")
+    let line_height = short_at(font, hhea + 4) - short_at(font, hhea + 6) + short_at(font, hhea + 8)
+    let height: f64 = 0.0
+    for ring in glyph(font, glyph_of(font, 'H')) { for p in ring { height = height.max(p.at.y) } }
+    let out: Vec<Vec<Vec<Pull>>> = []
+    let down: f64 = 0.0
+    for line in text.split("\n") {
+        let glyphs: Vec<u64> = []
+        for letter in line.chars() {
+            let glyph = glyph_of(font, letter)
+            if glyph == 0 {
+                let name = ""
+                std.text.push_char(mut name, letter)
+                fail Bad { text: "the font has no '$name'" }
+            }
+            glyphs.push(glyph)
+        }
+        let places: Vec<f64> = [0.0]
+        for i in 0..glyphs.len() {
+            let closer = if i + 1 < glyphs.len() { kerning(font, glyphs[i], glyphs[i + 1]) } else { 0.0 }
+            places.push(places[i] + width(font, glyphs[i]) + closer)
+        }
+        for i in 0..glyphs.len() {
+            let corner = v2(places[i] - places[glyphs.len()] / 2.0, down)
+            out.push([[Pull { at: p.at.plus(corner).times(size / height), on: p.on } for p in ring] for ring in glyph(font, glyphs[i])])
+        }
+        down -= line_height
+    }
+    out
+}
+
+/// in the middle, with curves this fine
+pub fn text_outline(letters: Vec<Vec<Vec<Pull>>>, off: f64) -> Outline needs { Kernel } {
+    let outlines: Vec<Outline> = []
+    for letter in letters {
+        let rings = [smooth(ring, off) for ring in letter]
+        for ring in mut rings { ring.reverse() }  // TrueType goes clockwise
+        if rings.len() > 0 { outlines.push(outline_of(rings)) }
+    }
+    let outline = boolean_flat(outlines, .Add)
+    let box = empty_box()
+    for p in all_of(outline.rings()) { box = box.with(v3(p.x, p.y, 0.0)) }
+    outline.moved(v2(-(box.low.x + box.high.x) / 2.0, -(box.low.y + box.high.y) / 2.0))
+}
+priv fn smooth(pulls: Vec<Pull>, off: f64) -> Vec<V2> {
+    // between two points that pull there is one on the outline, half way
+    let ring: Vec<Pull> = []
+    for i in 0..pulls.len() {
+        let next = pulls[(i + 1) % pulls.len()]
+        ring.push(pulls[i])
+        if !pulls[i].on && !next.on { ring.push(Pull { at: pulls[i].at.plus(next.at).times(0.5), on: true }) }
+    }
+    let out: Vec<V2> = []
+    for i in 0..ring.len() {
+        let p = ring[i].at
+        if ring[i].on { out.push(p); continue }
+        let (a, b) = (ring[(i + ring.len() - 1) % ring.len()].at, ring[(i + 1) % ring.len()].at)
+        let steps = (a.minus(p.times(2.0)).plus(b).length() / 4.0 / off).sqrt().ceil().max(3.0)
+        for k in 1..steps.to_u64() {
+            let t = k.to_f64() / steps
+            out.push(a.times((1.0 - t) * (1.0 - t)).plus(p.times(2.0 * t * (1.0 - t))).plus(b.times(t * t)))
+        }
+    }
+    out
+}

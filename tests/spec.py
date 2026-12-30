@@ -13,11 +13,8 @@ import numpy as np
 
 import saber
 from saber import *
-from saber.core.matrix import vector
 from saber.output import shown
-from saber.change.product import segments, times_pieces
-from saber.core.shape import mesh
-from saber.make.tube import tube
+from inside import mesh, vector
 
 SPEC = Path(saber.__file__).with_name('__init__.pyi').read_text()
 OUT = tempfile.mkdtemp() + '/out.stl'
@@ -224,11 +221,11 @@ def _():
 def a_tube_is_what_the_capsules_of_its_lines_are():
     helix = Line(*[(10 * cos(t / 8), 10 * sin(t / 8), .15 * t) for t in range(100)])
     space = Spline((20, 0, 0), (0, 20, 8), (-20, 0, 0), (0, -20, 8), closed=True)
-    for line, tubes in (Arc(r=20, start=0, end=200), 1), (Circle(20), 1), (helix, 1), (space, 1), (Line((9, 0), (9, 9), (0, 9)), 0), \
+    for line, _ in (Arc(r=20, start=0, end=200), 1), (Circle(20), 1), (helix, 1), (space, 1), (Line((9, 0), (9, 9), (0, 9)), 0), \
                        (Circle(2), 0), (helix @ Scale(z=.4), 0):
         for ball in Sphere(2.5), Sphere(2) @ Scale(1, 1.3, 1) @ Turn(10, 20, 30) * (1, 2, 3) @ Mirror(x=True):
-            assert bool(tube(line.curves[0], ball.ball)) == tubes
-            one, many = line * ball, Shape(solids=times_pieces(ball.solid, segments(line.curves[0])))
+            points = [vector(p) for p in line.curves[0]]
+            one, many = line * ball, sum(Line(p, q) * ball for p, q in zip(points, points[1:]))
             assert one.solid.genus() == many.solid.genus() and one.volume > 0
             near((one - many).volume + (many - one).volume, 0, .02 * many.volume)
 
@@ -460,7 +457,6 @@ def also_what_is_scaled():
     near((cup(1) @ up).volume, cup(46).volume, 1)
     near((cup(1) @ Scale(2) @ Turn(10, 20, 30) @ Scale(23)).volume, cup(46).volume, 1)
     near((twist(small * (1, 0) * Line(z=2), 90) @ up).volume, 2 * pi * 46 ** 3, .02 * 2 * pi * 46 * 92)
-    assert small.recipe and not (Cube(1) @ up).recipe
     assert len((small @ Turn(z=5)).corners) == 16
     for _ in range(3000):  # no recursion
         small = small + (0, 0)
@@ -708,7 +704,7 @@ def _():
 
 @says()
 def a_loose_crumb_is_no_error():
-    crumb = Shape(solids=[Cube(9).solid + (Cube(.01) * (20, 0)).solid])
+    crumb = Cube(9) + Cube(.01) * (20, 0)
     near(soften(crumb).volume, soften(Cube(9)).volume, 1e-4)
 
 
@@ -832,6 +828,19 @@ def _():
     near(heart.min[1], -9)  # the tip is at the bottom
     assert 4 < heart.max[1] < 6
     assert (heart * Line(z=5)).dimension == 3
+
+
+@says()
+def shapes_work_in_every_thread():
+    from threading import Thread
+    done = []
+    work = lambda: [done.append((soften(Cube(9 + i) - Disc(1) * Line(z=20)) + Cube(1)).volume) for i in range(9)]
+    threads = [Thread(target=work) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(done) == 36 and len({round(volume, 9) for volume in done}) == 9
 
 
 # ---------- running them

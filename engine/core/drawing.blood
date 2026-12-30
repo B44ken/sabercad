@@ -1,0 +1,43 @@
+namespace engine
+
+/// a shape made from others that are drawn already, at most this much off
+pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape needs { Kernel } fails { Bad } {
+    match make {
+        .Disc { radius } => flat_shape(circle(radius, sides(radius, off))),
+        .Sphere { radius } => Shape {
+            solid: .Some(sphere(radius, 4 * (0.4 * sides(radius, off).to_f64()).ceil().to_u64()))  // its triangles lie deeper than the sides of a circle
+            ball: .Some(Ball { matrix: identity().scaled(radius), center: V3 {} })
+        },
+        .Arc(arc) => Shape { curves: [line_through(arc.points(off))?] },
+        .Spline { points, closed } => Shape { curves: [line_through(spline_through(points, closed, off)?)?] },
+        .Path { strokes, closed } => drawn_path(strokes, closed, off)?,
+        .Text { letters } => flat_shape(text_outline(letters, off)),
+        .Add { .. } => {
+            let (a, b) = (args[0], args[1])
+            let points = a.points.clone()
+            points.append_copy(b.points)
+            let curves = a.curves.clone()
+            curves.append_cloned(b.curves)
+            let flats = a.flats.clone()
+            flats.append_copy(b.flats)
+            gathered(points, move curves, flats, [a.to_owned(), b.to_owned()])
+        }
+        .Times { .. } => product(args[0], args[1], off),
+        .Placed { by, .. } => args[0].placed(by),
+        .Hull(_) => hull_shape(args)?,
+        .Revolve { angle, .. } => revolved_shape(args[0], angle, off)?,
+        .Twist { angle, .. } => args[0].twisted(angle, off),
+        .Shrink { by, .. } => shrunk(args[0], by, off)?,
+        .Soften { by, .. } => softened(args[0], by, off),
+        .Given | .Cut { .. } => Shape {},  // these are never drawn from here
+    }
+}
+pub fn flat_shape(outline: Outline) -> Shape { Shape { flats: [Flat { outline, plane: ground() }] } }
+
+priv fn softened(shape: Shape, by: f64, off: f64) -> Shape needs { Kernel } {
+    if shape.solid is .Some(solid) { return Shape { solid: .Some(solid.softened(by, off)) } }
+    Shape { flats: [flat.with_round_corners(by, off) for flat in shape.flats] }
+}
+priv fn Flat.with_round_corners(flat: Flat, by: f64, off: f64) -> Flat needs { Kernel } {
+    Flat { outline: boolean_flat([part.rounded(by, off) for part in flat.outline.pieces()], .Add), plane: flat.plane }
+}

@@ -1,5 +1,10 @@
 Package {
     name: "engine"
     version: "0.1.0"
-    entry: "engine.main"
+    ffi: Ffi {
+        symbols: ["manifold_*", "saber_*"]
+        common: Link { lib_dirs: ["manifold/lib"], libs: ["manifoldc", "manifold", "Clipper2", "tbb"] }
+        macos: Link { libs: ["c++"] }
+        linux: Link { libs: ["stdc++", "m"] }
+    }
 }

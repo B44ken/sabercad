@@ -1,0 +1,123 @@
+namespace engine
+
+@derive(Show) pub struct Bad { pub text: str }
+
+/// where the outline's x, its y and the way out of the plane go, always at right angles and of length 1
+@derive(Copy) pub struct Plane { pub rows: Matrix, pub origin: V3 }
+@derive(Copy) pub struct Flat { pub outline: Outline, pub plane: Plane }
+/// the ball of radius 1 times the matrix, moved to the center
+@derive(Copy) pub struct Ball { pub matrix: Matrix, pub center: V3 }
+
+/// a set of points of any dimension. curves are points joined by straight lines. flats: one for each plane
+pub struct Shape {
+    pub points: Vec<V3> = []
+    pub curves: Vec<Vec<V3>> = []
+    pub flats: Vec<Flat> = []
+    pub solid: Option<Solid> = .None
+    pub column: Option<Column> = .None  // if the solid is one
+    pub ball: Option<Ball> = .None
+}
+
+/// what a shape has of each dimension, known before it is worked out
+pub struct Kind { pub points: bool = false, pub curves: bool = false, pub planes: Vec<Plane> = [], pub solid: bool = false }
+
+pub fn Shape.kind(s: Shape) -> Kind {
+    Kind { points: s.points.len() > 0, curves: s.curves.len() > 0, planes: [flat.plane for flat in s.flats], solid: s.solid.is_some() }
+}
+pub fn Kind.dimension(k: Kind) -> u64 {
+    if k.solid { 3 } else if k.planes.len() > 0 { 2 } else if k.curves { 1 } else { 0 }
+}
+pub fn Kind.count(k: Kind) -> u64 {
+    one_if(k.points) + one_if(k.curves) + one_if(k.planes.len() > 0) + one_if(k.solid)
+}
+pub fn Kind.name(k: Kind) -> str {
+    let names: Vec<str> = []
+    if k.points { names.push("points") }
+    if k.curves { names.push("a curve") }
+    if k.planes.len() > 0 { names.push("a flat") }
+    if k.solid { names.push("a solid") }
+    if names.len() == 0 { "nothing" } else { std.text.join(names, " and ") }
+}
+
+pub fn ground() -> Plane { Plane { rows: identity(), origin: V3 {} } }
+pub fn Plane.in_space(p: Plane, at: V2) -> V3 { p.rows.x.times(at.x).plus(p.rows.y.times(at.y)).plus(p.origin) }
+/// a way in space as the plane's x and y
+pub fn Plane.seen(p: Plane, way: V3) -> V2 { v2(way.dot(p.rows.x), way.dot(p.rows.y)) }
+pub fn Plane.moved(p: Plane, by: V3) -> Plane { Plane { rows: p.rows, origin: p.origin.plus(by) } }
+pub fn Plane.same(a: Plane, b: Plane) -> bool {
+    a.rows.z.dot(b.rows.z).abs() > 1.0 - 1e-9 && b.origin.minus(a.origin).dot(a.rows.z).abs() < 1e-6
+}
+/// the plane after a matrix. what that does beyond turning goes into the outline: where its x and y go
+pub fn Plane.turned(p: Plane, by: Matrix) -> (Plane, V2, V2) {
+    let x = p.rows.x.at(by)
+    let y = p.rows.y.at(by)
+    let out = x.cross(y).unit()
+    let along = x.unit()
+    let turned = Plane { rows: Matrix { x: along, y: out.cross(along), z: out }, origin: p.origin.at(by) }
+    (turned, turned.seen(x), turned.seen(y))
+}
+
+pub fn Flat.placed(f: Flat, by: Placing) -> Flat needs { Kernel } {
+    if by.turn == identity() { return Flat { outline: f.outline, plane: f.plane.moved(by.move_by) } }
+    let (plane, x, y) = f.plane.turned(by.turn)
+    let stays = x.minus(v2(1.0, 0.0)).length() < 1e-12 && y.minus(v2(0.0, 1.0)).length() < 1e-12
+    let outline = if stays { f.outline } else { f.outline.placed(x, y, V2 {}) }
+    Flat { outline, plane: plane.moved(by.move_by) }
+}
+/// the outline of another flat of the same plane, as seen from this plane
+pub fn Plane.view(p: Plane, other: Flat) -> Outline needs { Kernel } {
+    other.outline.placed(p.seen(other.plane.rows.x), p.seen(other.plane.rows.y), p.seen(other.plane.origin.minus(p.origin)))
+}
+
+pub fn Shape.placed(s: Shape, by: Placing) -> Shape needs { Kernel } {
+    Shape {
+        points: [p.placed(by) for p in s.points]
+        curves: [[p.placed(by) for p in curve] for curve in s.curves]
+        flats: [flat.placed(by) for flat in s.flats]
+        solid: if s.solid is .Some(solid) { .Some(solid.placed(by)) } else { .None }
+        column: if s.column is .Some(column) { column.placed(by) } else { .None }
+        ball: if s.ball is .Some(ball) { .Some(Ball { matrix: ball.matrix.then(by.turn), center: ball.center.placed(by) }) } else { .None }
+    }
+}
+
+/// one flat for each plane
+pub fn merged(flats: [Flat]) -> Vec<Flat> needs { Kernel } {
+    let planes: Vec<Plane> = []
+    let outlines: Vec<Vec<Outline>> = []
+    for flat in flats {
+        if planes.find_index({ plane => plane.same(flat.plane) }) is .Some(i) {
+            outlines[i].push(planes[i].view(flat))
+        } else {
+            planes.push(flat.plane)
+            outlines.push([flat.outline])
+        }
+    }
+    [Flat { outline: if outlines[i].len() == 1 { outlines[i][0] } else { boolean_flat(outlines[i], .Add) }, plane: planes[i] }
+        for i in 0..planes.len()]
+}
+
+pub fn without_doubles(points: [V3]) -> Vec<V3> {
+    let seen: Set<(u64, u64, u64)> = Set.new()
+    [p for p in points if seen.insert(((p.x + 0.0).to_bits(), (p.y + 0.0).to_bits(), (p.z + 0.0).to_bits()))]
+}
+
+/// all parts together. solids: what of them is solid
+pub fn gathered(points: [V3], move curves: Vec<Vec<V3>>, flats: [Flat], solids: [Shape]) -> Shape needs { Kernel } {
+    let Shape { solid, column, .. } = solids_together(solids, .Add)
+    Shape { points: without_doubles(points), curves, flats: merged(flats), solid, column }
+}
+
+pub fn Shape.volume(s: Shape) -> f64 needs { C } { if s.solid is .Some(solid) { solid.volume() } else { 0.0 } }
+/// its corners in space
+pub fn Shape.corners(s: Shape) -> Vec<V3> needs { Kernel } {
+    let out = s.points.clone()
+    for curve in s.curves { out.append_copy(curve) }
+    for flat in s.flats {
+        for ring in flat.outline.neat_rings() { for p in ring { out.push(flat.plane.in_space(p)) } }
+    }
+    if s.solid is .Some(solid) {
+        let mesh = solid.mesh()
+        out.append_copy(mesh.corners)
+    }
+    out
+}

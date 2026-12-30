@@ -1,0 +1,70 @@
+namespace engine
+
+@derive(Copy, Eq) pub enum Corners { Round { sides: u64 }, Sharp }
+
+pub fn circle(radius: f64, sides: u64) -> Outline needs { Kernel } { Pool.outline(C.outline_circle(C.outline(), radius, sides.to_i32())) }
+pub fn rectangle(x: f64, y: f64) -> Outline needs { Kernel } { Pool.outline(C.outline_square(C.outline(), x, y, 1)) }
+
+/// counterclockwise rings are filled, clockwise ones are holes
+pub fn outline_of(rings: Vec<Vec<V2>>) -> Outline needs { Kernel } {
+    let all = c_rings(rings)
+    let out = C.outline_of(C.outline(), all, 1)
+    C.rings_delete(all)
+    Pool.outline(out)
+}
+pub fn hull_outline(corners: [V2]) -> Outline needs { Kernel } {
+    let ring = C.ring_new(C.ring(), corners, corners.len())
+    let out = C.outline_hull_of(C.outline(), ring)
+    C.ring_delete(ring)
+    Pool.outline(out)
+}
+/// triangles between the corners of all rings, counted one ring after the other
+pub fn triangulated_by_manifold(rings: Vec<Vec<V2>>) -> Vec<Triangle> needs { C } {
+    let all = c_rings(rings)
+    let cut = C.cut_new(C.cut(), all, -1.0)
+    C.rings_delete(all)
+    let numbers = Vec.filled<i32>(3 * C.cut_count(cut), 0)
+    let _ = C.cut_corners(mut numbers, cut)
+    C.cut_delete(cut)
+    [Triangle { a: numbers[3 * i].to_u64(), b: numbers[3 * i + 1].to_u64(), c: numbers[3 * i + 2].to_u64() } for i in 0..numbers.len() / 3]
+}
+priv fn c_rings(rings: Vec<Vec<V2>>) -> Rings needs { C } {
+    let made = [C.ring_new(C.ring(), ring, ring.len()) for ring in rings]
+    let all = C.rings_new(C.rings(), made, made.len())
+    for ring in made { C.ring_delete(ring) }
+    all
+}
+
+pub fn boolean_flat(outlines: [Outline], how: How) -> Outline needs { Kernel } {
+    let all = C.outlines_empty(C.outlines())
+    for one in outlines { C.outlines_push(all, one) }
+    let out = C.outlines_boolean(C.outline(), all, how)
+    C.outlines_delete(all)
+    Pool.outline(out)
+}
+
+pub fn Outline.kept(a: Outline) -> Outline needs { C } { C.outline_copy(C.outline(), a) }
+pub fn Outline.moved(a: Outline, by: V2) -> Outline needs { Kernel } { a.placed(v2(1.0, 0.0), v2(0.0, 1.0), by) }
+/// x and y: where these go
+pub fn Outline.placed(a: Outline, x: V2, y: V2, by: V2) -> Outline needs { Kernel } {
+    Pool.outline(C.outline_transform(C.outline(), a, x.x, x.y, y.x, y.y, by.x, by.y))
+}
+pub fn Outline.grown(a: Outline, by: f64, corners: Corners) -> Outline needs { Kernel } {
+    let (kind, sides): (i32, u64) = match corners { .Round { sides } => (1, sides), .Sharp => (2, 0) }
+    Pool.outline(C.outline_offset(C.outline(), a, by, kind, 2.0, sides.to_i32()))
+}
+pub fn Outline.convex_hull(a: Outline) -> Outline needs { Kernel } { Pool.outline(C.outline_hull(C.outline(), a)) }
+pub fn Outline.area(a: Outline) -> f64 needs { C } { C.outline_area(a) }
+
+pub fn Outline.pieces(a: Outline) -> Vec<Outline> needs { Kernel } {
+    let all = C.outline_decompose(C.outlines(), a)
+    let out = [Pool.outline(C.outlines_get(C.outline(), all, i)) for i in 0..C.outlines_count(all)]
+    C.outlines_delete(all)
+    out
+}
+pub fn Outline.rings(a: Outline) -> Vec<Vec<V2>> needs { C } {
+    let all = C.outline_rings(C.rings(), a)
+    let out = [[C.rings_corner(all, i, k) for k in 0..C.rings_length(all, i)] for i in 0..C.rings_count(all)]
+    C.rings_delete(all)
+    out
+}

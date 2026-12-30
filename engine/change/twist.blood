@@ -1,0 +1,65 @@
+namespace engine
+
+/// the corners turn, so there have to be enough of them. at the distance r from the axis a straight line that turns by a is off by
+/// up to r * a ** 2 / 8, and a line across, of length s, whose ends turn by a leaves a surface off by s * a / 4
+pub fn Shape.twisted(shape: Shape, angle: f64, off: f64) -> Shape needs { Kernel } {
+    let .Some(solid) = shape.solid else { return Shape {} }
+    let Box { low, high } = solid.box()
+    let far = low.x.abs().max(high.x.abs()).hypot(low.y.abs().max(high.y.abs()))
+    let most = (8.0 * off / far).sqrt()  // from one layer to the next
+    if shape.column is .Some(column) && column.way.unit().z.abs() > 1.0 - 1e-12 {
+        let bottom = Plane { rows: identity(), origin: v3(0.0, 0.0, low.z) }
+        let layers = (angle.abs() / most).ceil().max(1.0)
+        return Shape { solid: .Some(layered(bottom.view(column.flat).neat_rings(), low.z, high.z, angle, layers.to_u64(), 4.0 * off / most)) }
+    }
+    let turn = angle / (high.z - low.z)
+    let step = (4.0 * off / turn.abs()).sqrt().min(most / turn.abs())
+    let turned = solid.refined(step).warped() { p => p.turned(turn * (p.z - low.z)) }
+    Shape { solid: .Some(turned.simplified(off / 10.0)) }
+}
+priv fn V3.turned(p: V3, angle: f64) -> V3 {
+    let (s, c) = angle.sin_cos()
+    v3(p.x * c - p.y * s, p.x * s + p.y * c, p.z)
+}
+
+/// a column, with one ring of corners above the other. longest: a side of a ring
+priv fn layered(given: Vec<Vec<V2>>, low: f64, high: f64, angle: f64, layers: u64, longest: f64) -> Solid needs { Kernel } {
+    let rings: Vec<Vec<V2>> = []
+    for ring in given {
+        let out: Vec<V2> = []
+        for i in 0..ring.len() {
+            let way = ring[(i + 1) % ring.len()].minus(ring[i])
+            let parts = (way.length() / longest).ceil().max(1.0)
+            for k in 0..parts.to_u64() { out.push(ring[i].plus(way.times(k.to_f64() / parts))) }
+        }
+        rings.push(move out)
+    }
+    let flat = all_of(rings)
+    let count = flat.len()
+    let corners: Vec<V3> = Vec.with_capacity(count * (layers + 1))
+    for i in 0..=layers {
+        let share = i.to_f64() / layers.to_f64()
+        for p in flat { corners.push(v3(p.x, p.y, low + share * (high - low)).turned(share * angle)) }
+    }
+    let triangles: Vec<Triangle> = Vec.with_capacity(2 * count * (layers + 1))
+    for t in triangulated(rings) {
+        let up = count * layers
+        triangles.push(Triangle { a: t.a, b: t.c, c: t.b })
+        triangles.push(Triangle { a: t.a + up, b: t.b + up, c: t.c + up })
+    }
+    let first: u64 = 0
+    for ring in rings {
+        for i in 0..ring.len() {
+            let (a, b) = (first + i, first + (i + 1) % ring.len())
+            let (c, d) = (b + count, a + count)
+            let shorter = corners[a].minus(corners[c]).length() > corners[b].minus(corners[d]).length()  // from b to d
+            for up in 0..layers {
+                let k = up * count
+                triangles.push(Triangle { a: a + k, b: b + k, c: if shorter { d + k } else { c + k } })
+                triangles.push(Triangle { a: if shorter { b + k } else { a + k }, b: c + k, c: d + k })
+            }
+        }
+        first += ring.len()
+    }
+    Mesh { corners, triangles }.solid()
+}

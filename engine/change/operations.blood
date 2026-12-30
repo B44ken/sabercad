@@ -1,0 +1,94 @@
+namespace engine
+
+pub fn hull_shape(shapes: [view Shape]) -> Shape needs { Kernel } fails { Bad } {
+    let corners: Vec<V3> = []
+    for shape in shapes { corners.append_move(shape.corners()) }
+    if corners.len() == 0 { fail Bad { text: "nothing is left of this shape" } }
+    let sum = V3 {}
+    for p in corners { sum = sum.plus(p) }
+    let middle = sum.times(1.0 / corners.len().to_f64())
+    let spread = identity().scaled(0.0)
+    for p in corners {
+        let d = p.minus(middle)
+        spread = Matrix { x: spread.x.plus(d.times(d.x)), y: spread.y.plus(d.times(d.y)), z: spread.z.plus(d.times(d.z)) }
+    }
+    let ways = eigen(spread).1
+    // the squares of the spread are too coarse for this, so how far the corners reach along each way
+    let reach = V3 {}
+    for p in corners {
+        let d = p.minus(middle)
+        reach = reach.high(v3(d.dot(ways.x).abs(), d.dot(ways.y).abs(), d.dot(ways.z).abs()))
+    }
+    if reach.y < 1e-7 * reach.x.max(1.0) { fail Bad { text: "hull: all of this lies on one line" } }
+    if reach.z > 1e-7 * reach.x { return Shape { solid: .Some(hull_of(corners)) } }
+    let out = ways.z
+    let most = if out.x.abs() == out.largest() { out.x } else if out.y.abs() == out.largest() { out.y } else { out.z }
+    let plane = Plane { rows: frame(out.times(most.signum())), origin: middle }
+    Shape { flats: [Flat { outline: hull_outline([plane.seen(p.minus(middle)) for p in corners]), plane }] }
+}
+
+pub fn revolved_shape(shape: Shape, angle: f64, off: f64) -> Shape needs { Kernel } fails { Bad } {
+    let ground = ground()
+    if shape.flats.len() != 1 || !ground.same(shape.flats[0].plane) {
+        fail Bad { text: "revolve takes a flat in the plane z = 0. Turn and move the result instead" }
+    }
+    let outline = ground.view(shape.flats[0])
+    let (left, right): (f64, f64) = (std.f64.INFINITY, 0.0)
+    for p in all_of(outline.rings()) { left = left.min(p.x); right = right.max(p.x) }
+    if left < -1e-6 { fail Bad { text: "the flat has to lie at x >= 0, and this one reaches x = ${short_text(left)}" } }
+    let solid = revolved(outline, sides(right, off), angle)
+    Shape { solid: .Some(solid.warped() { p => v3(on_grid(p.x), on_grid(p.y), on_grid(p.z)) }) }
+}
+
+pub fn shrunk(shape: Shape, by: f64, off: f64) -> Shape needs { Kernel } fails { Bad } {
+    let round = Corners.Round { sides: sides(by, off) }
+    let out = if shape.solid is .Some(solid) {
+        let left = join([solid, join(solid.skin(by, off), .Add)], .Cut).bodies()
+        if left.len() == 0 { Shape {} } else { Shape { solid: .Some(boolean(left, .Add)) } }
+    } else {
+        Shape { flats: [Flat { outline: flat.outline.grown(-by, round), plane: flat.plane } for flat in shape.flats] }
+    }
+    let area: f64 = 0.0
+    for flat in out.flats { area += flat.outline.area() }
+    if out.solid.is_none() && area < 1e-9 { fail Bad { text: "nothing is left: the shape is nowhere thicker than ${short_text(2.0 * by)}" } }
+    out
+}
+
+/// solids that hold everything closer than `by` to the outside
+priv fn Solid.skin(solid: Solid, by: f64, off: f64) -> Vec<Solid> needs { Kernel } {
+    let mesh = solid.mesh()
+    let ball = sphere(by, sides(by, off)).mesh().corners
+    let out = [mesh.across(t) for t in mesh.triangles]
+    let gone: Vec<Solid> = []
+    let face: Map<(u64, u64), u64> = Map.new()
+    for i in 0..out.len() {
+        if out[i].length() <= 1e-12 { continue }
+        out[i] = out[i].unit()
+        let t = mesh.triangles[i]
+        let corners: Vec<V3> = [mesh.corners[t.a], mesh.corners[t.b], mesh.corners[t.c]]
+        for k in 0..3 {
+            corners.push(corners[k].minus(out[i].times(by)))
+            corners.push(corners[k].plus(out[i].times(1e-3)))
+        }
+        gone.push(hull_of(corners))
+        for edge in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] { face.insert(edge, i) }
+    }
+    // behind an inward edge the slabs of its two faces leave a gap
+    for i in 0..out.len() {
+        let t = mesh.triangles[i]
+        for (a, b) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+            if a > b || face.lookup((a, b)) != .Some(i) { continue }
+            let .Some(k) = face.lookup((b, a)) else { continue }
+            let (p, q) = (mesh.corners[a], mesh.corners[b])
+            if out[i].cross(out[k]).dot(q.minus(p)) > -1e-6 * q.minus(p).length() { continue }
+            let corners: Vec<V3> = [p, q]
+            if out[i].dot(out[k]) > (std.f64.PI / 9.0).cos() {
+                for n in [out[i], out[k]] { corners.push(p.minus(n.times(by))); corners.push(q.minus(n.times(by))) }
+            } else {
+                for o in ball { corners.push(p.plus(o)); corners.push(q.plus(o)) }
+            }
+            gone.push(hull_of(corners))
+        }
+    }
+    gone
+}

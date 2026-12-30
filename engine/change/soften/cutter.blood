@@ -1,0 +1,201 @@
+namespace engine
+
+/// the cutter as it grows. a ring: the numbers of the points around the section at one end of an edge
+priv struct Cutter { points: Vec<V3>, triangles: Vec<Triangle>, rings: Vec<Vec<u64>> }
+
+/// what goes. a corner that can't be round, or that reaches further than its edge is long, gets less
+pub fn Net.cutter(mut net: Net) -> Option<Mesh> {
+    let tight = Vec.filled<bool>(net.points.len(), false)
+    let out = Cutter { points: [], triangles: [], rings: [] }
+    for _ in 0..10 {
+        if net.edges.len() == 0 { return .None }
+        let (cutter, misfit) = net.build()
+        out = move cutter
+        let changed = false
+        for at in misfit {
+            if tight[at] { continue }
+            tight[at] = true
+            net.radii[at] = net.radii[at] * 0.3
+            changed = true
+        }
+        if net.drop_crowded() || net.fade() || changed { continue }
+        let folded = net.folded(out)
+        for at in folded { net.radii[at] = net.radii[at] * 0.7 }
+        if folded.len() == 0 { break }
+    }
+    if net.edges.len() == 0 { return .None }
+    .Some(Mesh { corners: out.points.clone(), triangles: out.triangles.clone() })
+}
+/// the ends of edges whose two sections reach past each other
+priv fn Net.folded(net: Net, cutter: Cutter) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..net.edges.len() {
+        let one = cutter.rings[2 * i]
+        let two = flipped(cutter.rings[2 * i + 1])
+        let way = net.sides[net.edges[i].side].way
+        for k in 0..one.len() {
+            if cutter.points[two[k]].minus(cutter.points[one[k]]).dot(way) >= -1e-3 { continue }
+            for at in [net.edges[i].ends.0, net.edges[i].ends.1] { if !out.contains(at) { out.push(at) } }
+            break
+        }
+    }
+    out
+}
+/// the same ring seen from the other end
+priv fn flipped<T: std.Clone>(ring: Vec<T>) -> Vec<T> {
+    let out = ring.clone()
+    for i in 1..ring.len() { out[i] = ring[ring.len() - i].clone() }
+    out
+}
+
+/// one mesh around all edges, and the corners where the sections of two edges don't fit together
+priv fn Net.build(mut net: Net) -> (Cutter, Vec<u64>) {
+    let out = Cutter { points: [], triangles: [], rings: [[] for _ in 0..2 * net.edges.len()] }
+    let misfit: Vec<u64> = []
+    let ends = [net.end(i / 2, i % 2 == 1) for i in 0..2 * net.edges.len()]
+    let meeting: Vec<Vec<u64>> = [[] for _ in net.points]  // the ends at each point
+    for i in 0..ends.len() { meeting[ends[i].at].push(i) }
+    let walls = net.walls(ends, meeting)
+    for at in 0..net.points.len() {
+        let here = meeting[at]
+        net.faded[at] = false
+        if here.len() == 0 { continue }
+        let place = net.points[at]
+        if here.len() == 3 && !net.hollow[at] && out.add_ball(net, place, here, ends) { continue }
+        let sections = [net.section(ends[i]) for i in here]
+        let wild = false
+        for ring in sections { for p in ring { wild = wild || p.largest() > 4.0 * net.size } }
+        if here.len() == 2 && !wild {
+            // the ring lies in the plane between the two edges
+            let (a, b) = (ends[here[0]], ends[here[1]])
+            let plane = a.way.minus(b.way)
+            if plane.length() > 0.2 {
+                let other = flipped(sections[1])
+                let apart: f64 = 0.0
+                let ring: Vec<V3> = []
+                for k in 0..other.len() {
+                    let one = onto(sections[0][k], plane, a.way)
+                    let two = onto(other[k], plane, b.way)
+                    if k >= 3 && k < other.len() - 2 { apart = apart.max(one.minus(two).length()) }
+                    ring.push(place.plus(one.plus(two).times(0.5)))
+                }
+                if apart > (0.2 * a.radius).max(5e-3) { misfit.push(at) }
+                let names = out.add_points(ring)
+                out.rings[here[1]] = flipped(names)
+                out.rings[here[0]] = move names
+                continue
+            }
+        }
+        let wall = walls[at]
+        let into_wall = here.len() == 1 && net.hollow[at] && !wild && wall.dot(ends[here[0]].way).abs() > 0.3
+        net.faded[at] = !into_wall
+        for k in 0..here.len() {
+            let ring = [place.plus(if into_wall { onto(p, wall, ends[here[k]].way) } else { p.times(1e-3) }) for p in sections[k]]
+            let names = out.add_points(ring)
+            for j in 1..names.len() - 1 { out.triangles.push(Triangle { a: names[0], b: names[j], c: names[j + 1] }) }
+            out.rings[here[k]] = move names
+        }
+    }
+    for i in 0..net.edges.len() {
+        let one = out.rings[2 * i].clone()
+        let two = flipped(out.rings[2 * i + 1])
+        for k in 0..one.len() {
+            let next = (k + 1) % one.len()
+            out.triangles.push(Triangle { a: one[k], b: two[k], c: two[next] })
+            out.triangles.push(Triangle { a: one[k], b: two[next], c: one[next] })
+        }
+    }
+    (out, misfit)
+}
+/// a point moved along `way` into the plane square to `out`
+priv fn onto(p: V3, out: V3, way: V3) -> V3 { p.minus(way.times(p.dot(out) / way.dot(out))) }
+priv fn Cutter.add_points(mut out: Cutter, points: Vec<V3>) -> Vec<u64> {
+    let first = out.points.len()
+    out.points.append_copy(points)
+    [i for i in first..out.points.len()]
+}
+
+/// the way out of the faces that a lone edge runs into, at each point
+priv fn Net.walls(net: Net, ends: Vec<End>, meeting: Vec<Vec<u64>>) -> Vec<V3> {
+    let found: Map<u64, Vec<V3>> = Map.new()
+    for i in 0..net.triangles.len() {
+        let t = net.triangles[i]
+        for at in [t.a, t.b, t.c] {
+            if meeting[at].len() != 1 || !net.hollow[at] { continue }
+            let left = ends[meeting[at][0]].left
+            let n = net.normals[i]
+            let beside = n.dot(net.normals[left / 3]).max(n.dot(net.normals[net.sides[left].back / 3]))
+            if beside >= 0.45f64.cos() { continue }
+            let all = found.lookup(at) ?? []
+            if all.find_index({ one => one.minus(n).largest() < 1e-6 }).is_none() { all.push(n) }
+            found.insert(at, all)
+        }
+    }
+    let out = Vec.filled<V3>(net.points.len(), V3 {})
+    found.for_each() { at, all =>
+        let sum = V3 {}
+        for n in all { sum = sum.plus(n) }
+        out[at] = sum.unit()
+    }
+    out
+}
+
+/// where three edges meet the ball stands still, with a piece of it between them. false if that can't be
+priv fn Cutter.add_ball(mut out: Cutter, net: Net, place: V3, here: Vec<u64>, ends: Vec<End>) -> bool {
+    let one = [net.normals[ends[i].left / 3] for i in here]
+    let two = [net.normals[net.sides[ends[i].left].back / 3] for i in here]
+    // the right side of one is the left one of the next. on the bed the one across has to be the round one
+    let order: [u64; 3] = if two[0].dot(one[2]) > two[0].dot(one[1]) { [0, 2, 1] } else { [0, 1, 2] }
+    let first: u64 = 0
+    for k in 0..3 { if ends[here[order[k]]].bed && ends[here[order[(k + 2) % 3]]].bed { first = k; break } }
+    let turned = [order[(first + k) % 3] for k in 0..3u64]
+    let normals: Vec<V3> = []
+    for k in 0..3 {
+        let (before, own) = (two[turned[(k + 2) % 3]], one[turned[k]])
+        if before.dot(own) <= 0.98 { return false }  // a face that bends is none
+        normals.push(before.plus(own).unit())
+    }
+    let matrix = Matrix { x: normals[0], y: normals[1], z: normals[2] }
+    if matrix.det().abs() <= 0.1 { return false }
+    let n = net.pieces
+    let radius = ends[here[0]].radius
+    let tip = v3(1.0, 1.0, 1.0).at(matrix.inverse().flipped())  // as far out along each normal as the others
+    let middle = place.minus(tip.times(radius))
+    let on = [middle.plus(normal.times(radius)) for normal in normals]
+    let tip_name = out.add_points([place.plus(tip.times(OUT))])[0]
+    let touch = out.add_points(on)
+    let beside = out.add_points([on[k].plus(normals[k].times(OUT)) for k in 0..3u64])
+    let halfway = out.add_points([place.plus(on[k]).times(0.5).plus(normals[k].times(OUT)) for k in 0..3u64])
+    let along: Vec<Vec<u64>> = []
+    for k in 0..3 {
+        let next = (k + 1) % 3
+        let arc = between(normals[k], normals[next], n, ends[here[turned[k]]].bed)
+        let names: Vec<u64> = [touch[k]]
+        names.append_move(out.add_points([middle.plus(arc[i].times(radius)) for i in 1..n]))
+        names.push(touch[next])
+        let ring: Vec<u64> = [tip_name, halfway[k], beside[k]]
+        ring.append_copy(names)
+        ring.push(beside[next])
+        ring.push(halfway[next])
+        out.rings[here[turned[k]]] = move ring
+        along.push(move names)
+    }
+    // rows of points from the first of the three to the arc across
+    let above: Vec<u64> = [touch[0]]
+    for i in 1..=n {
+        let below = along[1].clone()
+        if i < n {
+            let (a, b) = (out.points[along[0][i]].minus(middle), out.points[along[2][n - i]].minus(middle))
+            below = [along[0][i]]
+            below.append_move(out.add_points([middle.plus(a.times(1.0 - t).plus(b.times(t)).unit().times(a.length()))
+                for t in [k.to_f64() / i.to_f64() for k in 1..i]]))
+            below.push(along[2][n - i])
+        }
+        for k in 0..i {
+            out.triangles.push(Triangle { a: above[k], b: below[k], c: below[k + 1] })
+            if k + 1 < i { out.triangles.push(Triangle { a: above[k], b: below[k + 1], c: above[k + 1] }) }
+        }
+        above = move below
+    }
+    true
+}

@@ -1,0 +1,38 @@
+namespace engine
+
+/// a mistake if there is nothing solid, or something is left over that has no volume
+pub fn printable(shape: Shape) needs { Kernel } fails { Bad } {
+    let .Some(solid) = shape.solid else { fail nothing_solid(shape) }
+    if solid.volume() < 1e-9 { fail nothing_solid(shape) }
+    let left = if shape.points.len() > 0 { "points" } else { "" }
+    if shape.curves.len() > 0 { left = "a curve" }
+    for flat in shape.flats { if !flat.covered(solid) { left = "a flat" } }
+    if left != "" { fail Bad { text: "$left is left over next to the solid. It has no volume, so it cannot be printed" } }
+}
+priv fn nothing_solid(shape: Shape) -> Bad {
+    Bad { text: "nothing solid to print: ${shape.kind().name()} has no volume. flat * Line(z=5) has" }
+}
+/// whether the solid touches all of the flat, on one side or the other
+priv fn Flat.covered(flat: Flat, solid: Solid) -> bool needs { Kernel } {
+    let back = flat.plane.rows.flipped()
+    let seen = solid.placed(Placing { turn: back, move_by: V3 {}.minus(flat.plane.origin.at(back)) })
+    let left = boolean_flat([flat.outline, seen.sliced(1e-5), seen.sliced(-1e-5)], .Cut)
+    left.area() < 1e-4 * flat.outline.area().max(1.0)
+}
+
+/// the file for the printer: of each triangle the way out and the corners
+pub fn stl(mesh: Mesh) -> Vec<u8> {
+    let out = Vec.filled<u8>(80, 0)
+    let name = b"saber"
+    for i in 0..name.len() { out[i] = name[i] }
+    out.reserve(50 * mesh.triangles.len() + 4)
+    out.push_u32_le(mesh.triangles.len().to_u32())
+    for t in mesh.triangles {
+        let across = mesh.across(t)
+        for p in [across.times(1.0 / across.length().max(1e-12)), mesh.corners[t.a], mesh.corners[t.b], mesh.corners[t.c]] {
+            for x in [p.x, p.y, p.z] { out.push_u32_le(x.to_f32().to_bits()) }
+        }
+        out.push_u16_le(0)
+    }
+    out
+}

@@ -1,0 +1,122 @@
+namespace engine
+
+/// a boolean that is right where numbers that should be the same are not.
+///
+/// manifold is only clean where they are bit for bit. 1.8 + 2.2 is not quite 4, and in a turned part hardly anything is: a cut
+/// then leaves a skin, parts that touch stay apart. this can only happen where two solids have a flat face in the same plane,
+/// or all but. only such a boolean is done a second time, with what cuts a hair bigger, or with what is joined a hair bigger
+/// and the result then that much smaller. it leaves slivers, so it only counts if it changes something
+pub fn join(solids: [Solid], how: How) -> Solid needs { Kernel } {
+    let plain = boolean(solids, how)
+    if how == .Common || solids.len() < 2 { return plain }
+    let met = how_they_meet(solids)
+    if met.fold(true, { all, one => all && one == Meeting.Apart }) { return plain }
+    if !met.contains(Meeting.Slanted) {  // all of it along the axes: a fine grid makes the numbers the same, which leaves no slivers
+        let snapped = [if met[i] == .Apart { solids[i] } else { solids[i].warped() { p => v3(short(p.x), short(p.y), short(p.z)) } }
+            for i in 0..solids.len()]
+        if !how_they_meet(snapped).contains(Meeting.Straight) { return boolean(snapped, how).simplified(1e-7) }
+    }
+    if how == .Cut {
+        let fat = boolean([if i == 0 || met[i] == .Apart { solids[i] } else { solids[i].fatter(1e-8) } for i in 0..solids.len()], how)
+        return if alike(plain, fat) { plain } else { fat.simplified(1e-7) }
+    }
+    // first a cheap look: does it change anything if all but the largest are a hair bigger
+    let largest: u64 = 0
+    for i in 0..solids.len() {
+        if met[i] != .Apart && (met[largest] == .Apart || solids[i].triangle_count() > solids[largest].triangle_count()) { largest = i }
+    }
+    let probe = [if i == largest || met[i] == .Apart { solids[i] } else { solids[i].fatter(3e-8) } for i in 0..solids.len()]
+    if alike(plain, boolean(probe, how)) { return plain }
+    // all of them, and the result then that much smaller: the larger hair, to reach the floor that a cut left
+    boolean([solid.fatter(3e-8) for solid in solids], how).fatter(-3e-8).simplified(1e-7)
+}
+
+priv fn short(x: f64) -> f64 { (x * 1e9).round_ties_even() / 1e9 }
+priv fn alike(a: Solid, b: Solid) -> bool needs { Kernel } {
+    (a.surface() - b.surface()).abs() < 1e-3 && a.mesh().piece_count() == b.mesh().piece_count()
+}
+
+/// whether a solid has a flat face in a plane of another, with numbers that are not exactly the same
+@derive(Copy, Eq) priv enum Meeting { Apart, Straight, Slanted }  // straight: that plane is square to an axis
+
+/// a triangle. its plane is given so that both sides of it look the same. key: a number to search by
+@derive(Copy) priv struct Face { key: f64, normal: V3, far: f64, box: Box }
+
+priv const NEAR: f64 = 1e-7
+
+priv fn how_they_meet(solids: [Solid]) -> Vec<Meeting> needs { Kernel } {
+    let out = Vec.filled<Meeting>(solids.len(), .Apart)
+    let boxes = [solid.box().wider(NEAR) for solid in solids]
+    let seen = Vec.filled<bool>(solids.len(), false)
+    let faces: Vec<Vec<Face>> = [[] for _ in solids]
+    for i in 0..solids.len() {
+        for k in i + 1..solids.len() {
+            if !boxes[i].meets(boxes[k]) || out[i] == .Slanted && out[k] == .Slanted { continue }
+            for one in [i, k] {
+                if !seen[one] { faces[one] = faces_of(solids[one].mesh()) }
+                seen[one] = true
+            }
+            let (few, many) = if faces[i].len() < faces[k].len() { (i, k) } else { (k, i) }
+            let meeting = in_same_plane(faces[few], faces[many])
+            for one in [i, k] { if meeting == .Slanted || out[one] == .Apart { out[one] = meeting } }
+        }
+    }
+    out
+}
+priv fn faces_of(mesh: Mesh) -> Vec<Face> {
+    let way = v3(0.5377, 0.6391, 0.5492)  // no model is square to this
+    let out: Vec<Face> = Vec.with_capacity(mesh.triangles.len())
+    for t in mesh.triangles {
+        let across = mesh.across(t)
+        if across.length() <= 1e-9 { continue }
+        let (a, b, c) = (mesh.corners[t.a], mesh.corners[t.b], mesh.corners[t.c])
+        let normal = across.unit().times(if across.dot(way) < 0.0 { -1.0 } else { 1.0 })
+        let far = normal.dot(a)
+        out.push(Face { key: normal.dot(way) * 7919.0 + far, normal, far, box: Box { low: a.low(b).low(c), high: a.high(b).high(c) } })
+    }
+    out.sort_unstable_by() { a, b => a.key.cmp(b.key) }
+    out
+}
+priv fn in_same_plane(few: [Face], many: [Face]) -> Meeting {
+    let out = Meeting.Apart
+    let start: u64 = 0
+    for a in few {
+        while start < many.len() && many[start].key < a.key - 1e-2 { start += 1 }
+        for i in start..many.len() {
+            let b = many[i]
+            if b.key > a.key + 1e-2 { break }
+            if (a.far - b.far).abs() >= NEAR || a.normal.minus(b.normal).largest() >= NEAR { continue }
+            let zeros = one_if(a.normal.x == 0.0) + one_if(a.normal.y == 0.0) + one_if(a.normal.z == 0.0)
+            if a.far == b.far && zeros == 2 { continue }  // along an axis, numbers that are the same are exact
+            if !a.box.wider(NEAR).meets(b.box) { continue }
+            let n = a.normal
+            if one_if(n.x.abs() < 1e-12) + one_if(n.y.abs() < 1e-12) + one_if(n.z.abs() < 1e-12) != 2 { return .Slanted }
+            out = .Straight
+        }
+    }
+    out
+}
+
+/// with every face moved out by this much
+priv fn Solid.fatter(solid: Solid, by: f64) -> Solid needs { Kernel } {
+    let mesh = solid.mesh()
+    // each corner has to go as far as each of its faces does: the least squares of that
+    let none = V3 {}
+    let lean = Vec.filled<Matrix>(mesh.corners.len(), identity().scaled(1e-9))
+    let sum = Vec.filled<V3>(mesh.corners.len(), none)
+    for t in mesh.triangles {
+        let across = mesh.across(t)
+        if across.length() <= 1e-12 { continue }
+        let n = across.unit()
+        for i in [t.a, t.b, t.c] {
+            let m = lean[i]
+            lean[i] = Matrix { x: m.x.plus(n.times(n.x)), y: m.y.plus(n.times(n.y)), z: m.z.plus(n.times(n.z)) }
+            sum[i] = sum[i].plus(n)
+        }
+    }
+    for i in 0..mesh.corners.len() {
+        let move_by = lean[i].solve(sum[i])
+        mesh.corners[i] = mesh.corners[i].plus(move_by.times(by / (move_by.length() / 10.0).max(1.0)))
+    }
+    mesh.solid()
+}
