@@ -106,7 +106,7 @@ jobs:
         run: |
           vs=$(cygpath "$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath)")
           mkdir bare
-          cp -rL tests bare
+          cp -r tests example bare
           cp -r "$(cygpath "$pythonLocation")" bare/python
           cp /c/Windows/Fonts/arial.ttf /c/Windows/Fonts/arialbd.ttf bare
           pip install -q --target bare/packages "$(ls out/*.whl)[tests]"
