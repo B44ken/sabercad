@@ -2,6 +2,10 @@
 // gets its own section and radius, as large as there is room for, and the whole net is taken away in one go
 namespace engine
 
+// of all that may go: splinters where a rounding runs out into a sharp corner come loose. they get thicker with the radius, so no
+// length fits: with twice what a curve may be off tests/parts/headphone_stand stays sharp
+priv const CRUMBS: f64 = 0.01
+
 pub fn softened(shape: Shape, by: f64, inside: bool, off: f64) -> Shape needs { Kernel } {
     if shape.solid is .Some(solid) {
         let done = [if inside { body.softened_inside(by, off) } else { body.softened(by, off) } for body in solid.pieces()]
@@ -35,7 +39,7 @@ priv fn Solid.rounded(body: Solid, mut net: Net, how: How) -> Solid needs { Kern
     // a part must not come out damaged: where something is wrong the edges get less, then nothing
     for attempt in 0..8u64 {
         let .Some(cutter) = net.cutter() else { return body }
-        match body.changed_by(cutter, net.expected(), how) {
+        match body.changed_by(cutter, net.at_most(), how) {
             .Clean { solid } => return solid,
             .Crossing { places } => net.give_way(places, attempt),
             .Broken => break,
@@ -48,7 +52,7 @@ priv fn Solid.rounded(body: Solid, mut net: Net, how: How) -> Solid needs { Kern
     while next < groups.len() && next < 20 {
         let some = net.only(groups[next])
         let clean = if some.cutter() is .Some(cutter) {
-            if solid.changed_by(cutter, some.expected(), how) is .Clean { solid: less } { solid = less; true } else { false }
+            if solid.changed_by(cutter, some.at_most(), how) is .Clean { solid: less } { solid = less; true } else { false }
         } else { true }
         if !clean && groups[next].len() > 1 {
             groups.append_move(halves(groups[next].clone()))
@@ -65,7 +69,7 @@ priv fn halves(all: Vec<u64>) -> Vec<Vec<u64>> {
 priv enum Outcome { Clean { solid: Solid }, Crossing { places: Vec<V3> }, Broken }
 
 /// what is left without the dust between faces that touch, and whether that can be right
-priv fn Solid.changed_by(solid: Solid, cutter: Mesh, expected: f64, how: How) -> Outcome needs { Kernel } {
+priv fn Solid.changed_by(solid: Solid, cutter: Mesh, at_most: f64, how: How) -> Outcome needs { Kernel } {
     let left = boolean([solid, cutter.solid()], how).pieces()
     if left.len() == 0 { return .Broken }
     let (done, all): (Solid, f64) = (left[0], 0.0)
@@ -74,7 +78,7 @@ priv fn Solid.changed_by(solid: Solid, cutter: Mesh, expected: f64, how: How) ->
         if piece.volume() > done.volume() { done = piece }
     }
     let gone = if how == .Add { done.volume() - solid.volume() } else { solid.volume() - done.volume() }
-    if all - done.volume() > 1e-3 + 0.01 * expected || gone < -1e-6 || gone > 1.2 * expected + 1e-3 { return .Broken }
+    if all - done.volume() > CRUMBS * at_most || gone < 0.0 || gone > at_most { return .Broken }
     let Mesh { corners, triangles } = done.mesh()
     let places = crossings(corners, triangles)
     if places.len() > 0 { .Crossing { places } } else if done.genus() == solid.genus() { .Clean { solid: done } } else { .Broken }

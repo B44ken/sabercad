@@ -6,7 +6,7 @@ namespace engine
 /// how far from the edge a ball of radius 1 touches both faces
 pub fn Side.reach(side: Side) -> f64 { (side.turn.min(std.f64.PI - SHARE) / 2.0).tan() }
 /// a sharp outward edge or a piece of one, from `low` to `high` along its side. ends: corners of the net.
-/// slope: how fast its radius may grow from one end to the other
+/// slope: how fast its radius may grow from one end to the other. a ball that grows faster than it moves covers itself
 @derive(Copy) pub struct Edge { pub side: u64, pub ends: (u64, u64), pub low: f64, pub high: f64, pub run: u64, pub slope: f64 }
 
 pub struct Net {
@@ -24,8 +24,7 @@ pub struct Net {
     pub off: f64  // how much a round section may be off
 }
 
-priv const SLOPE: f64 = 0.5
-pub const SHARP: f64 = 0.45  // radians an edge has to turn to count
+pub const SHARP: f64 = 2.0 * std.f64.PI / FEWEST.to_f64() + SAME  // radians: more than from one side of the coarsest circle to the next
 
 /// how: whether edges are cut round, or filled. seen from inside the solid its inward edges are outward ones
 pub fn net_of(solid: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel } {
@@ -76,7 +75,7 @@ priv fn Net.add_edges(mut net: Net) {
             let high = if last { length } else { step + k.to_f64() * (length - 2.0 * step) / (more - 1.0).max(1.0) }
             if !last { net.points.push(net.points[side.from].plus(side.way.times(high))) }
             let to = if last { side.to } else { net.points.len() - 1 }
-            net.edges.push(Edge { side: i, ends: (from, to), low, high, run: 0, slope: SLOPE })
+            net.edges.push(Edge { side: i, ends: (from, to), low, high, run: 0, slope: 1.0 })
             from = to
             low = high
         }
@@ -90,15 +89,12 @@ priv fn Net.add_edges(mut net: Net) {
 pub fn Net.pieces(net: Net, edge: Edge, radius: f64) -> u64 {
     (net.sides[edge.side].turn / one_piece(radius, net.off)).ceil().to_u64()
 }
-/// about how much is taken away
-pub fn Net.expected(net: Net) -> f64 {
+/// no more than this can go: all between the edges and where the ball touches the faces
+pub fn Net.at_most(net: Net) -> f64 {
     let sum: f64 = 0.0
     for edge in net.edges {
-        let half = net.sides[edge.side].turn / 2.0
-        let size = net.radii[edge.ends.0].max(net.radii[edge.ends.1])
-        let count = net.pieces(edge, size).to_f64()  // flat pieces take away more than a true arc
-        let area = net.sides[edge.side].reach() - count / 2.0 * (2.0 * half / count).sin()
-        sum += size * size * area * (edge.high - edge.low)
+        let radius = net.radii[edge.ends.0].max(net.radii[edge.ends.1])
+        sum += radius * radius * net.sides[edge.side].reach() * (edge.high - edge.low)
     }
     sum
 }
@@ -159,13 +155,13 @@ pub fn Net.without(mut net: Net, done: Net, before: Net) {
     net.edges.retain() { edge =>
         let middle = points[edge.ends.0].plus(points[edge.ends.1]).times(0.5)
         let way = sides[edge.side].way
-        !done.runs_along(middle, way, 1.01 * done.size, true) || before.runs_along(middle, way, OUT, false)
+        !done.runs_along(middle, way, done.size + done.off, true) || before.runs_along(middle, way, done.out(), false)
     }
 }
 /// whether an edge goes the same way so near to a place. round: as near as a ball that rolls along it reaches
 priv fn Net.runs_along(net: Net, place: V3, way: V3, near: f64, round: bool) -> bool {
     for edge in net.edges {
-        if net.sides[edge.side].way.dot(way).abs() <= 0.9 { continue }
+        if net.sides[edge.side].way.dot(way).abs() <= SHARP.cos() { continue }
         let from = net.points[edge.ends.0]
         let line = net.points[edge.ends.1].minus(from)
         let share = (place.minus(from).dot(line) / line.dot(line).max(SAME * SAME)).clamp(0.0, 1.0)

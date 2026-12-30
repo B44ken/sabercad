@@ -1,6 +1,9 @@
 // how large the radius can be at each corner of the net
 namespace engine
 
+// two roundings on one face leave a twentieth of it between them. with less, 0.02 mm, corners of thin ribs get far too little
+priv const LEFT: f64 = 0.95
+
 /// the largest radius at each corner, so that what is taken from a face leaves some of it
 pub fn Net.find_room(mut net: Net) {
     let meeting = Vec.filled<u64>(net.points.len(), 0)  // how many edges end at each corner
@@ -8,19 +11,19 @@ pub fn Net.find_room(mut net: Net) {
     for i in 0..net.edges.len() {
         let edge = net.edges[i]
         let reach = net.sides[edge.side].reach()
-        let tip = 1.0 / (net.sides[edge.side].turn / 2.0).cos() - 1.0  // how far a pointed edge moves back for a radius of 1: by 0.6 sizes at most
-        let limit = net.size * (0.6 / tip).min(1.0)
-        for share in [0.5f64, 0.1, 0.9] {
-            if share != 0.5 && edge.high - edge.low < net.size / 2.0 { continue }
+        let tip = 1.0 / (net.sides[edge.side].turn / 2.0).cos() - 1.0  // how far a pointed edge moves back for a radius of 1: by size at most, as a corner of a flat
+        let limit = net.size / tip.max(1.0)
+        for along in [(edge.low + edge.high) / 2.0, edge.low + net.off, edge.high - net.off] {
+            if along < edge.low || along > edge.high { continue }
             for side in [edge.side, net.sides[edge.side].back] {
                 let first = net.sides[edge.side]
-                let place = net.points[first.from].plus(first.way.times(edge.low + share * (edge.high - edge.low)))
-                let walk = net.walk(side, place, 2.2 * limit * reach)
+                let place = net.points[first.from].plus(first.way.times(along))
+                let walk = net.walk(side, place, 2.0 * limit * reach / LEFT)
                 let .Some(hit) = walk.hit else { continue }
                 let facing = -walk.way.dot(net.sides[hit].inward)
-                if facing <= 0.3 { continue }
+                if facing <= SHARE { continue }
                 let share = if net.sides[hit].outward { facing / (1.0 + facing) } else { 1.0 }
-                let room = 0.95 * walk.gone * share / reach
+                let room = LEFT * walk.gone * share / reach
                 // one that meets this edge in a corner of the net: the room grows from there, and that only counts if the corner
                 // stays sharp
                 let other = net.sides[hit]
@@ -48,12 +51,12 @@ pub fn Net.fade(mut net: Net) -> bool {
             }
         }
     }
-    for i in 0..before.len() { if !net.faded[i] && before[i] - net.radii[i] > 0.05 * net.size { return true } }
+    for i in 0..before.len() { if !net.faded[i] && before[i] - net.radii[i] > net.off { return true } }
     false
 }
 /// a small radius near these places, later none, further and further around
 pub fn Net.give_way(mut net: Net, places: Vec<V3>, attempt: u64) {
-    let less = if attempt == 0 { 0.3 } else { 0.0 }
+    let less = if attempt == 0 { 0.5 } else { 0.0 }
     let used = [edge.ends.0 for edge in net.edges]
     for edge in net.edges { used.push(edge.ends.1) }
     used.sort()
