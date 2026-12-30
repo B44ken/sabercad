@@ -1,0 +1,16 @@
+[project]
+name = "saber"
+version = "0.1"
+description = "3D models for printing, as algebra on sets of points"
+requires-python = ">=3.10"
+dependencies = ["numpy", "manifold3d"]
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["saber"]
+
+[tool.setuptools.package-data]
+saber = ["*.pyi"]

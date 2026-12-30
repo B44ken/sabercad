@@ -9,4 +9,4 @@ handle = path * Sphere(r=4) * [(0, 60, 60)]
 
 mug = cup + handle
 
-submit(mug, soften=1, h=0.3, file="out-mug.stl")
+submit(mug, soften=1, file="out-mug.stl")
