@@ -58,6 +58,15 @@ def shape_of(points, triangles):
     return closed, bodies, tunnels, float((x * np.cross(y, z)).sum() / 6)
 
 
+def open_when_glued(points, triangles):
+    """how many edges don't lie between two triangles once corners that agree to 8 places of a mm are one, which is how
+    trimesh reads a file: exactly, two faces 2e-9 apart are closed"""
+    one = np.unique(points.round(8) + 0.0, axis=0, return_inverse=True)[1].reshape(-1)
+    corners = one[triangles]  # also the triangles that are only a line now: trimesh keeps them
+    edges = np.sort(np.stack([corners.ravel(), corners[:, [1, 2, 0]].ravel()], 1), 1)
+    return int((np.unique(edges, axis=0, return_counts=True)[1] != 2).sum())
+
+
 def spread(points, triangles, count=8000):
     """the corners, and points spread evenly over the triangles"""
     a, b, c = points[triangles].transpose(1, 0, 2)
@@ -138,6 +147,9 @@ def compare(got, want):
         wrong.append(f'{bodies} bodies instead of {wanted_bodies}')
     if tunnels != wanted_tunnels:
         wrong.append(f'{tunnels} tunnels instead of {wanted_tunnels}')
+    opened = open_when_glued(*got)
+    if opened and not open_when_glued(*want):  # where the reference is open too, two sheets of the shape itself touch
+        wrong.append(f'{opened} edges open when corners 1e-8 apart are glued')
     for one, two, what in (want, got, 'something is missing'), (got, want, 'something is there that should not be'):
         unlike = one[1][new(one, two)]  # the others lie on the other surface as they are
         if not len(unlike):
