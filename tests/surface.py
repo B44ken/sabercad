@@ -73,8 +73,10 @@ def distance(p, a, b, c):
     """from each point to its triangle"""
     dot = lambda u, v: np.einsum('...i,...i->...', u, v)
     normal = np.cross(b - a, c - a)
-    normal /= np.maximum(np.sqrt(dot(normal, normal)), 1e-30)[..., None]
-    inside, edges = True, np.inf
+    area = np.sqrt(dot(normal, normal))
+    normal /= np.maximum(area, 1e-30)[..., None]
+    # a triangle that is only a line has no inside: without this every point near it would lie on it
+    inside, edges = area > 1e-6 * np.maximum(dot(b - a, b - a), dot(c - a, c - a)), np.inf
     for start, end in (a, b), (b, c), (c, a):
         side, rest = end - start, p - start
         inside = inside & (dot(np.cross(side, rest), normal) >= 0)
