@@ -14,3 +14,5 @@ strip -S -x libmanifold.a libmanifoldc.a libtbb.a
 ```
 
 Another system gets a folder of its own beside `macos-arm64`, and `package.blood` says which one is used. Linux is not built yet.
+
+Both are under the Apache License 2.0, see `license-manifold.txt` and `license-tbb.txt`.
