@@ -4,13 +4,13 @@ namespace engine
 pub const OUT: f64 = 0.01  // how far the cutter reaches out of the part
 
 /// one end of an edge, as it looks from there: left is the side on its left, and its way leads into the edge
-@derive(Copy) pub struct End { pub edge: u64, pub at: u64, pub left: u64, pub way: V3, pub bed: bool, pub radius: f64 }
+@derive(Copy) pub struct End { pub edge: u64, pub at: u64, pub left: u64, pub way: V3, pub radius: f64 }
 
 pub fn Net.end(net: Net, edge: u64, second: bool) -> End {
     let one = net.edges[edge]
     let left = if second { net.sides[one.side].back } else { one.side }
     let at = if second { one.ends.1 } else { one.ends.0 }
-    End { edge, at, left, way: net.sides[left].way, bed: one.bed, radius: net.radii[at].max(1e-4) }
+    End { edge, at, left, way: net.sides[left].way, radius: net.radii[at].max(1e-4) }
 }
 
 /// points around an edge, and the middle of the ball there. bent: whether a face has something between the edge and where the ball
@@ -42,7 +42,7 @@ pub fn Net.section(net: Net, end: End, pieces: u64, alone: bool) -> Section {
         if !moved { break }
         middle = ball_between(touch, [touch[0].dot(on[0]), touch[1].dot(on[1])], end.radius)
     }
-    let arc = [middle.plus(n.times(end.radius)) for n in between(touch[0], touch[1], pieces, end.bed)]
+    let arc = [middle.plus(n.times(end.radius)) for n in between(touch[0], touch[1], pieces)]
     let (near, next, one) = beside(arc[0], flat[0], touch[0], lines[0])
     let (far_near, far_next, two) = beside(arc[pieces], flat[1], touch[1], lines[1])
     let out: Vec<V3> = [flat[0].plus(flat[1]).times(OUT / (1.0 + flat[0].dot(flat[1])).max(0.05)), near, next]
@@ -83,16 +83,13 @@ priv fn ball_between(normals: [V3; 2], deep: [f64; 2], radius: f64) -> V3 {
     let (a, b) = (deep[0] - radius, deep[1] - radius)
     one.times(a - c * b).plus(two.times(b - c * a)).times(1.0 / (1.0 - c * c).max(1e-3))
 }
-/// directions from one to another, both of length 1: around, or straight for a bevel
-pub fn between(one: V3, two: V3, pieces: u64, straight: bool) -> Vec<V3> {
+/// directions from one to another, both of length 1
+pub fn between(one: V3, two: V3, pieces: u64) -> Vec<V3> {
     let turn = one.dot(two).clamp(-1.0, 1.0).acos()
     let out: Vec<V3> = []
     for i in 0..=pieces {
         let t = i.to_f64() / pieces.to_f64()
-        let (a, b) = if straight { (1.0 - t, t) } else {
-            (((1.0 - t) * turn).sin() / turn.sin().max(1e-3), (t * turn).sin() / turn.sin().max(1e-3))
-        }
-        out.push(one.times(a).plus(two.times(b)))
+        out.push(one.times(((1.0 - t) * turn).sin()).plus(two.times((t * turn).sin())).times(1.0 / turn.sin().max(1e-3)))
     }
     out
 }

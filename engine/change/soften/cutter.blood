@@ -337,7 +337,7 @@ priv fn Net.leaves(net: Net, end: End, side: u64, contact: V3) -> Option<V3> {
     if there.hit.is_some() { return .None }
     let out = net.toward(net.sides.len(), there.face, there.place, there.place.minus(end.way.times(inside + 2.0 * net.size)), mut [])
     let .Some(hit) = out.hit else { return .None }
-    // exactly on that edge: where it lies on the bed nothing may be lower
+    // exactly on that edge, so that nothing sticks out over it
     let from = net.points[net.sides[hit].from]
     let way = net.points[net.sides[hit].to].minus(from)
     .Some(from.plus(way.times(out.place.minus(from).dot(way) / way.dot(way).max(1e-18))).minus(place))
