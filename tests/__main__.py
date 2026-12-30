@@ -17,7 +17,7 @@ from crossing import crossings
 from surface import OFF, compare, distance, lips, new, read, same, shape_of
 
 HERE = Path(__file__).resolve().parent
-LIMIT = 15  # seconds for one program
+LIMIT = int(os.environ.get('LIMIT', 15))  # seconds for one program
 
 
 def check(script, accept):
