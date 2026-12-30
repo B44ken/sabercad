@@ -10,6 +10,9 @@ const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '
 const page = await browser.newPage()
 let bad = 0
 const check = (what: string, right: unknown, more: unknown = '') => { bad += +!right; console.log(right ? '  ok ' : '  BAD', what, right ? '' : more) }
+page.on('error', error => check('the page lives', false, error))
+let over = false
+browser.on('disconnected', () => { if (!over) console.log('  BAD Chrome was closed from outside, or broke down') })
 page.on('pageerror', error => check('no error on the page', false, error))
 page.on('console', message => { if (message.type() === 'error') check('nothing on the console', false, message.text()) })
 await page.setViewport({ width: 1200, height: 760 })
@@ -236,5 +239,6 @@ check('and the script runs again', !again.off && /^30\.0/.test(again.facts), aga
 check('with the camera where it was', again.camera === calmed)
 
 console.log(bad ? `${bad} bad` : 'all right')
+over = true
 await browser.close()
 server.stop()
