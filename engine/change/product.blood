@@ -119,9 +119,15 @@ priv fn lies_in_one(line: Line, flats: Vec<Flat>) -> bool needs { Kernel } {
 /// a solid times a connected set that is given as convex pieces
 pub fn times_pieces(solid: Solid, pieces: Vec<Vec<V3>>) -> Vec<Solid> needs { Kernel } {
     let out: Vec<Solid> = []
-    for body in solid.pieces() {
+    let bodies = solid.pieces()
+    let convex = [body.convex_hull().volume() - body.volume() < 1e-6 * body.volume() for body in bodies]
+    if convex.contains(false) && pieces.all({ piece => piece.len() == 2 }) {  // lines, and dents
+        return [pushed_along(solid.placed(shift(piece[0])), piece[1].minus(piece[0])) for piece in pieces]
+    }
+    for i in 0..bodies.len() {
+        let body = bodies[i]
         let mesh = body.mesh()
-        if body.convex_hull().volume() - body.volume() < 1e-6 * body.volume() {
+        if convex[i] {
             // neighbors overlap, so this needs no careful join, and it is one body: anything else is a crumb without volume
             let all = boolean([hull_of(sums(mesh.corners, piece) { a, b => a.plus(b) }) for piece in pieces], .Add).pieces()
             let largest = all[0]
