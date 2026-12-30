@@ -19,6 +19,7 @@ pub enum Make {
     Twist { a: u64, angle: f64 }
     Shrink { a: u64, by: f64 }
     Soften { a: u64, by: f64 }
+    Fill { a: u64, by: f64 }  // a trial: soften for inward edges
 }
 
 /// a shape as drawn for something that makes it this much larger later. fine: how much that can be before its circles need more sides
@@ -45,7 +46,7 @@ pub fn Make.args(make: Make) -> Vec<u64> {
         .Cut { a, b, .. } => [a, b],
         .Placed { a, .. } => [a],
         .Revolve { a, .. } | .Twist { a, .. } => [a],
-        .Shrink { a, .. } | .Soften { a, .. } => [a],
+        .Shrink { a, .. } | .Soften { a, .. } | .Fill { a, .. } => [a],
         .Hull(all) => all.clone(),
         .Given | .Disc { .. } | .Sphere { .. } | .Arc(_) | .Spline { .. } | .Path { .. } | .Text { .. } => [],
     }

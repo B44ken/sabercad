@@ -229,7 +229,8 @@ priv fn Net.walls(net: Net, ends: Vec<End>, meeting: Vec<Vec<u64>>) -> Vec<V3> {
     found.for_each() { at, all =>
         let sum = V3 {}
         for n in all { sum = sum.plus(n) }
-        out[at] = sum.unit()
+        // a fill would stick out of a wall that isn't flat
+        if net.how == .Cut || all.len() == 1 { out[at] = sum.unit() }
     }
     out
 }

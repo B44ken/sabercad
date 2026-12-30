@@ -49,6 +49,7 @@ priv fn Graph.make_new(mut g: Graph, what: str, shapes: [u64], numbers: [f64], t
         "twist" => { g.need(shapes[0], what, [3])?; g.made(.Twist { a: shapes[0], angle: radians(n[0]) })? }
         "shrink" => { g.need(shapes[0], what, [2, 3])?; g.made(.Shrink { a: shapes[0], by: n[0] })? }
         "soften" => { g.need(shapes[0], what, [2, 3])?; g.made(.Soften { a: shapes[0], by: n[0] })? }
+        "fill" => { g.need(shapes[0], what, [3])?; g.made(.Fill { a: shapes[0], by: n[0] })? }
         "its solid" => {
             let solid = g.shape(shapes[0])?.solid
             g.given(Shape { solid })

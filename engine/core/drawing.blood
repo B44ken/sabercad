@@ -87,6 +87,7 @@ pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape needs { Ker
         .Twist { angle, .. } => args[0].twisted(angle, off),
         .Shrink { by, .. } => shrunk(args[0], by, off)?,
         .Soften { by, .. } => softened(args[0], by, off),
+        .Fill { by, .. } => Shape { solid: if args[0].solid is .Some(solid) { .Some(solid.softened_inward(by, off)) } else { .None } },
         .Given | .Cut { .. } => Shape {},  // these are never drawn from here
     }
 }

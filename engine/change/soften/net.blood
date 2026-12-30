@@ -8,6 +8,7 @@ namespace engine
 @derive(Copy) pub struct Edge { pub side: u64, pub ends: (u64, u64), pub low: f64, pub high: f64, pub bed: bool, pub run: u64, pub slope: f64 }
 
 pub struct Net {
+    pub how: How
     pub size: f64
     pub points: Vec<V3>
     pub triangles: Vec<Triangle>
@@ -23,8 +24,10 @@ pub struct Net {
 priv const SLOPE: f64 = 0.5
 pub const SHARP: f64 = 0.45  // radians an edge has to turn to count
 
-pub fn net_of(solid: Solid, size: f64, off: f64) -> Net needs { Kernel } {
-    let Mesh { corners: points, triangles } = solid.mesh()
+/// how: whether edges are cut round, or filled. seen from inside the solid its inward edges are outward ones
+pub fn net_of(solid: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel } {
+    let Mesh { corners: points, triangles: given } = solid.mesh()
+    let triangles = if how == .Add { [Triangle { a: t.a, b: t.c, c: t.b } for t in given] } else { given }
     let mesh = Mesh { corners: points, triangles }
     let normals = [across.times(1.0 / across.length().max(1e-12)) for across in [mesh.across(t) for t in mesh.triangles]]
     let ends: Vec<(u64, u64)> = []
@@ -46,7 +49,7 @@ pub fn net_of(solid: Solid, size: f64, off: f64) -> Net needs { Kernel } {
         if sharp && !outward { hollow[from] = true; hollow[to] = true }
     }
     let Mesh { corners, triangles: all } = move mesh
-    let net = Net { size, points: corners, triangles: all, normals, sides, hollow, edges: [], radii: [], faded: [], pieces: 2 }
+    let net = Net { how, size, points: corners, triangles: all, normals, sides, hollow, edges: [], radii: [], faded: [], pieces: 2 }
     net.add_edges()
     net.radii = Vec.filled<f64>(net.points.len(), size)
     net.faded = Vec.filled<bool>(net.points.len(), false)
@@ -104,5 +107,33 @@ pub fn Net.runs(net: Net) -> Vec<u64> {
 pub fn Net.only(net: Net, runs: Vec<u64>) -> Net {
     let out = net.clone()
     out.edges.retain() { edge => runs.contains(edge.run) }
+    out
+}
+/// the runs that no inward edge ends on, and the others
+pub fn Net.by_inward_ends(net: Net) -> (Vec<u64>, Vec<u64>) {
+    let count = Vec.filled<u64>(net.points.len(), 0)  // the inward edges at each point
+    for side in net.sides { if side.sharp && !side.outward { count[side.from] += 1 } }
+    let later: Vec<u64> = []
+    for edge in net.edges {
+        if (count[edge.ends.0] == 1 || count[edge.ends.1] == 1) && !later.contains(edge.run) { later.push(edge.run) }
+    }
+    ([run for run in net.runs() if !later.contains(run)], later)
+}
+/// the runs that aren't left over from edges of another net, that were cut already
+pub fn Net.runs_away_from(net: Net, cut: Net) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for edge in net.edges {
+        if out.contains(edge.run) { continue }
+        let middle = net.points[edge.ends.0].plus(net.points[edge.ends.1]).times(0.5)
+        let near = false
+        for old in cut.edges {
+            let from = cut.points[old.ends.0]
+            let way = cut.points[old.ends.1].minus(from)
+            let share = (middle.minus(from).dot(way) / way.dot(way).max(1e-18)).clamp(0.0, 1.0)
+            let reach = net.size * (cut.sides[old.side].turn.min(3.1) / 2.0).tan()
+            near = near || middle.minus(from.plus(way.times(share))).length() < 1.01 * reach
+        }
+        if !near { out.push(edge.run) }
+    }
     out
 }
