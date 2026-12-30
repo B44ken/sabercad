@@ -81,11 +81,33 @@ pub fn Solid.pieces(a: Solid) -> Vec<Solid> needs { Kernel } {
     C.solids_delete(all)
     out
 }
-/// its separate pieces, without crumbs that a boolean left
-pub fn Solid.bodies(a: Solid) -> Vec<Solid> needs { Kernel } { [one for one in a.pieces() if one.volume() > 1e-6] }
 /// with every corner moved to where `to` says
 pub fn Solid.warped(a: Solid, to: V3 -> V3 from { to }) -> Solid needs { Kernel } {
     let mesh = a.mesh()
     for i in 0..mesh.corners.len() { mesh.corners[i] = to(mesh.corners[i]) }
     mesh.solid()
+}
+/// without the pieces and hollows that are thinner than this everywhere, which a boolean leaves behind
+pub fn Solid.without_crumbs(solid: Solid, thin: f64) -> Solid needs { Kernel } {
+    let mesh = solid.mesh()
+    let pairs: Vec<(u64, u64)> = Vec.with_capacity(2 * mesh.triangles.len())
+    for t in mesh.triangles { pairs.push((t.a, t.b)); pairs.push((t.a, t.c)) }
+    let name = groups(mesh.corners.len(), pairs)
+    let volume = Vec.filled<f64>(mesh.corners.len(), 0.0)
+    let surface = Vec.filled<f64>(mesh.corners.len(), 0.0)
+    for t in mesh.triangles {
+        let (across, one) = (mesh.across(t), name[t.a])
+        volume[one] += mesh.corners[t.a].minus(mesh.corners[one]).dot(across) / 6.0
+        surface[one] += across.length() / 2.0
+    }
+    // a plate has its thickness times half its surface
+    let left = [t for t in mesh.triangles if volume[name[t.a]].abs() > thin * surface[name[t.a]] / 2.0]
+    if left.len() == mesh.triangles.len() { return solid }
+    let number = Vec.filled<u64>(mesh.corners.len(), std.u64.MAX)
+    let kept: Vec<V3> = []
+    for t in mut left {
+        for i in [t.a, t.b, t.c] { if number[i] == std.u64.MAX { number[i] = kept.len(); kept.push(mesh.corners[i]) } }
+        t = Triangle { a: number[t.a], b: number[t.b], c: number[t.c] }
+    }
+    Mesh { corners: kept, triangles: left }.solid().without_crumbs(thin)  // making it splits pinched corners, which can set more crumbs free
 }

@@ -14,8 +14,10 @@ pub fn pushed_along(solid: Solid, way: V3) -> Solid needs { Kernel } {
     if front.len() == 0 { return solid }
     let sweeps = [prisms(mesh.corners, group, way).solid() for group in apart_along(mesh.corners, front, way)]
     // the sweeps first and the solid then: so manifold leaves fewer of the walls that two groups share in the result
-    without_crumbs(boolean([solid, boolean(sweeps, .Add)], .Add))
+    boolean([solid, boolean(sweeps, .Add)], .Add).without_crumbs(THIN)
 }
+
+priv const THIN: f64 = 1e-6  // mm: pieces that joining faces that lie on each other leaves behind
 
 /// a triangle as seen along the way, and from how far to how far along it goes
 @derive(Copy) priv struct Seen { a: V2, b: V2, c: V2, low: V2, high: V2, near: f64, far: f64 }
@@ -186,26 +188,4 @@ priv fn prisms(corners: [V3], triangles: [Triangle], way: V3) -> Mesh {
         }
     }
     Mesh { corners: made, triangles: out }
-}
-
-/// without the pieces that have no volume, which joining faces that lie on each other leaves behind
-priv fn without_crumbs(solid: Solid) -> Solid needs { Kernel } {
-    let mesh = solid.mesh()
-    let pairs: Vec<(u64, u64)> = Vec.with_capacity(2 * mesh.triangles.len())
-    for t in mesh.triangles { pairs.push((t.a, t.b)); pairs.push((t.a, t.c)) }
-    let name = groups(mesh.corners.len(), pairs)
-    let volume = Vec.filled<f64>(mesh.corners.len(), 0.0)
-    for t in mesh.triangles {
-        let about = mesh.corners[name[t.a]]
-        volume[name[t.a]] += mesh.corners[t.a].minus(about).dot(mesh.corners[t.b].minus(about).cross(mesh.corners[t.c].minus(about))) / 6.0
-    }
-    let left = [t for t in mesh.triangles if volume[name[t.a]].abs() > 1e-6]
-    if left.len() == mesh.triangles.len() { return solid }
-    let number = Vec.filled<u64>(mesh.corners.len(), std.u64.MAX)
-    let kept: Vec<V3> = []
-    for t in mut left {
-        for i in [t.a, t.b, t.c] { if number[i] == std.u64.MAX { number[i] = kept.len(); kept.push(mesh.corners[i]) } }
-        t = Triangle { a: number[t.a], b: number[t.b], c: number[t.c] }
-    }
-    without_crumbs(Mesh { corners: kept, triangles: left }.solid())  // making it splits pinched corners, which can set more crumbs free
 }

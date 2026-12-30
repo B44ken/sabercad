@@ -1,0 +1,144 @@
+// the outside of a solid, and where each corner goes when all triangles move along their normals
+namespace engine
+
+/// side 3 * i + k goes from corner k of triangle i to the next one
+pub struct Surface {
+    pub corners: Vec<V3>
+    pub triangles: Vec<Triangle>
+    pub normals: Vec<V3>    // of the triangles
+    pub twin: Vec<u64>      // of each side: the same edge, seen from the triangle beside it
+    pub bend: Vec<f64>      // of each side: the angle between both triangles, more than 0 if the edge sticks out
+}
+/// around a corner are one or more groups of triangles. each group takes the corner to a place of its own
+pub struct Pushed {
+    pub group: Vec<u64>     // of the triangle of each side, at the start of that side
+    pub push: Vec<V3>       // of each group: from the corner to its new place, if the ball has radius 1
+}
+
+priv const FLAT: f64 = 1e-5    // radians: what bends less is flat
+
+@inline pub fn next_side(side: u64) -> u64 { if side % 3 == 2 { side - 2 } else { side + 1 } }
+@inline pub fn Triangle.corner(t: Triangle, i: u64) -> u64 { match i { 0 => t.a, 1 => t.b, _ => t.c } }
+@inline pub fn Surface.start(s: Surface, side: u64) -> u64 { s.triangles[side / 3].corner(side % 3) }
+@inline pub fn Surface.end(s: Surface, side: u64) -> u64 { s.start(next_side(side)) }
+@inline pub fn Surface.way(s: Surface, side: u64) -> V3 { s.corners[s.end(side)].minus(s.corners[s.start(side)]) }
+
+pub fn surface_of(move mesh: Mesh) -> Surface {
+    let Mesh { corners, triangles } = move mesh
+    let count = 3 * triangles.len()
+    let out = Surface { corners, triangles, normals: [], twin: Vec.filled<u64>(count, 0), bend: Vec.filled<f64>(count, 0.0) }
+    let at: Map<(u64, u64), u64> = Map.new()
+    for side in 0..count { at.insert((out.start(side), out.end(side)), side) }
+    for side in 0..count { out.twin[side] = at.get((out.end(side), out.start(side))) ?? side }
+    for i in 0..out.triangles.len() {
+        // a sliver can look anywhere. the triangle beyond its longest side is right for it
+        let longest = 3 * i
+        for side in 3 * i + 1..3 * i + 3 { if out.way(side).length() > out.way(longest).length() { longest = side } }
+        let across = out.across(i)
+        if across.length() < ROUND / 100.0 * out.way(longest).length() { across = out.across(out.twin[longest] / 3) }
+        out.normals.push(across.times(1.0 / across.length().max(1e-300)))
+    }
+    for side in 0..count {
+        let (one, two, way) = (out.normals[side / 3], out.normals[out.twin[side] / 3], out.way(side))
+        let bend = std.f64.atan2(one.cross(two).dot(way) / way.length().max(1e-300), one.dot(two))
+        if bend.abs() > FLAT { out.bend[side] = bend }
+    }
+    out
+}
+priv fn Surface.across(s: Surface, i: u64) -> V3 {
+    s.way(3 * i).cross(s.corners[s.start(3 * i + 2)].minus(s.corners[s.start(3 * i)]))
+}
+/// the group on the other side of the edge, at the start of this side
+@inline pub fn Surface.beyond(s: Surface, p: Pushed, side: u64) -> u64 { p.group[next_side(s.twin[side])] }
+
+/// first all triangles around a corner go together, but for those beside an edge that opens a gap. where that takes some of them
+/// to a wrong place, or turns them over, they are taken apart, until all is right
+pub fn Surface.pushed(s: Surface, by: f64, off: f64) -> Pushed {
+    let count = s.twin.len()
+    let (radius, sign) = (by.abs(), by.signum())
+    let step = 2.0 * (1.0 / (1.0 + off / radius)).acos()  // a gap of less needs no arc
+    let joined = [s.bend[side] * sign < step && s.bend[side] * sign > -2.5 for side in 0..count]
+    loop {
+        let pairs = [(side, next_side(s.twin[side])) for side in 0..count if joined[side]]
+        let group = groups(count, pairs)
+        let p = Pushed { push: s.pushes(group), group }
+        let hollow = Vec.filled<bool>(count, false)  // the groups with an edge that closes
+        for side in 0..count { if joined[side] && s.bend[side] * sign < 0.0 { hollow[p.group[side]] = true } }
+        let wrong = Vec.filled<bool>(s.corners.len(), false)
+        for side in 0..count { if s.is_wrong(p, hollow, joined[side], side, sign, off / radius) { wrong[s.start(side)] = true } }
+        let over = Vec.filled<bool>(s.corners.len(), false)
+        for i in 0..s.triangles.len() {
+            let t = s.triangles[i]
+            let spots = [s.corners[t.corner(k)].plus(p.push[p.group[3 * i + k]].times(by)) for k in 0..3]
+            let (one, two) = (spots[1].minus(spots[0]), spots[2].minus(spots[0]))
+            if one.cross(two).dot(s.normals[i]) < -off / 20.0 * one.length().max(two.length()) { for k in 0..3 { over[t.corner(k)] = true } }
+        }
+        let done = true
+        for side in 0..count {
+            if joined[side] && s.bend[side] != 0.0 && (wrong[s.start(side)] || over[s.start(side)]) {
+                joined[side] = false
+                done = false
+            }
+        }
+        if done { return p }
+    }
+}
+
+/// for each group what goes 1 along each of its normals, or as nearly as it can. each counts by its angle at the corner
+priv fn Surface.pushes(s: Surface, group: [u64]) -> Vec<V3> {
+    let count = group.len()
+    let angle = [s.way(side).cross(s.way(before(side))).length().atan2(-s.way(side).dot(s.way(before(side)))) + 1e-6 for side in 0..count]
+    let total = Vec.filled<f64>(count, 0.0)
+    let out = Vec.filled<V3>(count, V3 {})
+    let lean = Vec.filled<Matrix>(count, identity().scaled(0.0))
+    for side in 0..count {
+        let (g, n) = (group[side], s.normals[side / 3])
+        let part = n.times(angle[side])
+        total[g] += angle[side]
+        out[g] = out[g].plus(part)
+        lean[g] = Matrix { x: lean[g].x.plus(part.times(n.x)), y: lean[g].y.plus(part.times(n.y)), z: lean[g].z.plus(part.times(n.z)) }
+    }
+    for g in 0..count {
+        if total[g] == 0.0 { continue }
+        out[g] = out[g].times(1.0 / out[g].length().max(1e-12))
+        // all but flat groups say nothing about how far to go sideways: this keeps them from going far
+        let soft = total[g] * 0.01
+        lean[g] = Matrix { x: lean[g].x.plus(v3(soft, 0.0, 0.0)), y: lean[g].y.plus(v3(0.0, soft, 0.0)), z: lean[g].z.plus(v3(0.0, 0.0, soft)) }.inverse()
+    }
+    for _ in 0..4 {
+        let miss = Vec.filled<V3>(count, V3 {})
+        for side in 0..count {
+            let (g, n) = (group[side], s.normals[side / 3])
+            miss[g] = miss[g].plus(n.times(angle[side] * (1.0 - n.dot(out[g]))))
+        }
+        for g in 0..count { if total[g] > 0.0 { out[g] = out[g].plus(miss[g].at(lean[g])) } }
+    }
+    out
+}
+@inline priv fn before(side: u64) -> u64 { if side % 3 == 0 { side + 2 } else { side - 1 } }
+
+/// whether the group of a side is not where it should be. off: how much it may be, for a ball of radius 1
+priv fn Surface.is_wrong(s: Surface, p: Pushed, hollow: [bool], joined: bool, side: u64, sign: f64, off: f64) -> bool {
+    let (one, two) = (p.group[side], s.beyond(p, side))
+    let push = p.push[one]
+    if (push.dot(s.normals[side / 3]) - 1.0).abs() > off { return true }
+    if !hollow[one] && push.length() - 1.0 > 1.5 * off { return true }
+    if one == two { return !joined }  // others closed a gap that has to stay open
+    let way = s.way(side)
+    let long = way.length().max(1e-300)
+    let bend = s.bend[side] * sign
+    // over an edge that closes the walls on both sides have to go through each other, or a gap is left
+    if bend < 0.0 { return sign * push.cross(p.push[two]).dot(way) / long > 1e-6 }
+    if bend == 0.0 { return false }
+    // the middle of an arc has to be 1 from its edge, and if nothing is hollow from the corner too
+    let middle = push.plus(p.push[two]).times(0.5 / (bend / 2.0).cos().max(1e-9))
+    let along = middle.dot(way) / long
+    let beside = (middle.dot(middle) - along * along).max(0.0).sqrt()
+    (beside - 1.0).abs() > off || !hollow[one] && !hollow[two] && middle.length() - 1.0 > 1.5 * off
+}
+
+/// the triangles beside edges that close, but aren't joined: they go through each other
+pub fn Surface.unjoined(s: Surface, p: Pushed, sign: f64) -> Vec<(u64, u64)> {
+    [(side / 3, s.twin[side] / 3) for side in 0..s.twin.len()
+        if s.bend[side] * sign < 0.0 && (p.group[side] != s.beyond(p, side) || p.group[next_side(side)] != p.group[s.twin[side]])]
+}

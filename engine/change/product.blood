@@ -29,7 +29,9 @@ pub fn product(a: Shape, b: Shape, off: f64) -> Shape needs { Kernel } {
             } }
         }
     } }
-    if a.solid is .Some(one) && b.solid is .Some(two) { out.solids.push(one.minkowski(two)) }
+    if a.solid is .Some(one) && b.solid is .Some(two) {
+        out.solids.push(if b.ball is .Some(ball) { times_ball(one, ball, off) } else if a.ball is .Some(ball) { times_ball(two, ball, off) } else { one.minkowski(two) })
+    }
     for solid in out.solids { out.columns.push(Shape { solid: .Some(solid) }) }
     let shape = gathered(out.points, out.curves.clone(), out.flats, out.columns)
     for line in thin { if !lies_in_one(line, shape.flats) { shape.curves.push([line.from, line.to]) } }

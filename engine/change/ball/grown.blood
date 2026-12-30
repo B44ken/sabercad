@@ -1,0 +1,25 @@
+// a solid times a ball, and a solid without all that is close to its outside
+namespace engine
+
+/// by > 0: every point that is not further than that from the solid. by < 0: every point that is deeper inside than that
+/// every triangle is pushed out, or in, and what it passes is a prism. an edge that opens a gap gets a wedge with a round back,
+/// and a corner a piece of a ball. all these are cells that share their walls, so side by side they are one closed solid. only
+/// where cells go through each other they are parts of different solids, and one boolean joins these few
+pub fn grown(solid: Solid, by: f64, off: f64) -> Solid needs { Kernel } {
+    let neat = solid.simplified(off / 4.0)
+    let surface = surface_of(neat.mesh())
+    let pushed = surface.pushed(by, off)
+    let count = sides(by.abs(), off)
+    let cells = surface.cells(pushed, by, count)
+    let parts: Vec<Solid> = [neat]
+    parts.append_move(cells.solids(surface.unjoined(pushed, by.signum()), by < 0.0))
+    parts.append_move(surface.balls(cells, by, sides(by.abs(), off / 2.0)))
+    boolean(parts, if by > 0.0 { .Add } else { .Cut }).without_crumbs(off)
+}
+
+/// a ball that is stretched is round in a space of its own
+pub fn times_ball(solid: Solid, ball: Ball, off: f64) -> Solid needs { Kernel } {
+    let radius = ball.matrix.stretch()
+    let shape = ball.matrix.scaled(1.0 / radius)
+    grown(solid.placed(Placing { turn: shape.inverse(), move_by: V3 {} }), radius, off).placed(Placing { turn: shape, move_by: ball.center })
+}
