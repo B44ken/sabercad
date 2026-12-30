@@ -5,6 +5,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
+
 from surface import compare, read, records, same
 
 HERE = Path(__file__).resolve().parent
@@ -20,6 +22,15 @@ CASES = [
 ]
 
 
+def with_a_line(mesh):
+    """the same surface, but one edge is halved on one side only, so a triangle that is only a line closes the gap"""
+    points, triangles = mesh
+    a, b, c = triangles[0]
+    m = len(points)
+    points = np.vstack([points, (points[a] + points[b]) / 2])
+    return points, np.vstack([triangles[1:], (a, m, c), (m, b, c), (a, b, m)])
+
+
 def mesh(shape, folder):
     code = f'from saber import *\nexport({shape}, file="a.stl")'
     env = os.environ | {'PYTHONPATH': os.environ.get('PYTHONPATH') or str(HERE.parent)}
@@ -33,6 +44,11 @@ with tempfile.TemporaryDirectory() as folder:
         found = compare(mesh(wrong, folder), mesh(right, folder))
         bad += bool(found) == (what == 'nothing changed')
         print(f'{what}: {", ".join(found) or "no difference"}')
+    # such a triangle has no inside, and once every point counted as lying on it
+    sharp, round_ = (with_a_line(mesh(shape, folder)) for shape in ('Cube(10)', 'soften(Cube(10), 1)'))
+    found = compare(sharp, round_)
+    bad += not (any('missing' in f for f in found) and any('should not' in f for f in found))
+    print(f'an edge is sharp instead of round, beside a triangle that is only a line: {", ".join(found) or "no difference"}')
     # the same triangles in another order are the same file, one corner moved is not
     one = Path(folder, 'a.stl').read_bytes()
     data = records(Path(folder, 'a.stl'))[::-1].copy()
