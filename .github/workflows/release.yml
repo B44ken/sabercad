@@ -37,6 +37,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           dnf install -y -q clang lld
+          # blood's clang looks for the C++ library only here, and finds an older one than manifold is compiled with
+          ln -s "$(dirname "$(gcc -print-libgcc-file-name)")" /usr/lib/gcc/$(uname -m)-redhat-linux/
           clang --version
           echo /opt/python/cp312-cp312/bin >> "$GITHUB_PATH"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -68,6 +70,7 @@ jobs:
         run: |
           case ${{ runner.os }} in macOS) end=dylib ;; Windows) end=dll ;; *) end=so ;; esac
           cd engine
+          if [ $end != dylib ]; then export BLOOD_CPU=generic; fi # otherwise it takes a CPU with AVX2, and is no faster
           blood build --emit cdylib -o ../saber/core/libsaber.$end
           cd ../saber/core
           if [ $end != dll ]; then strip -x libsaber.$end; fi
