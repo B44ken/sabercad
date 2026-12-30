@@ -13,7 +13,7 @@ pub fn Solid.softened(solid: Solid, size: f64, off: f64) -> Solid needs { Kernel
 
 priv fn Solid.body_softened(body: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
     // steps lower than this are no edges, shapes that were joined can have them. only for the net: what is not rounded stays as it is
-    let net = net_of(body.simplified(0.006), size, off)
+    let net = net_of(body.simplified(0.002), size, off)
     // a part must not come out damaged: where something is wrong the edges get less, then nothing
     for attempt in 0..8u64 {
         let .Some(cutter) = net.cutter() else { return body }
