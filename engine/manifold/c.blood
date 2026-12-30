@@ -41,9 +41,9 @@ extern service C {
     fn solids_boolean(a: Solids, how: How) -> Solid = "manifold_batch_boolean"
     fn solid_decompose(a: Solid) -> Solids = "manifold_decompose"
 
-    fn copy_corners(@ptr mut out: [V3], from: Numbers, bytes: u64) -> u64 = "memcpy"
-    fn copy_triangles(@ptr mut out: [Triangle], from: Numbers, bytes: u64) -> u64 = "memcpy"
-    fn copy_whole(@ptr mut out: [i32], from: Numbers, bytes: u64) -> u64 = "memcpy"
+    fn copy_corners(@ptr mut out: [V3], from: Numbers, bytes: std.ffi.CSize) -> std.ffi.CSize = "memcpy"
+    fn copy_triangles(@ptr mut out: [Triangle], from: Numbers, bytes: std.ffi.CSize) -> std.ffi.CSize = "memcpy"
+    fn copy_whole(@ptr mut out: [i32], from: Numbers, bytes: std.ffi.CSize) -> std.ffi.CSize = "memcpy"
     fn mesh_delete(a: CMesh) = "manifold_delete_meshgl64"
     fn mesh_of(a: Solid) -> CMesh = "manifold_get_meshgl64"
     fn mesh_new(@ptr corners: [V3], count: u64, numbers: u64, @ptr triangles: [Triangle], triangle_count: u64) -> CMesh
