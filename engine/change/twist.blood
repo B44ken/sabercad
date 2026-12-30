@@ -9,9 +9,9 @@ pub fn Shape.twisted(shape: Shape, angle: f64, off: f64) -> Shape needs { Kernel
     let far = low.x.abs().max(high.x.abs()).hypot(low.y.abs().max(high.y.abs()))
     let most = (8.0 * off / far).sqrt()  // from one layer to the next
     let turn = angle / (high.z - low.z)
-    if solid.layers(off / 100.0) is .Some(layers) {
-        for layer in mut layers { layer.rings = in_pieces(layer.rings, 4.0 * off / most) }
-        return Shape { solid: .Some(stacked(layers, turn, most)) }
+    if solid.layers(off / 100.0, 4.0 * off / most) is .Some((points, levels)) {
+        let out = stacked(points.all, levels, turn, most)
+        if out.triangle_count() > 0 { return Shape { solid: .Some(out) } }
     }
     let step = (4.0 * off / turn.abs()).sqrt().min(most / turn.abs())
     let turned = solid.refined(step).warped() { p => p.turned(turn * (p.z - low.z)) }
@@ -21,103 +21,43 @@ priv fn V3.turned(p: V3, angle: f64) -> V3 {
     let (s, c) = angle.sin_cos()
     v3(p.x * c - p.y * s, p.x * s + p.y * c, p.z)
 }
-/// no side longer than this
-priv fn in_pieces(rings: Vec<Vec<V2>>, longest: f64) -> Vec<Vec<V2>> {
-    let all: Vec<Vec<V2>> = []
-    for ring in rings {
-        let out: Vec<V2> = []
-        for i in 0..ring.len() {
-            let way = ring[(i + 1) % ring.len()].minus(ring[i])
-            let parts = (way.length() / longest).ceil().max(1.0)
-            for k in 0..parts.to_u64() { out.push(ring[i].plus(way.times(k.to_f64() / parts))) }
-        }
-        all.push(move out)
-    }
-    all
-}
 
-/// layers on each other as one mesh, turned by `turn` for each mm above the first, from one row of corners to the next by `most`
-priv fn stacked(layers: Vec<Layer>, turn: f64, most: f64) -> Solid needs { Kernel } {
+/// the layers as one mesh, turned by `turn` for each mm above the lowest level, from one row of corners to the next by `most`.
+/// each row has all points, and at a level the walls below, those above and the faces between them share one row
+priv fn stacked(points: Vec<V2>, levels: Vec<Level>, turn: f64, most: f64) -> Solid needs { Kernel } {
+    let count = points.len()
     let corners: Vec<V3> = []
-    let names: Vec<u64> = []  // of each corner. a ring that goes on in the next layer has the same ones there
     let triangles: Vec<Triangle> = []
-    let below: Vec<Vec<V2>> = []
-    let under: u64 = 0  // where the last corners of the layer below begin
-    for layer in layers {
-        let flat = all_of(layer.rings)
-        let count = flat.len()
-        let steps = (turn.abs() * (layer.to - layer.from) / most).ceil().max(1.0).to_u64()
-        let first = corners.len()
-        for i in 0..=steps {
-            let z = if i == steps { layer.to } else { layer.from + i.to_f64() / steps.to_f64() * (layer.to - layer.from) }
-            for p in flat {
-                names.push(corners.len())
-                corners.push(v3(p.x, p.y, z).turned(turn * (z - layers[0].from)))
-            }
+    for i in 0..levels.len() {
+        let first = corners.len()  // the row at this level
+        for t in triangles_in(points, levels[i].up) { triangles.push(Triangle { a: first + t.a, b: first + t.b, c: first + t.c }) }
+        for t in triangles_in(points, levels[i].down) { triangles.push(Triangle { a: first + t.a, b: first + t.c, c: first + t.b }) }
+        let high = if i + 1 < levels.len() { levels[i + 1].z - levels[i].z } else { 0.0 }
+        let steps = (turn.abs() * high / most).ceil().max(1.0).to_u64()
+        for k in 0..steps {
+            let z = levels[i].z + k.to_f64() / steps.to_f64() * high
+            let (s, c) = (turn * (z - levels[0].z)).sin_cos()
+            for p in points { corners.push(v3(p.x * c - p.y * s, p.x * s + p.y * c, z)) }
         }
-        let start = first
-        for ring in layer.rings {
-            for i in 0..ring.len() {
-                let (a, b) = (start + i, start + (i + 1) % ring.len())
+        let sides: Set<(u64, u64)> = Set.new()
+        for ring in levels[i].walls { for k in 0..ring.len() { sides.insert((ring[k], ring[(k + 1) % ring.len()])) } }
+        for ring in levels[i].walls { for k in 0..ring.len() {
+            let (a, b) = (ring[k], ring[(k + 1) % ring.len()])
+            if sides.contains((b, a)) { continue }  // a wall without width
+            let other = points[a].cross(points[b]) * turn > 0.0  // from b to the one above a is shorter
+            for row in 0..steps {
+                let (a, b) = (first + row * count + a, first + row * count + b)
                 let (c, d) = (b + count, a + count)
-                let shorter = corners[a].minus(corners[c]).length() > corners[b].minus(corners[d]).length()  // from b to d
-                for up in 0..steps {
-                    let k = up * count
-                    triangles.push(Triangle { a: a + k, b: b + k, c: if shorter { d + k } else { c + k } })
-                    triangles.push(Triangle { a: if shorter { b + k } else { a + k }, b: c + k, c: d + k })
-                }
+                triangles.push(Triangle { a, b, c: if other { d } else { c } })
+                triangles.push(Triangle { a: if other { b } else { a }, b: c, c: d })
             }
-            start += ring.len()
-        }
-        triangles.append_move(between_layers(below, under, layer.rings, first, mut names))
-        below = layer.rings.clone()
-        under = first + steps * count
+        } }
     }
-    triangles.append_move(between_layers(below, under, [], 0, mut names))
-    for t in mut triangles { t = Triangle { a: names[t.a], b: names[t.b], c: names[t.c] } }
     Mesh { corners, triangles }.without_unused().solid()
 }
-/// the level faces where one layer ends and the next begins: they lie between the rings that only one of the two has.
-/// under and over: where the corners of each begin
-priv fn between_layers(below: Vec<Vec<V2>>, under: u64, above: Vec<Vec<V2>>, over: u64, mut names: Vec<u64>) -> Vec<Triangle> needs { C } {
-    let rings: Vec<Vec<V2>> = []
-    let at: Vec<u64> = []  // the corner of each point in them
-    let goes_on = Vec.filled<bool>(below.len(), false)
-    let first = over
-    for ring in above {
-        let start = under
-        let found = false
-        for i in 0..below.len() {
-            if alike(below[i], ring, 0.0) {
-                for k in 0..ring.len() { names[first + k] = start + k }
-                goes_on[i] = true
-                found = true
-            }
-            start += below[i].len()
-        }
-        if !found {
-            rings.push([ring[ring.len() - 1 - k] for k in 0..ring.len()])  // its solid lies on the other side
-            for k in 0..ring.len() { at.push(first + ring.len() - 1 - k) }
-        }
-        first += ring.len()
-    }
-    let start = under
-    for i in 0..below.len() {
-        if !goes_on[i] {
-            rings.push(below[i].clone())
-            for k in 0..below[i].len() { at.push(start + k) }
-        }
-        start += below[i].len()
-    }
-    let area: f64 = 0.0
-    for ring in rings { for i in 0..ring.len() { area += ring[i].cross(ring[(i + 1) % ring.len()]) } }
-    if area >= 0.0 { return [Triangle { a: at[t.a], b: at[t.b], c: at[t.c] } for t in triangulated(rings)] }
-    for ring in mut rings { ring.reverse() }  // the upper one is larger, and this is seen from below
-    let start: u64 = 0
-    for ring in rings {
-        let back = [at[start + ring.len() - 1 - k] for k in 0..ring.len()]
-        for k in 0..ring.len() { at[start + k] = back[k] }
-        start += ring.len()
-    }
-    [Triangle { a: at[t.a], b: at[t.c], c: at[t.b] } for t in triangulated(rings)]
+/// triangles between the points of these rings
+priv fn triangles_in(points: Vec<V2>, rings: Vec<Vec<u64>>) -> Vec<Triangle> needs { C } {
+    let at: Vec<u64> = []
+    for ring in rings { at.append_copy(ring) }
+    [Triangle { a: at[t.a], b: at[t.b], c: at[t.c] } for t in triangulated([[points[i] for i in ring] for ring in rings])]
 }

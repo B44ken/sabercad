@@ -2,22 +2,41 @@
 // gets its own section and radius, as large as there is room for, and the whole net is taken away in one go
 namespace engine
 
-pub fn softened(shape: Shape, by: f64, off: f64) -> Shape needs { Kernel } {
-    if shape.solid is .Some(solid) { return Shape { solid: .Some(solid.softened(by, off)) } }
+pub fn softened(shape: Shape, by: f64, inside: bool, off: f64) -> Shape needs { Kernel } {
+    if shape.solid is .Some(solid) {
+        let done = [if inside { body.softened_inside(by, off) } else { body.softened(by, off) } for body in solid.pieces()]
+        return Shape { solid: .Some(if done.len() == 0 { solid } else if done.len() == 1 { done[0] } else { boolean(done, .Add) }) }
+    }
     Shape { flats: [flat.with_round_corners(by, off) for flat in shape.flats] }
 }
-pub fn Solid.softened(solid: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
-    let done = [body.body_softened(size, off) for body in solid.pieces()]
-    if done.len() == 0 { solid } else if done.len() == 1 { done[0] } else { boolean(done, .Add) }
+priv fn Solid.softened(body: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
+    let net = body.net(size, off, .Cut)
+    body.rounded(mut net, .Cut)
 }
+/// soften, with the sharp inward edges filled by the same radius
+priv fn Solid.softened_inside(body: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
+    let all = body.net(size, off, .Cut)
+    let first = all.into_loops()
+    let cut = first.clone()
+    let round = body.rounded(mut cut, .Cut)
+    let fill = round.net(size, off, .Add)
+    let added = fill.clone()
+    let full = round.rounded(mut added, .Add)
+    let rest = full.net(size, off, .Cut)
+    rest.find_bed()
+    all.leave_out(first)
+    rest.without(first, all)
+    rest.without(fill, all)
+    full.rounded(mut rest, .Cut)
+}
+/// only the net is of the simpler solid: what is not rounded stays as it is
+priv fn Solid.net(body: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel } { net_of(body.simplified(STEP), size, off, how) }
 
-priv fn Solid.body_softened(body: Solid, size: f64, off: f64) -> Solid needs { Kernel } {
-    // steps lower than this are no edges, shapes that were joined can have them. only for the net: what is not rounded stays as it is
-    let net = net_of(body.simplified(0.002), size, off)
+priv fn Solid.rounded(body: Solid, mut net: Net, how: How) -> Solid needs { Kernel } {
     // a part must not come out damaged: where something is wrong the edges get less, then nothing
     for attempt in 0..8u64 {
         let .Some(cutter) = net.cutter() else { return body }
-        match body.cut_by(cutter, net.expected()) {
+        match body.changed_by(cutter, net.expected(), how) {
             .Clean { solid } => return solid,
             .Crossing { places } => net.give_way(places, attempt),
             .Broken => break,
@@ -30,7 +49,7 @@ priv fn Solid.body_softened(body: Solid, size: f64, off: f64) -> Solid needs { K
     while next < groups.len() && next < 20 {
         let some = net.only(groups[next])
         let clean = if some.cutter() is .Some(cutter) {
-            if solid.cut_by(cutter, some.expected()) is .Clean { solid: less } { solid = less; true } else { false }
+            if solid.changed_by(cutter, some.expected(), how) is .Clean { solid: less } { solid = less; true } else { false }
         } else { true }
         if !clean && groups[next].len() > 1 {
             groups.append_move(halves(groups[next].clone()))
@@ -47,15 +66,15 @@ priv fn halves(all: Vec<u64>) -> Vec<Vec<u64>> {
 priv enum Outcome { Clean { solid: Solid }, Crossing { places: Vec<V3> }, Broken }
 
 /// what is left without the dust between faces that touch, and whether that can be right
-priv fn Solid.cut_by(solid: Solid, cutter: Mesh, expected: f64) -> Outcome needs { Kernel } {
-    let left = boolean([solid, cutter.solid()], .Cut).pieces()
+priv fn Solid.changed_by(solid: Solid, cutter: Mesh, expected: f64, how: How) -> Outcome needs { Kernel } {
+    let left = boolean([solid, cutter.solid()], how).pieces()
     if left.len() == 0 { return .Broken }
     let (done, all): (Solid, f64) = (left[0], 0.0)
     for piece in left {
         all += piece.volume()
         if piece.volume() > done.volume() { done = piece }
     }
-    let gone = solid.volume() - done.volume()
+    let gone = if how == .Add { done.volume() - solid.volume() } else { solid.volume() - done.volume() }
     if all - done.volume() > 1e-3 + 0.01 * expected || gone < -1e-6 || gone > 1.2 * expected + 1e-3 { return .Broken }
     let Mesh { corners, triangles } = done.mesh()
     let places = crossings(corners, triangles)

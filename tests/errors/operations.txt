@@ -7,6 +7,8 @@ ValueError: nothing is left: the shape is nowhere thicker than 4
 ValueError: nothing is left: the shape is nowhere thicker than 4
 TypeError: shrink() missing 1 required positional argument: 'by'
 ValueError: soften takes a flat or a solid, not a curve
+TypeError: inside is True or False. The inward edges get the same radius, by
+ValueError: soften inside takes a solid, not a flat
 ValueError: Width: 60 is not between 10 and 50
 TypeError: dim takes 'x', 'y' or 'z', or two points
 TypeError: dim takes 'x', 'y' or 'z', or two points
