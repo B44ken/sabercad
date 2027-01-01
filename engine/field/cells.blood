@@ -1,0 +1,314 @@
+// where the surface of a field is: space cut in two again and again, until there is only one body in a cell, or no more than one corner
+namespace engine
+
+/// axis: which way it was cut, at this place, into the nodes next and next + 1. 3: a cell, next is its number, or NONE without surface
+@derive(Copy) pub struct Split { pub axis: u64, pub at: f64, pub next: u64 }
+/// known: the place in it where the turns of its steps are counted. first and end of its pieces and of its steps.
+/// plain: there is only one body in it, so that all in it stays as it is. tip: the one corner that it can have
+@derive(Copy) pub struct Cell { pub box: Box, pub known: V3, pub pieces: (u64, u64), pub steps: (u64, u64), pub plain: bool, pub tip: Option<V3> }
+
+/// what becomes of a side: all of it is gone, all stays, all stays turned over, or it is not the same everywhere
+@derive(Copy, Eq) pub enum Fate { Unseen, Hidden, Stays, Turned, Cut }
+
+pub struct Cells {
+    pub field: Field, pub box: Box, pub nodes: Vec<Split> = [], pub cells: Vec<Cell> = [], pub pieces: Vec<u64> = [], pub steps: Vec<Term> = []
+    pub fates: Vec<Fate>
+    todo: Vec<u64>, todo_steps: Vec<Term>  // the pieces and steps of the cells that are being cut, the outer ones first
+    count: Vec<u64>, turns: Vec<i64>  // of each body: its pieces in this cell, and how often they go around the known place
+    stack: Vec<(i64, u64)> = [], tips: Vec<V3> = [], tried: Vec<V3> = [], edges: Vec<(V3, V3, u64)> = [], range: Vec<(i64, i64)>
+}
+
+/// again: how often it went wrong, so that the cuts are elsewhere, and no body counts as clean
+pub fn cells_of(move field: Field, again: f64) -> Cells {
+    let count = field.bodies.len()
+    if again > 0.0 { for body in mut field.bodies { body.clean = false } }
+    let box = empty_box()
+    for f in field.pieces { box = box.with(f.box.low).with(f.box.high) }
+    // nothing lies exactly on a cut: the cuts are at places that nobody types in
+    let more = (box.high.minus(box.low).largest() * 0.0137 + 0.0113) * (1.0 + 0.37 * again)
+    let start = Box { low: box.low.minus(v3(more, more * 1.071, more * 1.133)), high: box.high.plus(v3(more * 1.037, more * 0.983, more * 1.019)) }
+    if field.flat { start.low.z = -0.00051; start.high.z = 0.00049 }  // so that it is never cut across
+    let fates = Vec.filled<Fate>(if count == 0 { 0 } else { field.bodies[count - 1].sides.1 }, .Unseen)
+    let (todo, todo_steps) = ([i for i in 0..field.pieces.len()], field.steps.clone())
+    let c = Cells {
+        field, box: start, fates, todo, todo_steps
+        count: Vec.filled<u64>(count, 0), turns: Vec.filled<i64>(count, 0), range: Vec.filled<(i64, i64)>(count, (0, 0))
+    }
+    c.nodes.push(Split { axis: 3, at: 0.0, next: NONE })
+    // nothing goes around a corner of all this
+    c.enter(0, start, start.low, 0, start.low.x, 0, c.todo.len(), 0, c.todo_steps.len(), NONE)
+    c
+}
+
+/// the cell of a node: what of the pieces and steps of the one around it is left in this one. known: where the turns are counted, once
+/// it has gone along the axis to here. first_tip: from there on lie the corners of the one around it, or NONE if they aren't known
+priv fn Cells.enter(mut c: Cells, node: u64, box: Box, given: V3, axis: u64, here: f64, first: u64, end: u64, first_step: u64, end_step: u64, first_tip: u64) {
+    let (middle, half) = (box.middle(), box.high.minus(box.low).times(0.5))
+    let (start, steps, tips) = (c.todo.len(), c.todo_steps.len(), c.tips.len())
+    let moves = given.on(axis) != here
+    for i in first_step..end_step { if c.todo_steps[i] is .Body { at, turns } { c.count[at] = 0; c.turns[at] = turns } }
+    for i in first..end {
+        let at = c.todo[i]
+        if moves { c.turns[c.field.pieces[at].body] += c.field.turns(c.field.pieces[at], given, axis, here) }
+        if c.field.touches(c.field.pieces[at], box, middle, half) { c.count[c.field.pieces[at].body] += 1; c.todo.push(at) }
+    }
+    c.shorten(first_step, end_step)
+    let left = start
+    for i in start..c.todo.len() {
+        let at = c.todo[i]
+        if c.count[c.field.pieces[at].body] > 0 { c.todo[left] = at; left += 1 } else { c.happens(at, .Hidden) }
+    }
+    c.todo.truncate(left)
+    if c.todo_steps.len() > steps {
+        let known = given.with(axis, here)
+        let last = c.todo_steps.len()
+        let flips = last - steps == 2 && c.todo_steps[steps + 1] == .Not
+        let plain = c.todo_steps[steps] is .Body { at, .. } && c.field.bodies[at].clean && (flips || last - steps == 1)
+        let few = left - start <= FEW || left - start <= 32 * FEW && left - start == end - first
+        let all = left - start <= FEW  // else only as many as it takes to cut between them
+        if !plain && few {
+            if first_tip == NONE { c.find_tips(start, box, known, steps, if all { NONE } else { 3 }) }
+            else { for i in first_tip..tips { let tip = c.tips[i]; if box.has(tip) { c.tips.push(tip) } } }
+        }
+        if plain || few && c.tips.len() - tips < 2 || half.largest() < SAME {
+            c.nodes[node].next = c.cells.len()
+            let (from, from_step) = (c.pieces.len(), c.steps.len())
+            let fate = if !plain { Fate.Cut } else if flips { Fate.Turned } else { Fate.Stays }
+            for i in start..left {
+                c.pieces.push(c.todo[i])
+                c.happens(c.todo[i], fate)
+            }
+            for i in steps..last { c.steps.push(c.todo_steps[i]) }
+            let tip: Option<V3> = if !plain && c.tips.len() > tips { .Some(c.tips[tips]) } else { .None }
+            c.cells.push(Cell { box, known, pieces: (from, c.pieces.len()), steps: (from_step, c.steps.len()), plain, tip })
+        } else {
+            let (axis, at) = if few { c.between_tips(tips) } else { c.best_cut(box, start) }
+            let next = c.nodes.len()
+            c.nodes[node] = Split { axis, at, next }
+            c.nodes.push(Split { axis: 3, at: 0.0, next: NONE })
+            c.nodes.push(Split { axis: 3, at: 0.0, next: NONE })
+            let x = known.on(axis)
+            let (one, two) = (if x < at { x } else { (box.low.on(axis) + at) / 2.0 }, if x < at { (at + box.high.on(axis)) / 2.0 } else { x })
+            c.enter(next, Box { low: box.low, high: box.high.with(axis, at) }, known, axis, one, start, left, steps, last, if all { tips } else { NONE })
+            c.enter(next + 1, Box { low: box.low.with(axis, at), high: box.high }, known, axis, two, start, left, steps, last, if all { tips } else { NONE })
+        }
+    }
+    c.todo.truncate(start)
+    c.todo_steps.truncate(steps)
+    c.tips.truncate(tips)
+}
+
+priv fn Cells.happens(mut c: Cells, piece: u64, fate: Fate) {
+    let side = c.field.pieces[piece].side
+    c.fates[side] = if c.fates[side] == .Unseen || c.fates[side] == fate { fate } else { .Cut }
+}
+/// the steps without what is the same all over the cell. the count of bodies that no longer matter becomes 0
+priv fn Cells.shorten(mut c: Cells, first: u64, end: u64) {
+    let start = c.todo_steps.len()
+    c.stack.clear()  // for each part: 0 out, 1 in, 2 some of both, and where its steps begin
+    for i in first..end {
+        let here = c.todo_steps.len()
+        match c.todo_steps[i] {
+            .Body { at, .. } => {
+                // each piece is passed once at most, so with too few of them the turns stay on one side of 0
+                let (turns, some) = (c.turns[at], c.count[at].to_i64())
+                if some > 0 && turns + some > 0 && turns - some <= 0 { c.stack.push((2, here)); c.todo_steps.push(.Body { at, turns }) }
+                else { c.count[at] = 0; c.stack.push((if turns > 0 { 1 } else { 0 }, here)) }
+            }
+            .Not => {
+                let last = c.stack.len() - 1
+                if c.stack[last].0 == 2 { c.todo_steps.push(.Not) } else { c.stack[last].0 = 1 - c.stack[last].0 }
+            }
+            how => {
+                let (b, a) = (c.stack.try_pop() ?? (0, 0), c.stack.try_pop() ?? (0, 0))
+                let wins: i64 = if how == .Any { 1 } else { 0 }  // one of these is enough
+                if a.0 == wins || b.0 == wins { c.drop_steps(a.1); c.stack.push((wins, a.1)) }
+                else if a.0 == 2 && b.0 == 2 { c.todo_steps.push(how); c.stack.push((2, a.1)) }
+                else { c.stack.push((if a.0 == 1 - wins { b.0 } else { a.0 }, a.1)) }  // the other one decides
+            }
+        }
+    }
+    if c.stack[0].0 != 2 { c.drop_steps(start) }
+}
+priv fn Cells.drop_steps(mut c: Cells, start: u64) {
+    for i in start..c.todo_steps.len() { if c.todo_steps[i] is .Body { at, .. } { c.count[at] = 0 } }
+    c.todo_steps.truncate(start)
+}
+
+priv const FEW: u64 = 24
+
+/// all corners that the new solid has in a cell: those of the bodies, where an edge goes through a side, and where three sides meet.
+/// it stops once there are more than `enough`
+priv fn Cells.find_tips(mut c: Cells, first: u64, box: Box, known: V3, steps: u64, enough: u64) {
+    c.tried.clear()
+    let (end, tips) = (c.todo.len(), c.tips.len())
+    c.edges.clear()
+    for i in first..end {
+        let one = c.field.pieces[c.todo[i]]
+        for k in one.first..one.end {
+            let (a, b) = (c.field.at(k), c.field.at(one.next(k)))
+            c.try_tip(first, box, known, steps, a)
+            // an edge is there once in each of its two sides, unless one of these was only a line and left out
+            let twice = !c.field.flat && c.field.bodies[one.body].clean && c.field.rim[k].name > c.field.rim[one.next(k)].name
+            if c.field.flat && k > one.first || !c.field.rim[k].sharp || twice {
+                continue
+            }
+            if a.low(b).meets_below(box.high) && box.low.meets_below(a.high(b)) { c.edges.push((a, b, c.todo[i])) }
+        }
+        if c.tips.len() - tips > enough { return }
+    }
+    if c.tips.len() - tips > enough / 2 { return }
+    for n in 0..c.edges.len() { let (a, b, i) = c.edges[n]; for m in first..end {
+        let k = c.todo[m]
+        if c.field.can_cross(i, k) && c.field.pieces[k].crossed(a, b) is .Some(at) && box.has(at) && c.field.holds(c.field.pieces[k], at, HAIR) {
+            c.try_tip(first, box, known, steps, at)
+        }
+        if c.tips.len() - tips > enough { return }
+    } }
+    if c.tips.len() - tips > enough / 2 || c.field.flat || c.todo_steps.len() - steps < 5 && c.field.bodies[0].clean { return }  // no three bodies
+    for i in first..end { for k in first..i {
+        let (a, b) = (c.todo[i], c.todo[k])
+        if !c.field.can_cross(a, b) || !c.field.goes_through(a, b) || !c.field.goes_through(b, a) { continue }
+        for m in first..k {
+            let d = c.todo[m]
+            if !c.field.can_cross(b, d) || !c.field.can_cross(a, d) { continue }
+            let (one, two, three) = (c.field.pieces[a], c.field.pieces[b], c.field.pieces[d])
+            let (p, q, across) = (two.out.cross(three.out), three.out.cross(one.out), one.out.cross(two.out))
+            let size = across.dot(three.out)
+            if size.abs() < HAIR { continue }
+            let at = p.times(one.deep).plus(q.times(two.deep)).plus(across.times(three.deep)).times(1.0 / size)
+            if box.has(at) && c.field.holds(one, at, HAIR) && c.field.holds(two, at, HAIR) && c.field.holds(three, at, HAIR) {
+                c.try_tip(first, box, known, steps, at)
+            }
+            if c.tips.len() - tips > enough { return }
+        }
+    } }
+}
+@inline priv fn V3.meets_below(a: V3, b: V3) -> bool { a.x <= b.x && a.y <= b.y && a.z <= b.z }
+/// a corner, if the new solid has both an inside and an outside next to it
+priv fn Cells.try_tip(mut c: Cells, first: u64, box: Box, known: V3, steps: u64, at: V3) {
+    if !box.has(at) { return }
+    for one in c.tried { if one.minus(at).largest() < SAME { return } }
+    c.tried.push(at)
+    for i in steps..c.todo_steps.len() { if c.todo_steps[i] is .Body { at, turns } { c.range[at] = (turns, turns) } }
+    for i in first..c.todo.len() {
+        let piece = c.field.pieces[c.todo[i]]
+        let (one, two) = (piece.out.dot(known) - piece.deep, piece.out.dot(at) - piece.deep)
+        let (low, high) = c.range[piece.body]
+        // one that goes through the corner is passed next to it, or not
+        if two.abs() < SAME && c.field.holds(piece, at, SAME) { c.range[piece.body] = if one > 0.0 { (low, high + 1) } else { (low - 1, high) } }
+        else if one > 0.0 != (two > 0.0) && c.field.is_between(piece, known, at) {
+            let by = if one > 0.0 { 1 } else { -1 }
+            c.range[piece.body] = (low + by, high + by)
+        }
+    }
+    c.stack.clear()
+    for i in steps..c.todo_steps.len() {
+        match c.todo_steps[i] {
+            .Body { at, .. } => { let (low, high) = c.range[at]; c.stack.push((if high <= 0 { 0 } else if low > 0 { 1 } else { 2 }, 0)) }
+            .Not => { let last = c.stack.len() - 1; if c.stack[last].0 != 2 { c.stack[last].0 = 1 - c.stack[last].0 } }
+            how => {
+                let (b, a) = (c.stack.try_pop() ?? (0, 0), c.stack.try_pop() ?? (0, 0))
+                let wins: i64 = if how == .Any { 1 } else { 0 }
+                c.stack.push((if a.0 == wins || b.0 == wins { wins } else if a.0 == 1 - wins { b.0 } else { a.0 }, 0))
+            }
+        }
+    }
+    if c.stack[0].0 == 2 { c.tips.push(at) }
+}
+/// a corner of a piece. in a flat field all is seen from above
+@inline pub fn Field.at(f: Field, k: u64) -> V3 { if f.flat { f.rim[k].at.with(2, 0.0) } else { f.rim[k].at } }
+/// pieces of one body only meet at their edges, if it is clean
+@inline pub fn Field.can_cross(f: Field, one: u64, two: u64) -> bool {
+    f.pieces[one].body != f.pieces[two].body || !f.bodies[f.pieces[one].body].clean && one != two
+}
+/// whether a piece has corners on both sides of another one
+priv fn Field.goes_through(f: Field, one: u64, two: u64) -> bool {
+    let (Piece { first, end, .. }, Piece { out, deep, .. }, over, under) = (f.pieces[one], f.pieces[two], false, false)
+    for k in first..end { let far = out.dot(f.rim[k].at) - deep; if far > HAIR { over = true } else if far < -HAIR { under = true } }
+    over && under
+}
+/// where the way from a to b goes through a plane, from one side to the other
+@inline priv fn Piece.crossed(p: Piece, a: V3, b: V3) -> Option<V3> {
+    let (one, two) = (p.out.dot(a) - p.deep, p.out.dot(b) - p.deep)
+    if one > 0.0 == (two > 0.0) || one.abs() < HAIR && two.abs() < HAIR { .None } else { .Some(a.plus(b.minus(a).times(one / (one - two)))) }
+}
+/// whether a point of its plane is on a piece, or no further from it than this
+priv fn Field.holds(f: Field, piece: Piece, p: V3, near: f64) -> bool {
+    let a = f.rim[piece.end - 1].at
+    for i in piece.first..piece.end {
+        let b = f.rim[i].at
+        if b.minus(a).cross(p.minus(a)).dot(piece.out) < -near * b.minus(a).size().largest() { return false }
+        a = b
+    }
+    true
+}
+/// whether the straight way from one point to another goes through a piece. they are on different sides of its plane
+priv fn Field.is_between(f: Field, piece: Piece, p: V3, q: V3) -> bool {
+    let way = if piece.out.dot(q.minus(p)) > 0.0 { q.minus(p) } else { p.minus(q) }
+    let a = f.rim[piece.end - 1].at.minus(p)
+    for i in piece.first..piece.end {
+        let b = f.rim[i].at.minus(p)
+        if a.cross(b).dot(way) < 0.0 { return false }
+        a = b
+    }
+    true
+}
+/// in the widest gap between corners that leaves some of them on both sides. never twice at the same share of a gap, or an edge from
+/// one corner to the other would go right through where two cuts meet
+priv fn Cells.between_tips(c: Cells, first: u64) -> (u64, f64) {
+    let (box, axis) = (empty_box(), 0u64)
+    for p in c.tips[first..] { box = box.with(p) }
+    let size = box.high.minus(box.low)
+    for k in 1..3u64 { if size.on(k) > size.on(axis) { axis = k } }
+    let all = [p.on(axis) for p in c.tips[first..]]
+    all.sort_unstable_by() { a, b => a.cmp(b) }
+    let (best, most): (u64, f64) = (1, 0.0)
+    for i in 1..all.len() {
+        let good = (all[i] - all[i - 1]) * (if 2 * i < all.len() { i } else { all.len() - i }).to_f64()
+        if good > most { most = good; best = i }
+    }
+    (axis, all[best - 1] + (all[best] - all[best - 1]) * (0.45 + 0.1 * (c.nodes.len().to_f64() * 0.618034).fract()))
+}
+
+priv const BINS: u64 = 16
+/// the cut that leaves the fewest pieces on both sides
+priv fn Cells.best_cut(c: Cells, box: Box, first: u64) -> (u64, f64) {
+    let size = box.high.minus(box.low)
+    let (best, axis, at, step): (f64, u64, f64, u64) = (std.f64.INFINITY, 0, 0.0, 1 + (c.todo.len() - first) / 500)
+    for way in 0..(if c.field.flat { 2u64 } else { 3 }) {
+        let (low, wide) = (box.low.on(way), size.on(way))
+        if wide < SAME && wide < size.largest() { continue }  // sides that lie on each other can't be cut apart
+        let starts: [u64; 17] = [0; 17]
+        let ends: [u64; 17] = [0; 17]
+        let scale = BINS.to_f64() / wide
+        let i = first
+        while i < c.todo.len() {  // of many some will do
+            let near = c.field.pieces[c.todo[i]].box
+            i += step
+            starts[((near.low.on(way) - low) * scale).clamp(0.0, 15.999).to_u64()] += 1
+            ends[((near.high.on(way) - low) * scale).clamp(0.0, 15.999).to_u64()] += 1
+        }
+        let (left, right): (u64, u64) = (0, (c.todo.len() - first + step - 1) / step)
+        for k in 1..BINS {
+            left += starts[k - 1]
+            right -= ends[k - 1]
+            let middle = (k.to_f64() / 8.0 - 1.0).abs()
+            let cost = (left + right + (if left > right { left } else { right })).to_f64() + 0.5 * middle - 0.25 * wide / size.largest()
+            if cost < best { best = cost; axis = way; at = low + wide * k.to_f64() / BINS.to_f64() }
+        }
+    }
+    (axis, at)
+}
+
+/// the cell at a place on a wall that is square to axis. above: on which side of it
+pub fn Cells.find(c: Cells, p: V3, axis: u64, above: bool) -> u64 {
+    let node = c.nodes[0]
+    while node.axis < 3 {
+        let at = p.on(node.axis)
+        node = c.nodes[if at > node.at || at == node.at && axis == node.axis && above { node.next + 1 } else { node.next }]
+    }
+    node.next
+}
+pub fn Cells.fate(c: Cells, piece: u64) -> Fate { c.fates[c.field.pieces[piece].side] }
+pub fn Cells.turns_over(c: Cells, cell: u64) -> bool { c.cells[cell].steps.1 - c.cells[cell].steps.0 == 2 }

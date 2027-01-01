@@ -1,20 +1,20 @@
 // soften for flats: outlines with round corners
 namespace engine
 
-pub fn Flat.with_round_corners(flat: Flat, by: f64, off: f64) -> Flat needs { Kernel } {
+pub fn Flat.with_round_corners(flat: Flat, by: f64, off: f64) -> Flat {
     Flat { outline: boolean_flat([part.rounded(by, off) for part in flat.outline.pieces()], .Add), plane: flat.plane }
 }
 
 /// what a disc of one radius inside the outline cannot reach
-priv struct Reach { radius: f64, middle: Vec<Vec<V2>>, rest: Outline, pieces: Vec<Outline>, corners: Vec<Vec<u64>> }  // corners: on each piece
+priv struct Reach { radius: f64, middle: Outline, pieces: Vec<Outline>, corners: Vec<Vec<u64>> }  // corners: on each piece
 
 /// every outward corner gets the largest circle, up to size, that cuts off this corner only and not more of it than size.
 /// so an arm that is too narrow for it gets round ends and stays as long as it was
-pub fn Outline.rounded(outline: Outline, size: f64, off: f64) -> Outline needs { Kernel } {
-    let corners = outward_corners(outline.rings())
-    if corners.len() == 0 { return outline }
+pub fn Outline.rounded(outline: Outline, size: f64, off: f64) -> Outline {
+    let corners = outward_corners(outline.rings)
+    if corners.len() == 0 { return outline.clone() }
     let tried: Vec<Reach> = []
-    let gone: Vec<Outline> = [outline]
+    let gone: Vec<Outline> = [outline.clone()]
     for i in 0..corners.len() {
         let (low, high): (f64, f64) = (0.0, size)
         if fits(mut tried, outline, corners, i, size, size, off) { low = size }
@@ -25,24 +25,24 @@ pub fn Outline.rounded(outline: Outline, size: f64, off: f64) -> Outline needs {
         if low == 0.0 { continue }
         let reach = tried[tried.find_index({ one => one.radius == low }) ?? 0]
         let piece = reach.pieces[reach.corners.find_index({ all => all.len() == 1 && all[0] == i }) ?? 0]
-        gone.push(boolean_flat([reach.rest, piece.grown(off, .Sharp)], .Common))
+        let rest = boolean_flat([outline.clone(), reach.middle.grown(low, .Round { sides: sides(size, off) })], .Cut)
+        gone.push(boolean_flat([rest, piece.grown(off, .Sharp)], .Common))
     }
-    if gone.len() == 1 { outline } else { boolean_flat(gone, .Cut) }
+    if gone.len() == 1 { outline.clone() } else { boolean_flat(gone, .Cut) }
 }
 
 /// whether a circle of this radius can round this corner
-priv fn fits(mut tried: Vec<Reach>, outline: Outline, corners: Vec<V2>, i: u64, radius: f64, size: f64, off: f64) -> bool needs { Kernel } {
+priv fn fits(mut tried: Vec<Reach>, outline: Outline, corners: Vec<V2>, i: u64, radius: f64, size: f64, off: f64) -> bool {
     let at = tried.find_index({ one => one.radius == radius }) ?? tried.len()
     if at == tried.len() {
         let round = Corners.Round { sides: sides(size, off) }
         let middle = outline.grown(-radius, round)
-        let pieces = boolean_flat([outline, middle.grown(radius + SAME, round)], .Cut).pieces()
-        let on = [touched(corners, piece.rings()) for piece in pieces]
-        let rest = boolean_flat([outline, middle.grown(radius, round)], .Cut)
-        tried.push(Reach { radius, middle: middle.rings(), rest, pieces, corners: on })
+        let pieces = boolean_flat([outline.clone(), middle.grown(radius + SAME, round)], .Cut).pieces()
+        let on = [touched(corners, piece.rings) for piece in pieces]
+        tried.push(Reach { radius, middle, pieces, corners: on })
     }
     let reach = tried[at]
-    reach.corners.find_index({ all => all.len() == 1 && all[0] == i }).is_some() && distance(corners[i], reach.middle) - radius <= size + SAME
+    reach.corners.find_index({ all => all.len() == 1 && all[0] == i }).is_some() && distance(corners[i], reach.middle.rings) - radius <= size + SAME
 }
 priv fn touched(corners: Vec<V2>, rings: Vec<Vec<V2>>) -> Vec<u64> { [i for i in 0..corners.len() if distance(corners[i], rings) < SAME] }
 

@@ -15,7 +15,7 @@ pub fn crossings(corners: Vec<V3>, triangles: Vec<Triangle>) -> Vec<V3> {
         faces.push(Face { names: t, corners: [a, b, c], normal: across.times(1.0 / across.length().max(SAME * SAME)) })
         boxes.push(Box { low: a.low(b).low(c), high: a.high(b).high(c) })
     }
-    // manifold has sorted the triangles, so those that follow each other are close together: a box around each block of them.
+    // a cutter is made edge by edge, so triangles that follow each other are close together: a box around each block of them.
     // in any other order all would be found too, only slower
     let blocks: Vec<(Box, u64)> = []
     for i in 0..(faces.len() + BLOCK - 1) / BLOCK {

@@ -1,0 +1,128 @@
+// a field says for every point how far it is from the surface of a solid, less than 0 inside. it is made of bodies, and the rest is
+// only the least and the most of what they say
+namespace engine
+
+/// a convex piece of a side. out: the way out. deep: how far along that way it lies. side: 0, 1, .. over all bodies.
+/// its corners go from first to end in the rim of the field
+@derive(Copy) pub struct Piece { pub out: V3, pub deep: f64, pub box: Box, pub body: u64, pub side: u64, pub first: u64, pub end: u64 }
+/// name: over all bodies. sharp: whether the side ends at the edge from here to the next corner
+@derive(Copy) pub struct Knot { pub at: V3, pub name: u64, pub sharp: bool }
+/// first and end of its sides and corners. clean: whether none of its sides cross
+@derive(Copy) pub struct Body { pub sides: (u64, u64), pub corners: (u64, u64), pub clean: bool }
+/// reverse polish. turns: how often the sides of the body go around where one stands
+@derive(Copy, Eq) pub enum Term { Body { at: u64, turns: i64 }, Any, All, Not }
+@derive(Copy, Eq) pub enum How { Add, Cut, Common }
+/// flat: of outlines, whose sides stand on z = 0 and end nowhere
+pub struct Field {
+    pub solids: Vec<Solid> = [], pub pieces: Vec<Piece> = [], pub rim: Vec<Knot> = [], pub bodies: Vec<Body> = []
+    pub steps: Vec<Term> = [], pub flat: bool = false
+}
+
+pub fn Field.add(mut f: Field, move solid: Solid) {
+    let (body, sides, corners) = f.next()
+    let i: u64 = 0
+    while i < solid.rings.len() {
+        let ring = solid.rings[i]
+        let end = i + 1
+        while end < solid.rings.len() && solid.rings[end].side == ring.side { end += 1 }
+        let (out, side) = (solid.ways[ring.side], sides + ring.side)
+        if end - i == 1 && solid.is_convex(ring) {
+            let first = f.rim.len()
+            for k in ring.first..ring.end { f.rim.push(Knot { at: solid.corners[solid.names[k]], name: corners + solid.names[k], sharp: true }) }
+            f.add_piece(out, body, side, first)
+        } else {
+            let borders: Set<(u64, u64)> = Set.new()
+            for one in solid.rings[i..end] {
+                for k in one.first..one.end { borders.insert((solid.names[k], solid.names[if k + 1 == one.end { one.first } else { k + 1 }])) }
+            }
+            let all: Vec<Triangle> = []
+            solid.triangles_of(i, end, mut all)
+            for t in all {
+                let first = f.rim.len()
+                for (a, b) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+                    f.rim.push(Knot { at: solid.corners[a], name: corners + a, sharp: borders.contains((a, b)) })
+                }
+                f.add_piece(out, body, side, first)
+            }
+        }
+        i = end
+    }
+    f.add_body(Body { sides: (sides, sides + solid.ways.len()), corners: (corners, corners + solid.corners.len()), clean: true })
+    f.solids.push(move solid)
+}
+/// what the last body does with all before it
+pub fn Field.join(mut f: Field, how: How) {
+    if f.bodies.len() < 2 { return }
+    if how == .Cut { f.steps.push(.Not) }
+    f.steps.push(if how == .Add { Term.Any } else { Term.All })
+}
+/// the numbers of the next body, side and corner
+pub fn Field.next(f: Field) -> (u64, u64, u64) {
+    if f.bodies.len() == 0 { return (0, 0, 0) }
+    let last = f.bodies[f.bodies.len() - 1]
+    (f.bodies.len(), last.sides.1, last.corners.1)
+}
+pub fn Field.add_body(mut f: Field, body: Body) {
+    f.steps.push(.Body { at: f.bodies.len(), turns: 0 })
+    f.bodies.push(body)
+}
+pub fn Field.add_piece(mut f: Field, out: V3, body: u64, side: u64, first: u64) {
+    let box = empty_box()
+    for i in first..f.rim.len() { box = box.with(f.rim[i].at) }
+    f.pieces.push(Piece { out, deep: out.dot(f.rim[first].at), box, body, side, first, end: f.rim.len() })
+}
+@inline pub fn V3.on(a: V3, axis: u64) -> f64 { match axis { 0 => a.x, 1 => a.y, _ => a.z } }
+@inline pub fn V3.with(a: V3, axis: u64, x: f64) -> V3 { match axis { 0 => v3(x, a.y, a.z), 1 => v3(a.x, x, a.z), _ => v3(a.x, a.y, x) } }
+@inline pub fn V3.size(a: V3) -> V3 { v3(a.x.abs(), a.y.abs(), a.z.abs()) }
+pub fn Box.middle(b: Box) -> V3 { b.low.plus(b.high).times(0.5) }
+@inline pub fn Box.has(b: Box, p: V3) -> bool { p.x >= b.low.x && p.y >= b.low.y && p.z >= b.low.z && p.x <= b.high.x && p.y <= b.high.y && p.z <= b.high.z }
+
+/// where the line through p along an axis goes through a piece, and 1 if that is in along the axis, -1 if it is out, 0 if it misses.
+/// two pieces that share an edge agree on which of them is hit there: each counts it with the very same numbers
+@inline pub fn Field.pass(f: Field, piece: Piece, p: V3, axis: u64) -> (f64, i64) {
+    let (x, y) = (if axis == 2 { 0u64 } else { axis + 1 }, if axis == 0 { 2u64 } else { axis - 1 })
+    let (u, v, way) = (p.on(x), p.on(y), piece.out.on(axis))
+    if u < piece.box.low.on(x) || u > piece.box.high.on(x) || v < piece.box.low.on(y) || v > piece.box.high.on(y) || way == 0.0 { return (0.0, 0) }
+    let last = f.rim[piece.end - 1].at
+    let (a, b) = (last.on(x) - u, last.on(y) - v)
+    for i in piece.first..piece.end {
+        let at = f.rim[i].at
+        let (c, d) = (at.on(x) - u, at.on(y) - v)
+        if (a * d - b * c > 0.0) != (way > 0.0) { return (0.0, 0) }
+        a = c
+        b = d
+    }
+    ((piece.deep - piece.out.on(x) * u - piece.out.on(y) * v) / way, if way < 0.0 { 1 } else { -1 })
+}
+/// how much more often its body goes around a place that is further along the axis, at `to`
+@inline pub fn Field.turns(f: Field, piece: Piece, p: V3, axis: u64, to: f64) -> i64 {
+    let (at, by) = f.pass(piece, p, axis)
+    let from = p.on(axis)
+    if by == 0 || (at > from) == (at > to) { 0 } else if to > from { by } else { -by }
+}
+/// whether a place is in the only body
+pub fn Field.has(f: Field, p: V3) -> bool {
+    let turns: i64 = 0
+    for piece in f.pieces { turns -= f.turns(piece, p, 0, std.f64.INFINITY) }
+    turns > 0
+}
+
+/// whether some of a piece is in a box: no plane that is square to the box, to the piece or to an edge of both keeps them apart
+@inline pub fn Field.touches(f: Field, piece: Piece, box: Box, middle: V3, half: V3) -> bool {
+    if !piece.box.meets(box) || (piece.out.dot(middle) - piece.deep).abs() > piece.out.size().dot(half) { return false }
+    if box.holds(piece.box) { return true }
+    let a = f.rim[piece.end - 1].at.minus(middle)
+    for i in piece.first..piece.end {
+        let b = f.rim[i].at.minus(middle)
+        let edge = b.minus(a)
+        let (off, size) = (a.cross(edge), edge.size())
+        if beyond(off.x, piece.out.x, size.y * half.z + size.z * half.y) || beyond(off.y, piece.out.y, size.z * half.x + size.x * half.z)
+            || beyond(off.z, piece.out.z, size.x * half.y + size.y * half.x) { return false }
+        a = b
+    }
+    true
+}
+@inline priv fn beyond(off: f64, way: f64, reach: f64) -> bool { if way > SHARE { off < -reach } else { way < -SHARE && off > reach } }
+
+pub const NONE: u64 = std.u64.MAX
+pub const HAIR: f64 = 1e-11  // closer together is on each other, as far as numbers can tell

@@ -3,7 +3,7 @@ namespace engine
 
 /// where the outline's x, its y and the way out of the plane go, always at right angles and of length 1
 @derive(Copy) pub struct Plane { pub rows: Matrix, pub origin: V3 }
-@derive(Copy) pub struct Flat { pub outline: Outline, pub plane: Plane }
+pub struct Flat { pub outline: Outline, pub plane: Plane }
 
 pub fn ground() -> Plane { Plane { rows: identity(), origin: V3 {} } }
 pub fn Plane.in_space(p: Plane, at: V2) -> V3 { p.rows.x.times(at.x).plus(p.rows.y.times(at.y)).plus(p.origin) }
@@ -25,20 +25,20 @@ pub fn Plane.turned(p: Plane, by: Matrix) -> (Plane, V2, V2) {
     (turned, turned.seen(x), turned.seen(y))
 }
 
-pub fn Flat.placed(f: Flat, by: Placing) -> Flat needs { Kernel } {
-    if by.turn == identity() { return Flat { outline: f.outline, plane: f.plane.moved(by.move_by) } }
+pub fn Flat.placed(f: Flat, by: Placing) -> Flat {
+    if by.turn == identity() { return Flat { outline: f.outline.clone(), plane: f.plane.moved(by.move_by) } }
     let (plane, x, y) = f.plane.turned(by.turn)
     let stays = x.minus(v2(1.0, 0.0)).length() < SHARE && y.minus(v2(0.0, 1.0)).length() < SHARE
-    let outline = if stays { f.outline } else { f.outline.placed(x, y, V2 {}) }
+    let outline = if stays { f.outline.clone() } else { f.outline.placed(x, y, V2 {}) }
     Flat { outline, plane: plane.moved(by.move_by) }
 }
 /// the outline of another flat of the same plane, as seen from this plane
-pub fn Plane.view(p: Plane, other: Flat) -> Outline needs { Kernel } {
+pub fn Plane.view(p: Plane, other: Flat) -> Outline {
     other.outline.placed(p.seen(other.plane.rows.x), p.seen(other.plane.rows.y), p.seen(other.plane.origin.minus(p.origin)))
 }
 
 /// one flat for each plane
-pub fn merged(flats: [Flat]) -> Vec<Flat> needs { Kernel } {
+pub fn merged(flats: [Flat]) -> Vec<Flat> {
     let planes: Vec<Plane> = []
     let outlines: Vec<Vec<Outline>> = []
     for flat in flats {
@@ -46,10 +46,43 @@ pub fn merged(flats: [Flat]) -> Vec<Flat> needs { Kernel } {
             outlines[i].push(planes[i].view(flat))
         } else {
             planes.push(flat.plane)
-            outlines.push([flat.outline])
+            outlines.push([flat.outline.clone()])
         }
     }
-    [Flat { outline: if outlines[i].len() == 1 { outlines[i][0] } else { boolean_flat(outlines[i], .Add) }, plane: planes[i] }
+    [Flat { outline: if outlines[i].len() == 1 { outlines[i][0].clone() } else { boolean_flat(outlines[i], .Add) }, plane: planes[i] }
         for i in 0..planes.len()]
 }
-pub fn flat_shape(outline: Outline) -> Shape { Shape { flats: [Flat { outline, plane: ground() }] } }
+pub fn flat_shape(move outline: Outline) -> Shape { Shape { flats: [Flat { outline, plane: ground() }] } }
+
+/// the solid a flat leaves behind when it moves along `way`, which leads out of its plane
+pub fn Flat.pushed(f: Flat, way: V3) -> Solid {
+    let out = f.plane.rows.z
+    let up = way.dot(out) > 0.0
+    let s = Solid {}
+    let (bottom, top) = (s.add_side(out.times(if up { -1.0 } else { 1.0 })), s.add_side(out.times(if up { 1.0 } else { -1.0 })))
+    let rings = [if up { ring.clone() } else { backwards(ring) } for ring in f.outline.rings]
+    let count: u64 = 0
+    for ring in rings {
+        for p in ring { s.corners.push(f.plane.in_space(p)) }
+        s.add_ring(bottom, backwards([count + i for i in 0..ring.len()]))
+        count += ring.len()
+    }
+    for i in 0..count { s.corners.push(s.corners[i].plus(way)) }
+    let first = count
+    for ring in rings { s.add_ring(top, [first + i for i in 0..ring.len()]); first += ring.len() }
+    first = 0
+    for ring in rings {
+        for i in 0..ring.len() {
+            let (a, b) = (first + i, first + (i + 1) % ring.len())
+            let side = s.add_side(s.corners[b].minus(s.corners[a]).cross(way).unit())
+            s.add_ring(side, [a, b, b + count, a + count])
+        }
+        first += ring.len()
+    }
+    s
+}
+pub fn backwards<T: std.Clone>(ring: Vec<T>) -> Vec<T> {
+    let out = ring.clone()
+    out.reverse()
+    out
+}

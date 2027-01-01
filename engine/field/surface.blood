@@ -1,0 +1,485 @@
+// the surface of a field as a new solid. its edges are looked for where they go through the walls between cells, and in each cell they go
+// straight on, or to its one corner. all that only one body has a part in stays as it was
+namespace engine
+
+/// where an edge of the new solid goes through a wall between two cells. left and right: the sides there, for one who goes up.
+/// in a flat field: where an outline goes through, and all of it is left. a side is 2 * what it was, and 1 more where it is turned over
+@derive(Copy) priv struct Passage { at: V3, left: u64, right: u64, up: bool, below: u64, above: u64 }
+/// where a piece goes through a wall, seen from above, with its body on the left. way: exactly, however short it is. which edges of the
+/// piece it comes from and goes to
+@derive(Copy) priv struct Trace { piece: u64, way: V2, from: V2, to: V2, starts: u64, ends: u64 }
+/// a way out of a point on a wall. by: 1 if it goes into the body there counterclockwise, -1 if it comes out
+@derive(Copy) priv struct Ray { angle: f64, by: i64, piece: u64 }
+/// where an edge of a piece comes to a cell with only one body, or leaves it. along: how far on the edge, from 0 to 1
+@derive(Copy) priv struct Turn { edge: u64, along: f64, node: u64, enters: bool, over: bool }
+
+pub struct Surface {
+    pub c: Cells, nodes: Vec<Passage> = [], turned: Vec<Turn> = [], same: Vec<(u64, u64)> = []
+    traces: Vec<Trace> = [], done: Vec<(V2, u64, u64)> = [], met: Vec<u64> = [], rays: Vec<Ray> = [], turns: Vec<i64>, stack: Vec<bool> = []
+    corners: Vec<V3> = [], number: Vec<u64>, rims: Vec<Rim> = []  // the new corners. number: of the corners that stay, where they are in it
+}
+
+pub fn boolean(solids: [Solid], how: How) -> Solid {
+    let f = Field {}
+    for one in solids { f.add(one.clone()); f.join(how) }
+    f.solid()
+}
+/// where its sides, which may cross, go around more often counterclockwise than clockwise
+pub fn Solid.resolved(s: Solid) -> Solid {
+    let f = Field {}
+    f.add(s.clone())
+    f.bodies[0].clean = false
+    f.solid()
+}
+pub fn Field.solid(move field: Field) -> Solid {
+    if field.pieces.len() == 0 { return Solid {} }
+    let (best, least) = (Solid {}, std.f64.INFINITY)
+    for again in 0..3u64 {
+        let s = surface_of(move field, again)
+        let (out, gap) = s.join()
+        if gap < least { best = move out; least = gap }
+        if least < 0.001 { break }  // mm: nobody sees it
+        field = std.mem.replace(mut s.c.field, Field {})
+    }
+    best
+}
+pub fn surface_of(move field: Field, again: u64) -> Surface {
+    let (count, corners) = (field.bodies.len(), field.next().2)
+    let s = Surface { c: cells_of(move field, again.to_f64()), turns: Vec.filled<i64>(count, 0), number: Vec.filled<u64>(corners, NONE) }
+    s.inside(0, s.c.box.low, s.c.box.high)
+    s
+}
+
+/// all walls between the cells of a node
+priv fn Surface.inside(mut s: Surface, node: u64, low: V3, high: V3) {
+    let Split { axis, at, next } = s.c.nodes[node]
+    if axis == 3 { return }
+    s.inside(next, low, high.with(axis, at))
+    s.inside(next + 1, low.with(axis, at), high)
+    s.between(next, next + 1, axis, at, low, high)
+}
+/// the walls between two nodes, from low to high
+priv fn Surface.between(mut s: Surface, below: u64, above: u64, axis: u64, at: f64, low: V3, high: V3) {
+    let (one, two) = (s.c.nodes[below], s.c.nodes[above])
+    if one.axis == 3 && one.next == NONE || two.axis == 3 && two.next == NONE { return }
+    if one.axis == 3 && two.axis == 3 { s.wall(one.next, two.next, axis, at, low, high); return }
+    let first = one.axis != 3
+    let cut = if first { one } else { two }
+    for k in 0..2u64 {
+        let next = if first { (cut.next + k, above) } else { (below, cut.next + k) }
+        if cut.axis == axis { if (k == 1) == first { s.between(next.0, next.1, axis, at, low, high) } }
+        else if k == 0 { if cut.at > low.on(cut.axis) { s.between(next.0, next.1, axis, at, low, high.with(cut.axis, cut.at.min(high.on(cut.axis)))) } }
+        else if cut.at < high.on(cut.axis) { s.between(next.0, next.1, axis, at, low.with(cut.axis, cut.at.max(low.on(cut.axis))), high) }
+    }
+}
+
+/// the wall between two cells
+priv fn Surface.wall(mut s: Surface, below: u64, above: u64, axis: u64, at: f64, low: V3, high: V3) {
+    let (one, two) = (s.c.cells[below], s.c.cells[above])
+    if one.plain && two.plain { return }
+    let cell = if one.plain || !two.plain && one.pieces.1 - one.pieces.0 < two.pieces.1 - two.pieces.0 { one } else { two }
+    if s.c.field.flat { s.line(cell, below, above, axis, at, low.on(1 - axis), high.on(1 - axis)); return }
+    let (x, y) = ((axis + 1) % 3, (axis + 2) % 3)
+    s.traces.clear()
+    for i in cell.pieces.0..cell.pieces.1 { if s.c.field.trace(s.c.pieces[i], axis, at) is .Some(trace) { s.traces.push(trace) } }
+    let (from, to) = (v2(low.on(x), low.on(y)), v2(high.on(x), high.on(y)))
+    let here = Passage { at: V3 {}.with(axis, at), left: 0, right: 0, up: true, below, above }
+    if cell.plain {
+        for one in s.traces {
+            if !s.c.field.rim[one.ends].sharp || !one.to.is_in(from, to) { continue }
+            let .Some(k) = s.traces.find_index({ two => two.from == one.to && s.c.field.shares(one, two) }) else { continue }
+            let (two, at) = (s.traces[k], here.at.with(x, one.to.x).with(y, one.to.y))
+            s.add_node(Passage { at, left: s.side(one.piece, false), right: s.side(two.piece, false), ..here }, cell)
+            s.turn(one.piece, one.ends, axis)
+            s.turn(two.piece, two.starts, axis)
+        }
+        return
+    }
+    // the turns at the known place of the cell, once it is on the wall
+    let known = v2(cell.known.on(x), cell.known.on(y))
+    s.begin(cell)
+    for i in cell.pieces.0..cell.pieces.1 {
+        let piece = s.c.field.pieces[s.c.pieces[i]]
+        s.turns[piece.body] += s.c.field.turns(piece, cell.known, axis, at)
+    }
+    let start = s.turns.clone()
+    s.done.clear()
+    s.met.clear()
+    for i in 0..s.traces.len() {
+        let one = s.traces[i]
+        if one.to.is_in(from, to) { s.point(one.to, one, one, known, start, here, axis, cell) }
+        for k in 0..i {
+            let two = s.traces[k]
+            if s.c.field.can_cross(one.piece, two.piece) && one.crossed(two) is .Some(p) && p.is_in(from, to) {
+                s.point(p, one, two, known, start, here, axis, cell)
+            }
+        }
+    }
+}
+@inline priv fn V2.is_in(p: V2, low: V2, high: V2) -> bool { p.x >= low.x && p.x < high.x && p.y >= low.y && p.y < high.y }
+/// pieces that share an edge find the very same place on it
+priv fn Field.trace(f: Field, piece: u64, axis: u64, at: f64) -> Option<Trace> {
+    let Piece { box, first, end, out: square, .. } = f.pieces[piece]
+    if box.low.on(axis) > at || box.high.on(axis) <= at { return .None }
+    let out = Trace { piece, way: v2(-square.on((axis + 2) % 3), square.on((axis + 1) % 3)).unit(), from: V2 {}, to: V2 {}, starts: NONE, ends: NONE }
+    for k in first..end {
+        let (a, b) = (f.rim[k].at, f.rim[if k + 1 == end { first } else { k + 1 }].at)
+        let up = a.on(axis) <= at
+        if up == (b.on(axis) <= at) { continue }
+        let (low, high) = if up { (a, b) } else { (b, a) }
+        let p = low.plus(high.minus(low).times((at - low.on(axis)) / (high.on(axis) - low.on(axis))))
+        let place = v2(p.on((axis + 1) % 3), p.on((axis + 2) % 3))
+        if up { out.to = place; out.ends = k } else { out.from = place; out.starts = k }
+    }
+    if out.starts == NONE || out.ends == NONE { .None } else { .Some(out) }
+}
+/// whether one ends at the very edge where the other starts. in a side without width more than these can be at one place
+priv fn Field.shares(f: Field, one: Trace, two: Trace) -> bool {
+    f.rim[one.ends].name == f.rim[f.pieces[two.piece].next(two.starts)].name && f.rim[two.starts].name == f.rim[f.pieces[one.piece].next(one.ends)].name
+}
+/// how far c lies left of the way from a to b, times how long that is
+@inline priv fn left_of(a: V2, b: V2, c: V2) -> f64 { b.minus(a).cross(c.minus(a)) }
+priv fn Trace.crossed(a: Trace, b: Trace) -> Option<V2> {
+    let (one, two) = (left_of(a.from, a.to, b.from), left_of(a.from, a.to, b.to))
+    if one > 0.0 == (two > 0.0) || left_of(b.from, b.to, a.from) > 0.0 == (left_of(b.from, b.to, a.to) > 0.0) {
+        .None
+    } else {
+        .Some(b.from.plus(b.to.minus(b.from).times(one / (one - two))))
+    }
+}
+/// how a trace goes by a point: 0 not at all, else 1 if it comes from there, 2 if it goes there, and 3 for both
+priv fn Trace.goes_by(t: Trace, p: V2) -> u64 {
+    let (way, there) = (t.to.minus(t.from), p.minus(t.from))
+    let (long, along) = (way.length().max(TINY), way.dot(there))
+    if along < -NEAR * long || along > (long + NEAR) * long || way.cross(there).abs() > HAIR * long { return 0 }
+    (if along < (long - NEAR) * long { 1 } else { 0 }) + (if along > NEAR * long { 2 } else { 0 })
+}
+/// whether two traces meet at a point, or lie on each other there. where they go nearly the same way a place close to both can be far
+/// from where they do
+priv fn Trace.meets(t: Trace, other: Trace, p: V2) -> bool {
+    let (a, b) = (t.way, other.way)
+    let turn = a.cross(b).abs()
+    a.cross(p.minus(t.from)).abs() <= HAIR * (if turn < STRAIGHT { 1.0 } else { turn.max(0.1) })
+}
+/// all edges of the new solid that go through a point on a wall, where these two traces meet or one ends. start: the turns at the known
+/// place
+priv fn Surface.point(mut s: Surface, p: V2, one: Trace, two: Trace, known: V2, start: [i64], given: Passage, axis: u64, cell: Cell) {
+    for (q, first, end) in s.done {
+        if (q.x - p.x).abs() >= NEAR || (q.y - p.y).abs() >= NEAR { continue }
+        let both: u64 = 0
+        for i in first..end { if s.met[i] == one.piece || s.met[i] == two.piece { both += 1 } }
+        if both == 2 || both == 1 && one.piece == two.piece { return }
+    }
+    let first_met = s.met.len()
+    let here = Passage { at: given.at.with((axis + 1) % 3, p.x).with((axis + 2) % 3, p.y), ..given }
+    for i in 0..start.len() { s.turns[i] = start[i] }
+    s.rays.clear()
+    // from the known place straight to the point, over all that doesn't go through the point itself, then once around it
+    let back = known.minus(p)
+    for t in s.traces {
+        let own = t.piece == one.piece || t.piece == two.piece
+        let (goes, body) = (if own || t.meets(one, p) && t.meets(two, p) { t.goes_by(p) } else { 0 }, s.c.field.pieces[t.piece].body)
+        if goes == 0 {
+            let (one, two) = (left_of(t.from, t.to, known) > 0.0, left_of(t.from, t.to, p) > 0.0)
+            if one != two && left_of(known, p, t.from) > 0.0 != (left_of(known, p, t.to) > 0.0) { s.turns[body] += if two { 1 } else { -1 } }
+            continue
+        }
+        s.met.push(t.piece)
+        if goes != 2 { s.rays.push(Ray { angle: turn_from(back, t.way), by: 1, piece: t.piece }) }
+        if goes != 1 { s.rays.push(Ray { angle: turn_from(back, t.way.times(-1.0)), by: -1, piece: t.piece }) }
+    }
+    s.done.push((p, first_met, s.met.len()))
+    s.rays.sort_unstable_by() { a, b => a.angle.cmp(b.angle) }
+    let (now, first, last, i): (bool, u64, u64, u64) = (s.is_in(cell), NONE, NONE, 0)
+    while i < s.rays.len() {
+        let (begin, was) = (i, now)
+        while i < s.rays.len() && s.rays[i].angle - s.rays[begin].angle < STRAIGHT {
+            s.turns[s.c.field.pieces[s.rays[i].piece].body] += s.rays[i].by
+            i += 1
+        }
+        now = s.is_in(cell)
+        if now == was { continue }
+        // sides that lie on each other become one
+        let side = s.side(s.rays[begin].piece, (s.rays[begin].by > 0) != now)
+        for k in begin + 1..i { let other = s.side(s.rays[k].piece, (s.rays[k].by > 0) != now); if other != side { s.same.push((side, other)) } }
+        // the new solid lies between a side where one comes into it and the next one
+        if now {
+            last = side
+        } else if last == NONE {
+            first = side
+        } else {
+            s.add_node(Passage { left: side, right: last, ..here }, cell)
+            last = NONE
+        }
+    }
+    if last != NONE && first != NONE { s.add_node(Passage { left: first, right: last, ..here }, cell) }
+}
+priv const STRAIGHT: f64 = 1e-11  // the angle between sides that go the same way
+priv const NEAR: f64 = 1e-9  // so far apart along a side two that nearly go the same way can seem to meet it
+/// counterclockwise from one way to the other
+priv fn turn_from(a: V2, b: V2) -> f64 { let turn = std.f64.atan2(a.cross(b), a.dot(b)); if turn < 0.0 { turn + std.f64.TAU } else { turn } }
+priv fn Surface.side(s: Surface, piece: u64, over: bool) -> u64 { 2 * s.c.field.pieces[piece].side + (if over { 1 } else { 0 }) }
+
+/// the way between two cells of a flat field: where outlines go through it
+priv fn Surface.line(mut s: Surface, cell: Cell, below: u64, above: u64, axis: u64, at: f64, low: f64, high: f64) {
+    let start = cell.known.with(axis, at).with(1 - axis, low)
+    s.begin(cell)
+    s.rays.clear()
+    for i in cell.pieces.0..cell.pieces.1 {
+        let piece = s.c.field.pieces[s.c.pieces[i]]
+        s.turns[piece.body] += s.c.field.turns(piece, cell.known, axis, at) + s.c.field.turns(piece, cell.known.with(axis, at), 1 - axis, low)
+        let (there, by) = s.c.field.pass(piece, start, 1 - axis)
+        if by != 0 && there > low && there <= high { s.rays.push(Ray { angle: there, by, piece: s.c.pieces[i] }) }
+    }
+    s.rays.sort_unstable_by() { a, b => a.angle.cmp(b.angle) }
+    let (now, i) = (s.is_in(cell), 0u64)
+    while i < s.rays.len() {
+        let (begin, was) = (i, now)
+        while i < s.rays.len() && s.rays[i].angle - s.rays[begin].angle < HAIR {
+            s.turns[s.c.field.pieces[s.rays[i].piece].body] += s.rays[i].by
+            i += 1
+        }
+        now = s.is_in(cell)
+        if now == was { continue }
+        let one = s.rays[begin]
+        let side = s.side(one.piece, (one.by > 0) != now)
+        for k in begin + 1..i { let other = s.side(s.rays[k].piece, (s.rays[k].by > 0) != now); if other != side { s.same.push((side, other)) } }
+        s.add_node(Passage { at: start.with(1 - axis, one.angle).with(2, 0.0), left: side, right: NONE, up: now != (axis == 1), below, above }, cell)
+        if cell.plain { s.turn(one.piece, s.c.field.pieces[one.piece].first, axis) }
+    }
+}
+
+priv fn Surface.begin(mut s: Surface, cell: Cell) { for i in cell.steps.0..cell.steps.1 { if s.c.steps[i] is .Body { at, turns } { s.turns[at] = turns } } }
+priv fn Surface.is_in(mut s: Surface, cell: Cell) -> bool {
+    s.stack.clear()
+    for i in cell.steps.0..cell.steps.1 {
+        match s.c.steps[i] {
+            .Body { at, .. } => s.stack.push(s.turns[at] > 0),
+            .Not => { let last = s.stack.len() - 1; s.stack[last] = !s.stack[last] }
+            .Any => { let b = s.stack.try_pop() ?? false; let last = s.stack.len() - 1; s.stack[last] = s.stack[last] || b }
+            .All => { let b = s.stack.try_pop() ?? false; let last = s.stack.len() - 1; s.stack[last] = s.stack[last] && b }
+        }
+    }
+    s.stack[0]
+}
+/// in a cell with one body that is turned over all goes the other way
+priv fn Surface.add_node(mut s: Surface, given: Passage, cell: Cell) {
+    let node = given
+    if cell.plain && !s.c.field.flat && cell.steps.1 - cell.steps.0 == 2 { node.left = given.right + 1; node.right = given.left + 1 }
+    s.nodes.push(node)
+    s.corners.push(node.at)
+}
+/// the last node is on this edge of a piece
+priv fn Surface.turn(mut s: Surface, piece: u64, edge: u64, axis: u64) {
+    let (node, a, b) = (s.nodes[s.nodes.len() - 1], s.c.field.at(edge), s.c.field.at(s.c.field.pieces[piece].next(edge)))
+    let up = b.on(axis) > a.on(axis)
+    let plain = if s.c.cells[node.above].plain { node.above } else { node.below }
+    let along = (node.at.on(axis) - a.on(axis)) / (b.on(axis) - a.on(axis))
+    s.turned.push(Turn { edge, along, node: s.nodes.len() - 1, enters: up == (plain == node.above), over: s.c.turns_over(plain) })
+}
+pub fn Piece.next(p: Piece, k: u64) -> u64 { if k + 1 == p.end { p.first } else { k + 1 } }
+
+/// the new solid, and the widest gap that had to be closed: none, unless something is so thin that numbers can't tell what it is
+priv fn Surface.join(mut s: Surface) -> (Solid, f64) {
+    let ways: Vec<V3> = Vec.with_capacity(2 * s.c.fates.len())
+    for solid in s.c.field.solids { for way in solid.ways { ways.push(way); ways.push(way.times(-1.0)) } }
+    let (name, gap) = s.linked(ways)
+    for rim in mut s.rims { rim.side = name[rim.side] }
+    let out = Solid { corners: s.corners.clone() }
+    if !out.add_borders(s.rims, ways, s.nodes.len(), false) {
+        out = Solid { corners: s.corners.clone() }
+        gap = gap.max(s.mend(mut out))
+        let _ = out.add_borders(s.rims, ways, s.nodes.len(), false)
+    }
+    for body in 0..s.c.field.solids.len() {
+        let solid = s.c.field.solids[body]
+        let Body { sides, corners, .. } = s.c.field.bodies[body]
+        let (side, was): (u64, u64) = (0, NONE)
+        for ring in solid.rings {
+            let fate = s.c.fates[sides.0 + ring.side]
+            if fate != .Stays && fate != .Turned { continue }
+            if ring.side != was { was = ring.side; side = out.add_side(solid.ways[ring.side].times(if fate == .Stays { 1.0 } else { -1.0 })) }
+            let names: Vec<u64> = Vec.with_capacity(ring.end - ring.first)
+            for k in ring.first..ring.end {
+                names.push(s.kept(Knot { at: solid.corners[solid.names[k]], name: corners.0 + solid.names[k], sharp: true }))
+            }
+            if fate == .Turned { names.reverse() }
+            out.add_ring(side, names)
+        }
+    }
+    out.corners = s.corners.clone()
+    out.drop_unused()
+    (out, gap)
+}
+/// every piece of a border is there once more on the other side, so what is missing goes around in loops. each of these becomes a side.
+/// it gives how wide the widest is
+priv fn Surface.mend(mut s: Surface, mut out: Solid) -> f64 {
+    let ends: Vec<(u64, u64, i64)> = Vec.with_capacity(2 * s.rims.len())  // side, corner, and how much more often it leaves than it comes
+    for rim in s.rims { ends.push((rim.side, rim.from, 1)); ends.push((rim.side, rim.to, -1)) }
+    ends.sort_unstable_by() { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)) }
+    let (after, gap): (Map<u64, Vec<u64>>, f64) = (Map.new(), 0.0)
+    let i: u64 = 0
+    while i < ends.len() {
+        let (side, from, to): (u64, Vec<u64>, Vec<u64>) = (ends[i].0, [], [])
+        while i < ends.len() && ends[i].0 == side {
+            let (corner, net) = (ends[i].1, 0i64)
+            while i < ends.len() && ends[i].0 == side && ends[i].1 == corner { net += ends[i].2; i += 1 }
+            while net < 0 { from.push(corner); net += 1 }
+            while net > 0 { to.push(corner); net -= 1 }
+        }
+        while from.try_pop() is .Some(a) {
+            let (at, least): (u64, f64) = (0, std.f64.INFINITY)
+            for k in 0..to.len() { let far = s.corners[to[k]].minus(s.corners[a]).length(); if far < least { least = far; at = k } }
+            if to.len() == 0 { break }
+            let b = to.remove(at) ?? a
+            s.rims.push(Rim { side, from: a, to: b })
+            let some = after.lookup(b) ?? []
+            some.push(a)
+            after.insert(b, some)
+        }
+    }
+    let starts = [start for start in after.keys_view()]
+    for start in starts {
+        let (ring, at): (Vec<u64>, u64) = ([], start)
+        while after.lookup(at) is .Some(some) && some.len() > 0 {
+            ring.push(at)
+            let next = some[some.len() - 1]
+            after.insert(at, some[..some.len() - 1].to_vec())
+            at = next
+        }
+        if ring.len() < 3 { continue }
+        out.add_ring(0, ring)
+        let (across, long) = (out.across(out.rings[out.rings.len() - 1]), SAME)
+        for k in 0..ring.len() { long = long.max(s.corners[ring[k]].minus(s.corners[ring[(k + 1) % ring.len()]]).length()) }
+        gap = gap.max(across.length() / long)
+        out.rings[out.rings.len() - 1].side = out.add_side(across.unit())
+    }
+    gap
+}
+/// an outline in a flat field
+pub fn Surface.outline(mut s: Surface) -> Option<Outline> {
+    let _ = s.linked([])
+    for i in 0..s.c.field.pieces.len() {
+        let (fate, first) = (s.c.fate(i), s.c.field.pieces[i].first)
+        if fate != .Stays && fate != .Turned { continue }
+        let (from, to) = (s.kept(s.c.field.rim[first]), s.kept(s.c.field.rim[first + 1]))
+        s.add_old(0, from, to, fate == .Turned)
+    }
+    let out = Solid { corners: s.corners.clone() }
+    if !out.add_borders([Rim { side: 0, ..rim } for rim in s.rims], [v3(0.0, 0.0, 1.0)], s.nodes.len(), true) { return .None }
+    .Some(Outline { rings: [[v2(out.corners[out.names[k]].x, out.corners[out.names[k]].y) for k in ring.first..ring.end] for ring in out.rings] })
+}
+/// all edges. it gives the name of each side, since those that lie on each other are one, and how far edges had to leave their sides
+priv fn Surface.linked(mut s: Surface, ways: Vec<V3>) -> (Vec<u64>, f64) {
+    let name = groups(2 * s.c.fates.len(), s.same)
+    let off = s.links(name, ways)
+    s.edges()
+    (name, off)
+}
+/// the edges in the cells where bodies meet: from node to node between the same two sides, and all others to the one corner
+priv fn Surface.links(mut s: Surface, name: Vec<u64>, ways: Vec<V3>) -> f64 {
+    // cell, the lesser side and the other, node, and whether it comes into the cell there for one who has the lesser side on the left
+    let all: Vec<(u64, u64, u64, u64, bool)> = Vec.with_capacity(2 * s.nodes.len())
+    for i in 0..s.nodes.len() {
+        let Passage { left, right, up, below, above, .. } = s.nodes[i]
+        let (a, b) = (name[left], if right == NONE { NONE } else { name[right] })
+        if a == b { continue }
+        let rises = up == (a < b)
+        let (less, more) = if a < b { (a, b) } else { (b, a) }
+        if !s.c.cells[below].plain { all.push((below, less, more, i, !rises)) }
+        if !s.c.cells[above].plain { all.push((above, less, more, i, rises)) }
+    }
+    all.sort_unstable_by() { p, q => p.0.cmp(q.0).then(p.1.cmp(q.1)).then(p.2.cmp(q.2)) }
+    let (i, off) = (0u64, 0.0f64)
+    while i < all.len() {
+        let (cell, rest, pairs): (u64, Vec<u64>, Vec<(u64, u64)>) = (all[i].0, [], [])
+        while i < all.len() && all[i].0 == cell {
+            let first = i
+            while i < all.len() && all[i].0 == cell && all[i].1 == all[first].1 && all[i].2 == all[first].2 { i += 1 }
+            if i - first > 2 { s.in_line(mut all, first, i) }
+            let k = first
+            while k < i {
+                if k + 1 < i && all[k].4 != all[k + 1].4 {
+                    pairs.push(if all[k].4 { (k, k + 1) } else { (k + 1, k) })
+                    k += 2
+                } else {
+                    rest.push(k)
+                    k += 1
+                }
+            }
+        }
+        let (corner, sum) = (s.corners.len(), V3 {})
+        for k in rest { sum = sum.plus(s.nodes[all[k].3].at) }
+        let at = s.c.cells[cell].tip ?? sum.times(1.0 / rest.len().to_f64())
+        for (k, m) in pairs {
+            let (from, to) = (s.nodes[all[k].3].at, s.nodes[all[m].3].at)
+            let (way, there) = (to.minus(from).unit(), at.minus(from))
+            // one that goes through the corner too stops there, or the others would only touch it
+            if rest.len() > 0 && there.minus(way.times(there.dot(way))).length() < SAME {
+                rest.push(k)
+                rest.push(m)
+            } else {
+                s.add_rim(all[k].1, all[k].2, all[k].3, all[m].3)
+            }
+        }
+        if rest.len() > 0 { s.corners.push(at) }
+        for k in rest {
+            // where the walls of a cell don't agree on what goes through them an edge can end up here that belongs elsewhere
+            let Passage { at: from, left, right, .. } = s.nodes[all[k].3]
+            for side in [left, right] { if side != NONE && ways.len() > 0 { off = off.max(at.minus(from).dot(ways[side]).abs()) } }
+            if all[k].4 { s.add_rim(all[k].1, all[k].2, all[k].3, corner) } else { s.add_rim(all[k].1, all[k].2, corner, all[k].3) }
+        }
+    }
+    off
+}
+/// nodes on one line, in the order they have there
+priv fn Surface.in_line(s: Surface, mut all: Vec<(u64, u64, u64, u64, bool)>, first: u64, end: u64) {
+    let box = empty_box()
+    for k in first..end { box = box.with(s.nodes[all[k].3].at) }
+    let (size, axis) = (box.high.minus(box.low), 0u64)
+    for k in 1..3u64 { if size.on(k) > size.on(axis) { axis = k } }
+    let some = all[first..end].to_vec()
+    some.sort_unstable_by() { p, q => s.nodes[p.3].at.on(axis).cmp(s.nodes[q.3].at.on(axis)) }
+    for k in first..end { all[k] = some[k - first] }
+}
+priv fn Surface.add_rim(mut s: Surface, left: u64, right: u64, from: u64, to: u64) {
+    s.rims.push(Rim { side: left, from, to })
+    if right != NONE { s.rims.push(Rim { side: right, from: to, to: from }) }
+}
+priv fn Surface.kept(mut s: Surface, knot: Knot) -> u64 {
+    if s.number[knot.name] == NONE { s.number[knot.name] = s.corners.len(); s.corners.push(knot.at) }
+    s.number[knot.name]
+}
+/// the edges of sides that are cut, as far as they are where there is only one body
+priv fn Surface.edges(mut s: Surface) {
+    s.turned.sort_unstable_by() { a, b => a.edge.cmp(b.edge).then(a.along.cmp(b.along)) }
+    let at: u64 = 0
+    for i in 0..s.c.field.pieces.len() {
+        if s.c.fate(i) != .Cut { continue }
+        let Piece { first, end, side, body, .. } = s.c.field.pieces[i]
+        for k in first..end {
+            let one = s.c.field.rim[k]
+            if !one.sharp { continue }
+            let two = s.c.field.rim[s.c.field.pieces[i].next(k)]
+            let start = at
+            while at < s.turned.len() && s.turned[at].edge == k {
+                let Turn { node, enters, over, .. } = s.turned[at]
+                if !enters { let from = if at == start { s.kept(one) } else { s.turned[at - 1].node }; s.add_old(side, from, node, over) }
+                at += 1
+            }
+            if at > start {
+                if s.turned[at - 1].enters { let to = s.kept(two); s.add_old(side, s.turned[at - 1].node, to, s.turned[at - 1].over) }
+                continue
+            }
+            // all of it, or nothing
+            let cell = s.c.find(s.c.field.at(k), 0, false)
+            if cell != NONE && s.c.cells[cell].plain && s.c.steps[s.c.cells[cell].steps.0] is .Body { at: other, .. } && other == body {
+                let (from, to) = (s.kept(one), s.kept(two))
+                s.add_old(side, from, to, s.c.turns_over(cell))
+            }
+        }
+    }
+}
+priv fn Surface.add_old(mut s: Surface, side: u64, from: u64, to: u64, over: bool) {
+    s.rims.push(if over { Rim { side: 2 * side + 1, from: to, to: from } } else { Rim { side: 2 * side, from, to } })
+}
