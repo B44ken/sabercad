@@ -1,10 +1,10 @@
 // a shape without all that is close to its outside
 namespace engine
 
-pub fn shrunk(shape: Shape, by: f64, off: f64) -> Shape needs { Kernel } fails { Bad } {
+pub fn shrunk(shape: Shape, by: f64, off: f64) -> Shape fails { Bad } {
     let round = Corners.Round { sides: sides(by, off) }
     let out = if shape.solid is .Some(solid) {
-        let left = grown(solid, -by, off)
+        let left = solid.grown(-by, off)
         if left.triangle_count() == 0 { Shape {} } else { Shape { solid: .Some(left) } }
     } else {
         Shape { flats: [Flat { outline: flat.outline.grown(-by, round), plane: flat.plane } for flat in shape.flats] }

@@ -1,0 +1,68 @@
+// a solid with fewer corners
+namespace engine
+
+/// without the corners that make no difference: moved to one next to it, the surface stays as close to where it was as `near`. slivers and
+/// the tiny steps between round pieces go this way. a solid that needs all of its corners stays exactly as it is
+pub fn Solid.simplified(s: Solid, near: f64) -> Solid {
+    let Mesh { corners, triangles } = s.mesh()
+    let around: Vec<Vec<u64>> = [[] for _ in corners]  // the triangles at each corner
+    for i in 0..triangles.len() { for k in [triangles[i].a, triangles[i].b, triangles[i].c] { around[k].push(i) } }
+    let gone = Vec.filled<bool>(triangles.len(), false)
+    let changes = false
+    for _ in 0..4 {
+        let (busy, more) = (Vec.filled<bool>(corners.len(), false), false)
+        for v in 0..corners.len() {
+            if busy[v] || around[v].len() == 0 { continue }
+            let (best, least): (u64, f64) = (NONE, near)
+            for i in around[v] {
+                let w = triangles[i].after(v)
+                let far = off_when_moved(corners, triangles, around, v, w)
+                if far < least { least = far; best = w }
+            }
+            if best == NONE { continue }
+            for i in around[v].clone() {
+                let t = triangles[i]
+                for k in [t.a, t.b, t.c] { busy[k] = true }
+                if t.a == best || t.b == best || t.c == best {
+                    gone[i] = true
+                    for k in [t.a, t.b, t.c] { around[k].retain() { one => one != i } }
+                    continue
+                }
+                triangles[i] = Triangle { a: if t.a == v { best } else { t.a }, b: if t.b == v { best } else { t.b }, c: if t.c == v { best } else { t.c } }
+                around[best].push(i)
+            }
+            around[v] = []
+            more = true
+        }
+        if !more { break }
+        changes = true
+    }
+    if !changes { return s.clone() }
+    let out = Mesh { corners, triangles: [triangles[i] for i in 0..triangles.len() if !gone[i]] }.solid()
+    out.drop_unused()
+    out
+}
+priv fn Triangle.after(t: Triangle, v: u64) -> u64 { if t.a == v { t.b } else if t.b == v { t.c } else { t.a } }
+priv fn Triangle.before(t: Triangle, v: u64) -> u64 { if t.a == v { t.c } else if t.b == v { t.a } else { t.b } }
+/// how far a corner would be from the surface if it moved to another one. infinity if that would fold it or close a tunnel
+priv fn off_when_moved(corners: Vec<V3>, triangles: Vec<Triangle>, around: Vec<Vec<u64>>, v: u64, w: u64) -> f64 {
+    let (p, q, far, both): (V3, V3, f64, u64) = (corners[v], corners[w], 0.0, 0)
+    for i in around[v] {
+        let (b, c) = (triangles[i].after(v), triangles[i].before(v))
+        if b == w || c == w { both += 1; continue }
+        let (was, is_now) = (corners[b].minus(p).cross(corners[c].minus(p)), corners[b].minus(q).cross(corners[c].minus(q)))
+        let size = is_now.length()
+        if size < SAME * SAME || was.length() > SAME * SAME && was.dot(is_now) <= 0.5 * was.length() * size && was.length() > corners[c].minus(corners[b]).length() * SAME {
+            return std.f64.INFINITY
+        }
+        far = far.max((p.minus(q).dot(is_now) / size).abs())
+    }
+    if both != 2 { return std.f64.INFINITY }
+    // no other corner may be next to both
+    let shared: u64 = 0
+    for i in around[v] {
+        let one = triangles[i].after(v)
+        if one != w { for k in around[w] { if triangles[k].after(w) == one { shared += 1; break } } }
+    }
+    if shared > 2 { std.f64.INFINITY } else { far }
+}

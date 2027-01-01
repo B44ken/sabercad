@@ -1,0 +1,321 @@
+// a solid times a ball, and a solid without all that is close to its outside. as with outlines: every side moves, and what the sides
+// pass and the gaps they leave are closed bodies. all of these together go around a place more than 0 times where the new solid is
+namespace engine
+
+/// all of this happens where the ball still has radius 1
+pub fn Solid.times_ball(s: Solid, ball: Ball, off: f64) -> Solid {
+    let body = s.placed(Placing { turn: ball.matrix.inverse(), move_by: V3 {} })
+    body.grown(1.0, off / ball.matrix.stretch()).placed(Placing { turn: ball.matrix, move_by: ball.center })
+}
+/// all that is no further from it than by. with less than 0 all that is further from its outside
+pub fn Solid.grown(given: Solid, by: f64, off: f64) -> Solid {
+    if by < 0.0 && given.has_no_dents() && given.without_rim(-by) is .Some(rest) { return rest }
+    let m = moved(given.simplified(off / 4.0).apart(), by, off)
+    m.sides()
+    let alone = m.edges()
+    m.corners()
+    // alone: nothing gets into the way of anything else
+    if alone && by > 0.0 && given.pieces().len() == 1 { m.out.clone() } else { m.out.resolved().without_crumbs(off) }
+}
+
+/// a solid whose sides move. a place: one in its rings, so a corner and a side. after: the next place in the ring. back: where the edge from
+/// there starts for the side across it. name: of each place its corner in the new surface. where sides bend so little that a round edge
+/// would be no better they share one
+priv struct Moved {
+    s: Solid, up: f64, size: f64, off: f64, side: Vec<u64>, after: Vec<u64>, back: Vec<u64>, name: Vec<u64>, out: Solid
+    arcs: Map<(u64, u64), Vec<u64>>, edges: Vec<Vec<(V3, Vec<u64>)>>  // edges: at each corner, the way along it and what goes around the gap there
+}
+priv fn moved(s: Solid, by: f64, off: f64) -> Moved {
+    let (side, after, back) = (s.names.clone(), s.names.clone(), Vec.filled<u64>(s.names.len(), NONE))
+    let known: Map<(u64, u64), u64> = Map.with_capacity(s.names.len())
+    for ring in s.rings { for k in ring.first..ring.end {
+        side[k] = ring.side
+        after[k] = if k + 1 == ring.end { ring.first } else { k + 1 }
+        known.insert((s.names[k], s.names[after[k]]), k)
+    } }
+    for k in 0..back.len() { back[k] = known.lookup((s.names[after[k]], s.names[k])) ?? NONE }
+    let m = Moved {
+        s: s.clone(), up: by.signum(), size: by.abs(), off, side, after, back, name: Vec.filled<u64>(s.names.len(), NONE)
+        out: Solid { corners: s.corners.clone() }, arcs: Map.new(), edges: [[] for _ in s.corners]
+    }
+    let fans: Vec<Vec<u64>> = [[] for _ in s.corners]
+    for start in 0..s.names.len() {
+        let (corner, k) = (s.names[start], start)
+        if fans[corner].contains(start) { continue }
+        while k != NONE && !fans[corner].contains(k) { fans[corner].push(k); k = if m.back[k] == NONE { NONE } else { m.after[m.back[k]] } }
+    }
+    let sharp = Vec.filled<bool>(s.corners.len(), false)
+    for fan in fans { m.name_fan(fan, sharp) }
+    // where it bends more than there is room for the new surface folds back. what is no larger than a curve may be off shrinks to a point,
+    // and elsewhere no corner is shared
+    for _ in 0..8 {
+        let (changes, close): (bool, Vec<(u64, u64)>) = (false, [])
+        for k in 0..m.name.len() {
+            let (a, b, from, to) = (s.names[k], s.names[m.after[k]], m.name[k], m.name[m.after[k]])
+            let way = m.out.corners[to].minus(m.out.corners[from])
+            if from == to || way.dot(s.corners[b].minus(s.corners[a])) > 0.0 { continue }
+            if way.length() < off { close.push((from, to)); changes = true; continue }
+            for corner in [a, b] { if !sharp[corner] { sharp[corner] = true; changes = true; m.name_fan(fans[corner], sharp) } }
+        }
+        if close.len() > 0 { m.bring_together(close) }
+        for ring in s.rings {
+            let (sum, p) = (V3 {}, m.out.corners[m.name[ring.first]])
+            for k in ring.first + 1..ring.end - 1 { sum = sum.plus(m.out.corners[m.name[k]].minus(p).cross(m.out.corners[m.name[k + 1]].minus(p))) }
+            if sum.dot(s.ways[ring.side]) * s.across(ring).dot(s.ways[ring.side]) >= 0.0 { continue }
+            for k in ring.first..ring.end {
+                let corner = s.names[k]
+                if !sharp[corner] { sharp[corner] = true; changes = true; m.name_fan(fans[corner], sharp) }
+            }
+        }
+        if !changes { break }
+    }
+    m
+}
+priv fn Moved.bring_together(mut m: Moved, close: Vec<(u64, u64)>) {
+    let name = groups(m.out.corners.len(), close)
+    let (sum, count) = (Vec.filled<V3>(name.len(), V3 {}), Vec.filled<f64>(name.len(), 0.0))
+    for i in 0..name.len() { sum[name[i]] = sum[name[i]].plus(m.out.corners[i]); count[name[i]] += 1.0 }
+    for i in 0..name.len() { if name[i] == i && count[i] > 1.0 { m.out.corners[i] = sum[i].times(1.0 / count[i]) } }
+    for one in mut m.name { one = name[one] }
+}
+priv fn Moved.way(m: Moved, place: u64) -> V3 { m.s.ways[m.side[place]].times(m.up) }
+priv fn Moved.name_fan(mut m: Moved, fan: Vec<u64>, sharp: Vec<bool>) {
+    let corner = m.s.names[fan[0]]
+    let half = m.size / (m.size + m.off)
+    let least = 2.0 * half * half - 1.0  // the cosine of the angle between two sides that can share one
+    let bends = [k for k in 0..fan.len() if m.way(fan[k]).dot(m.way(fan[(k + 1) % fan.len()])) < least]
+    if bends.len() < 3 && !sharp[corner] {
+        let start = if bends.len() == 0 { 0 } else { bends[0] + 1 }
+        let (parts, k): (Vec<Vec<u64>>, u64) = ([[]], 0)
+        while k < fan.len() {
+            let at = (start + k) % fan.len()
+            parts[parts.len() - 1].push(fan[at])
+            if bends.contains(at) && k + 1 < fan.len() { parts.push([]) }
+            k += 1
+        }
+        let places = [m.shared(part) for part in parts]
+        if places.find_index({ one => one.is_none() }).is_none() {
+            for i in 0..parts.len() { m.add_corner(m.s.corners[corner].plus(places[i] ?? V3 {}), parts[i]) }
+            return
+        }
+    }
+    let left = fan.clone()
+    while left.len() > 0 {
+        let first = left[0]
+        m.add_corner(m.s.corners[corner].plus(m.way(first).times(m.size)), [place for place in left if m.go_together(first, place)])
+        left = [place for place in left if !m.go_together(first, place)]
+    }
+}
+priv fn Moved.go_together(m: Moved, one: u64, two: u64) -> bool { m.way(one).minus(m.way(two)).length() * m.size < m.off / 100.0 }
+priv fn Moved.add_corner(mut m: Moved, at: V3, places: Vec<u64>) {
+    for k in places { m.name[k] = m.out.corners.len() }
+    m.out.corners.push(at)
+}
+/// how far a corner moves so that it lies on all these sides once they have moved, or nearly so
+priv fn Moved.shared(m: Moved, places: Vec<u64>) -> Option<V3> {
+    let (sum, all) = (V3 {}, Matrix { x: V3 {}, y: V3 {}, z: V3 {} })
+    for k in places {
+        let n = m.way(k)
+        sum = sum.plus(n)
+        all = Matrix { x: all.x.plus(n.times(n.x)), y: all.y.plus(n.times(n.y)), z: all.z.plus(n.times(n.z)) }
+    }
+    // the shortest way there. the hair makes that one solution, and what it is off by goes in a few more steps
+    let (hair, exact, out) = (1e-6 * places.len().to_f64(), all, V3 {})
+    all.x.x += hair
+    all.y.y += hair
+    all.z.z += hair
+    let back = all.inverse()
+    for _ in 0..4 { out = out.plus(sum.times(m.size).minus(out.at(exact)).at(back)) }
+    for k in places { if (out.dot(m.way(k)) - m.size).abs() > m.off { return .None } }
+    if out.length() > m.size + m.off { .None } else { .Some(out) }
+}
+
+priv fn Moved.sides(mut m: Moved) {
+    let (i, at): (u64, Vec<u64>) = (0, Vec.filled<u64>(m.s.corners.len(), NONE))
+    while i < m.s.rings.len() {
+        let (end, first, way) = (i + 1, m.s.rings[i].first, m.s.ways[m.s.rings[i].side])
+        while end < m.s.rings.len() && m.s.rings[end].side == m.s.rings[i].side { end += 1 }
+        let deep = m.s.corners[m.s.names[first]].dot(way) + m.up * m.size
+        let flat = true
+        for k in first..m.s.rings[end - 1].end {
+            at[m.s.names[k]] = m.name[k]
+            if (m.out.corners[m.name[k]].dot(way) - deep).abs() > SHARE / 10.0 { flat = false }
+        }
+        if flat {
+            let side = m.out.add_side(way)
+            for ring in m.s.rings[i..end] { m.out.add_ring(side, [m.name[k] for k in ring.first..ring.end]) }
+        } else {
+            let all: Vec<Triangle> = []
+            m.s.triangles_of(i, end, mut all)
+            for t in all { m.face([at[t.a], at[t.b], at[t.c]], false) }
+        }
+        i = end
+    }
+}
+/// in one piece, if it is flat
+priv fn Moved.face(mut m: Moved, ring: Vec<u64>, over: bool) {
+    let names = [ring[k] for k in 0..ring.len() if ring[k] != ring[(k + 1) % ring.len()]]
+    if names.len() < 3 { return }
+    let p = [m.out.corners[name] for name in names]
+    let across = p[1].minus(p[0]).cross(p[2].minus(p[0]))
+    if names.len() == 4 {
+        let other = p[2].minus(p[0]).cross(p[3].minus(p[0]))
+        if across.dot(other) <= 0.0 || p[3].minus(p[0]).dot(across.unit()).abs() > SHARE / 10.0 {
+            m.face([names[0], names[1], names[2]], over)
+            m.face([names[0], names[2], names[3]], over)
+            return
+        }
+        across = across.plus(other)
+    }
+    if across.length() < SHARE * SHARE { return }
+    let side = m.out.add_side(across.unit().times(if over { -1.0 } else { 1.0 }))
+    m.out.add_ring(side, if over { flipped(names) } else { names })
+}
+/// a wedge with a round back where a gap opens, and what each side passes where they get into each other's way. whether they never do
+priv fn Moved.edges(mut m: Moved) -> bool {
+    let alone = true
+    for k in 0..m.name.len() {
+        let (next, t) = (m.after[k], m.back[k])
+        let (a, b) = (m.s.names[k], m.s.names[next])
+        if t == NONE || a > b { continue }
+        let along = m.s.corners[b].minus(m.s.corners[a]).unit()
+        if m.way(k).cross(m.way(t)).dot(along) * m.up < -SHARE { alone = false }
+        let (low, high) = ((m.name[k], m.name[m.after[t]]), (m.name[next], m.name[t]))
+        // whether there is a gap, at both ends
+        let moved = [{
+            let p = m.s.corners[corner]
+            m.out.corners[pair.0].minus(p).cross(m.out.corners[pair.1].minus(p)).dot(along) * m.up
+        } for (corner, pair) in [(a, low), (b, high)]]
+        let turn = if moved[0] * moved[1] < 0.0 { 0.0 } else { moved[0] + moved[1] }
+        let same = low.0 == low.1 && high.0 == high.1
+        if !same && turn > 0.0 {
+            let (here, there) = (m.arc(a, low.0, low.1), m.arc(b, high.0, high.1))
+            let (i, j): (u64, u64) = (0, 0)
+            let (n, o) = (here.len() - 1, there.len() - 1)
+            while i < n || j < o {
+                let (one, two) = ((i + 1) * o, (j + 1) * n)
+                if i < n && j < o && one == two { m.face([here[i], here[i + 1], there[j + 1], there[j]], false); i += 1; j += 1 }
+                else if j == o || i < n && one < two { m.face([here[i], here[i + 1], there[j]], false); i += 1 }
+                else { m.face([here[i], there[j + 1], there[j]], false); j += 1 }
+            }
+            m.edges[a].push((along, here))
+            m.edges[b].push((along.times(-1.0), backwards(there)))
+        } else {
+            if !same {
+                m.face([a, b, high.0, low.0], false)
+                m.face([a, low.1, high.1, b], false)  // cut from the same corner, or something thin is left between them
+            }
+            for (corner, way, pair) in [(a, along, low), (b, along.times(-1.0), high)] {
+                m.edges[corner].push((way, if pair.0 == pair.1 { [pair.0] } else { [] }))
+            }
+        }
+    }
+    alone
+}
+/// round a corner from one place to another
+priv fn Moved.arc(mut m: Moved, corner: u64, from: u64, to: u64) -> Vec<u64> {
+    if from == to { return [from] }
+    if m.arcs.lookup((from, to)) is .Some(known) { return known.clone() }
+    let middle = m.s.corners[corner]
+    let (one, two) = (m.out.corners[from].minus(middle), m.out.corners[to].minus(middle))
+    let count = m.steps(one, two)
+    let out: Vec<u64> = [from]
+    let ways = between(one.unit(), two.unit(), count)
+    for i in 1..count {
+        let share = i.to_f64() / count.to_f64()
+        out.push(m.out.corners.len())
+        m.out.corners.push(middle.plus(ways[i].times(one.length() * (1.0 - share) + two.length() * share)))
+    }
+    out.push(to)
+    m.arcs.insert((from, to), out.clone())
+    m.arcs.insert((to, from), backwards(out))
+    out
+}
+priv fn Moved.steps(m: Moved, one: V3, two: V3) -> u64 {
+    (one.cross(two).length().atan2(one.dot(two)) / one_piece(m.size, m.off) - SHARE).ceil().max(1.0).to_u64()
+}
+
+/// a piece of a ball where the gaps of all edges around a corner leave one. where others don't, the wedges get their ends, and the ball
+/// is a body of its own
+priv fn Moved.corners(mut m: Moved) {
+    let ball = sphere(1.0, sides(m.size, m.off / 2.0)).corners  // a triangle is off more in its middle than an edge is
+    for corner in 0..m.edges.len() {
+        let edges = m.edges[corner].clone()
+        let open = [edge.1.clone() for edge in edges if edge.1.len() > 1]
+        if open.len() == 0 { continue }
+        let whole = edges.find_index({ edge => edge.1.len() == 0 }).is_none()
+        if whole && open.len() < 3 { continue }
+        if !whole { for arc in open { for i in 1..arc.len() { m.face([corner, arc[i], arc[i - 1]], false) } } }
+        let middle = m.s.corners[corner]
+        let names: Vec<u64> = [corner]
+        if whole {
+            for arc in open { for name in arc { if !names.contains(name) { names.push(name) } } }
+        } else {
+            for way in m.nearest_to_corner([edge.0 for edge in edges], [edge.1.len() > 1 for edge in edges]) {
+                names.push(m.out.corners.len())
+                m.out.corners.push(middle.plus(way.times(m.size)))
+            }
+            if names.len() == 1 { continue }
+            names[0] = m.out.corners.len()
+            m.out.corners.push(middle)
+        }
+        for p in ball {
+            if edges.find_index({ edge => edge.0.dot(p) > -STEEP }).is_none() {
+                names.push(m.out.corners.len())
+                m.out.corners.push(middle.plus(p.times(m.size)))
+            }
+        }
+        let piece = hull_of([m.out.corners[name] for name in names])
+        for ring in piece.rings {
+            let here = [names[piece.names[k]] for k in ring.first..ring.end]
+            if whole && here.contains(corner) { continue }
+            let side = m.out.add_side(piece.ways[ring.side].times(m.up))
+            m.out.add_ring(side, if m.up < 0.0 { backwards(here) } else { here })
+        }
+    }
+}
+/// the ways out of a corner around all those that lead away from every edge there, so that what lies there is nearest to the corner
+priv fn Moved.nearest_to_corner(m: Moved, edges: Vec<V3>, opens: Vec<bool>) -> Vec<V3> {
+    let rays: Vec<V3> = []
+    for i in 0..edges.len() { for k in 0..i {
+        let way = edges[i].cross(edges[k])
+        if way.length() < STEEP { continue }
+        for one in [way.unit(), way.times(-1.0).unit()] {
+            if edges.find_index({ edge => edge.dot(one) > STEEP }).is_none() && rays.find_index({ other => other.minus(one).length() < STEEP }).is_none() {
+                rays.push(one)
+            }
+        }
+    } }
+    if rays.len() < 3 { return [] }
+    let out = rays.clone()
+    for i in 0..edges.len() {
+        let here = [ray for ray in rays if ray.dot(edges[i]).abs() < STEEP]
+        if here.len() < 2 { continue }
+        if !opens[i] { return [] }  // it is seen from the other side
+        let round = between(here[0], here[1], m.steps(here[0], here[1]))
+        for k in 1..round.len() - 1 { out.push(round[k]) }
+    }
+    out
+}
+priv const STEEP: f64 = 1e-7  // the sine of an angle: less is none
+
+/// without dents it is only what lies behind all sides, wherever they are. seen from a place in it each side is a point, nearer the further
+/// away the side is, and each side of the hull of these points is a corner. none if such a place isn't found
+priv fn Solid.without_rim(s: Solid, by: f64) -> Option<Solid> {
+    let deep = [s.corners[s.names[ring.first]].dot(s.ways[ring.side]) - by for ring in s.rings]
+    let (place, step) = (s.box().middle(), 0.0f64)
+    for i in 0..200 {
+        let (least, at): (f64, u64) = (std.f64.INFINITY, 0)
+        for k in 0..deep.len() { let room = deep[k] - s.ways[s.rings[k].side].dot(place); if room < least { least = room; at = k } }
+        if least > 0.01 * by {
+            let hull = hull_of([s.ways[s.rings[k].side].times(1.0 / (deep[k] - s.ways[s.rings[k].side].dot(place))) for k in 0..deep.len()])
+            return .Some(hull_of([{
+                let way = hull.ways[ring.side]
+                place.plus(way.times(1.0 / way.dot(hull.corners[hull.names[ring.first]])))
+            } for ring in hull.rings]))
+        }
+        if i == 0 { step = by - least }
+        place = place.minus(s.ways[s.rings[at].side].times(step / (1.0 + i.to_f64() / 4.0)))
+    }
+    .None
+}

@@ -1,0 +1,325 @@
+// a solid is its flat sides
+namespace engine
+
+/// a border of a side: the names of its corners from first to end, counterclockwise seen from outside, or clockwise around a hole
+@derive(Copy) pub struct Ring { pub side: u64, pub first: u64, pub end: u64 }
+/// ways: of each side, out of the solid
+pub struct Solid { pub corners: Vec<V3> = [], pub ways: Vec<V3> = [], pub rings: Vec<Ring> = [], pub names: Vec<u64> = [] }
+
+pub fn Solid.add_side(mut s: Solid, way: V3) -> u64 { s.ways.push(way); s.ways.len() - 1 }
+pub fn Solid.add_ring(mut s: Solid, side: u64, names: Vec<u64>) {
+    s.rings.push(Ring { side, first: s.names.len(), end: s.names.len() + names.len() })
+    s.names.append_copy(names)
+}
+/// twice the area of a ring, along the way it looks
+pub fn Solid.across(s: Solid, ring: Ring) -> V3 {
+    let (sum, start) = (V3 {}, s.corners[s.names[ring.first]])
+    for i in ring.first + 2..ring.end { sum = sum.plus(s.corners[s.names[i - 1]].minus(start).cross(s.corners[s.names[i]].minus(start))) }
+    sum
+}
+pub fn Solid.volume(s: Solid) -> f64 {
+    let sum: f64 = 0.0
+    for ring in s.rings { sum += s.across(ring).dot(s.corners[s.names[ring.first]]) / 6.0 }
+    sum
+}
+pub fn Solid.box(s: Solid) -> Box {
+    let out = empty_box()
+    for p in s.corners { out = out.with(p) }
+    out
+}
+pub fn Solid.placed(s: Solid, by: Placing) -> Solid {
+    let out = Solid { corners: [p.placed(by) for p in s.corners], ..s.clone() }
+    if by.turn == identity() { return out }
+    if by.turn.det() < 0.0 { for ring in out.rings { for i in 0..(ring.end - ring.first) / 2 { out.names.swap(ring.first + i, ring.end - 1 - i) } } }
+    let back = by.turn.inverse().flipped()  // so that ways stay square to what they are square to
+    for way in mut out.ways { way = way.at(back).unit() }
+    out
+}
+
+/// triangles that lie in one plane become one side. one without any width has no direction, and goes with one next to it
+pub fn Mesh.solid(m: Mesh) -> Solid {
+    let ways = [m.across(t) for t in m.triangles]
+    let thin = [way.length() < TINY for way in ways]
+    for i in 0..ways.len() { ways[i] = if thin[i] { V3 { z: 1.0 } } else { ways[i].unit() } }
+    let beside: Map<u64, u64> = Map.with_capacity(2 * m.triangles.len())
+    let pairs: Vec<(u64, u64)> = []
+    for i in 0..m.triangles.len() {
+        let t = m.triangles[i]
+        for (a, b) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+            if beside.lookup((b << 32) | a) is .Some(k) {
+                if thin[i] != thin[k] && m.corners[a].minus(m.corners[b]).length() > SAME {
+                    let (one, other) = if thin[i] { (i, k) } else { (k, i) }
+                    ways[one] = ways[other]
+                    thin[one] = false
+                }
+                if ways[i].minus(ways[k]).length() < SAME { pairs.push((i, k)) }
+            } else {
+                beside.insert((a << 32) | b, i)
+            }
+        }
+    }
+    let name = groups(m.triangles.len(), pairs)
+    let out = Solid { corners: m.corners.clone() }
+    let rims: Vec<Rim> = Vec.with_capacity(3 * m.triangles.len())
+    for i in 0..m.triangles.len() {
+        let t = m.triangles[i]
+        for (a, b) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] { rims.push(Rim { side: name[i], from: a, to: b }) }
+    }
+    let _ = out.add_borders(rims, ways, 0, false)
+    out
+}
+/// triangles with the same corners
+pub fn Solid.mesh(s: Solid) -> Mesh {
+    let out: Vec<Triangle> = Vec.with_capacity(s.names.len())
+    let i: u64 = 0
+    while i < s.rings.len() {
+        let end = i + 1
+        while end < s.rings.len() && s.rings[end].side == s.rings[i].side { end += 1 }
+        s.triangles_of(i, end, mut out)
+        i = end
+    }
+    let mesh = Mesh { corners: s.corners.clone(), triangles: out }
+    mesh.without_thin()
+    mesh
+}
+/// of one side, whose rings go from first to end
+pub fn Solid.triangles_of(s: Solid, first: u64, end: u64, mut out: Vec<Triangle>) {
+    let ring = s.rings[first]
+    if end - first == 1 && s.is_convex(ring) {
+        let (low, high, up) = (ring.first, ring.end - 1, true)  // back and forth, so that no corner gets all of them
+        while low + 1 < high {
+            let next = if up { low + 1 } else { high - 1 }
+            out.push(Triangle { a: s.names[low], b: s.names[next], c: s.names[high] })
+            if up { low = next } else { high = next }
+            up = !up
+        }
+    } else {
+        let names = s.names[ring.first..s.rings[end - 1].end]
+        let way = s.ways[ring.side]
+        for t in triangulated([[s.corners[s.names[i]].along(way) for i in s.rings[k].first..s.rings[k].end] for k in first..end]) {
+            out.push(Triangle { a: names[t.a], b: names[t.b], c: names[t.c] })
+        }
+    }
+}
+/// where the corners of a triangle lie on a line the middle one goes to the triangle across. two that lie back to back are nothing
+priv fn Mesh.without_thin(mut m: Mesh) {
+    let count = m.triangles.len()
+    let first = Vec.filled<u64>(m.corners.len(), NONE)  // where the triangles that a corner is in begin, then from one to the next
+    let list: Vec<(u64, u64)> = Vec.with_capacity(3 * count)
+    for i in 0..count { let t = m.triangles[i]; for corner in [t.a, t.b, t.c] { list.push((i, first[corner])); first[corner] = list.len() - 1 } }
+    let (times, gone, todo) = (Vec.filled<u64>(count, 0), Vec.filled<bool>(count, false), [count - 1 - i for i in 0..count])
+    while todo.try_pop() is .Some(one) {
+        if gone[one] { continue }
+        let t = m.triangles[one].turned() { t => m.is_on(t.c, t.a, t.b) }
+        let thin = times[one] < 8 && m.is_on(t.c, t.a, t.b)  // not more often, or some could go around forever
+        let at = first[t.a]
+        while at != NONE {
+            let (k, next) = list[at]
+            at = next
+            let u = m.triangles[k].turned() { u => u.a == t.b }
+            if gone[k] || u.a != t.b || u.b != t.a { continue }
+            if u.c == t.c { gone[k] = true; gone[one] = true; break }
+            if !thin { continue }
+            times[one] += 1
+            if m.is_on(u.c, u.a, u.b) { todo.push(one); todo.push(k); break }  // the one across has no width either: that one first
+            m.triangles[one] = Triangle { a: t.a, b: u.c, c: t.c }
+            m.triangles[k] = Triangle { a: u.c, b: t.b, c: t.c }
+            for (corner, triangle) in [(u.c, one), (t.c, k)] {
+                list.push((triangle, first[corner]))
+                first[corner] = list.len() - 1
+                todo.push(triangle)
+            }
+            break
+        }
+    }
+    if gone.contains(true) { m.triangles = [m.triangles[i] for i in 0..count if !gone[i]] }
+}
+/// the same, beginning at the corner where this is so, if there is one
+priv fn Triangle.turned(t: Triangle, so: Triangle -> bool from {}) -> Triangle {
+    let (two, three) = (Triangle { a: t.b, b: t.c, c: t.a }, Triangle { a: t.c, b: t.a, c: t.b })
+    if so(t) { t } else if so(two) { two } else if so(three) { three } else { t }
+}
+/// whether a corner lies between two others, as far as it matters
+@inline priv fn Mesh.is_on(s: Mesh, at: u64, from: u64, to: u64) -> bool {
+    let (way, there) = (s.corners[to].minus(s.corners[from]), s.corners[at].minus(s.corners[from]))
+    let (long, along) = (way.dot(way), way.dot(there))
+    along > 0.0 && along < long && there.dot(there) - along * along / long < SAME * SAME
+}
+/// whether it turns left at every corner, and only once around
+pub fn Solid.is_convex(s: Solid, ring: Ring) -> bool {
+    if ring.end - ring.first == 3 { return true }
+    let way = s.ways[ring.side]
+    let start = s.corners[s.names[ring.first]]
+    let before = s.corners[s.names[ring.end - 1]]
+    let at = start
+    for i in ring.first..ring.end {
+        let after = s.corners[s.names[if i + 1 == ring.end { ring.first } else { i + 1 }]]
+        if at.minus(before).cross(after.minus(at)).dot(way) < 0.0 || at.minus(start).cross(after.minus(start)).dot(way) < -SAME { return false }
+        before = at
+        at = after
+    }
+    true
+}
+/// as seen from outside, along the axis that is closest
+pub fn V3.along(p: V3, way: V3) -> V2 {
+    let size = way.size()
+    if size.x >= size.y && size.x >= size.z { if way.x > 0.0 { v2(p.y, p.z) } else { v2(p.z, p.y) } }
+    else if size.y >= size.z { if way.y > 0.0 { v2(p.z, p.x) } else { v2(p.x, p.z) } }
+    else if way.z > 0.0 { v2(p.x, p.y) } else { v2(p.y, p.x) }
+}
+
+/// a piece of the border of a side
+@derive(Copy) pub struct Rim { pub side: u64, pub from: u64, pub to: u64 }
+
+/// a side for each name that the rims have. ways: of these names. what goes back and forth is nothing, and a corner that lies on a
+/// straight edge between two sides goes away. that is so for the first ones, as many as `nodes`. flat: there is only one side, and so each
+/// edge there is only once. false if a border doesn't close
+pub fn Solid.add_borders(mut s: Solid, given: Vec<Rim>, ways: Vec<V3>, nodes: u64, flat: bool) -> bool {
+    let rims = by_side(given, ways.len())
+    let first = Vec.filled<u64>(s.corners.len(), NONE)  // of the rims that leave a corner, then from one to the next
+    let straight = [i < nodes for i in 0..s.corners.len()]
+    if nodes > 0 { rims = without_straight(rims, straight, mut first) }
+    let next = Vec.filled<u64>(rims.len(), NONE)
+    while true {
+        let count = rims.len()
+        rims = without_ways_back(rims, mut first, mut next)
+        straight = straight_ones(s.corners, rims, if flat { 1 } else { 2 })
+        rims = without_straight(rims, straight, mut first)
+        if rims.len() == count { break }
+    }
+    let (i, closed) = (0u64, true)
+    while i < rims.len() {
+        let (way, end) = (ways[rims[i].side], i)
+        while end < rims.len() && rims[end].side == rims[i].side { next[end] = first[rims[end].from]; first[rims[end].from] = end; end += 1 }
+        let all: Vec<Vec<u64>> = []
+        // where borders touch it isn't known which way one came, so none starts there as long as there are other places
+        for touching in [false, true] { for start in i..end {
+            let from = rims[start].from
+            if first[from] == NONE || next[first[from]] != NONE && !touching { continue }
+            let (ring, at, before): (Vec<u64>, u64, u64) = ([], from, from)
+            while first[at] != NONE {
+                let to = s.leave(rims, mut first, mut next, before, at, way)
+                ring.push(at)
+                before = at
+                at = to
+                if touching && at == from { break }
+            }
+            if at != from { closed = false }
+            if ring.len() > 2 { all.push(move ring) }
+        } }
+        s.add_faces(way, all, flat)
+        i = end
+    }
+    closed
+}
+/// sorted, by counting
+priv fn by_side(given: Vec<Rim>, sides: u64) -> Vec<Rim> {
+    let (out, at) = (given.clone(), Vec.filled<u64>(sides + 1, 0))
+    for rim in given { at[rim.side + 1] += 1 }
+    for i in 0..sides { at[i + 1] += at[i] }
+    for rim in given { out[at[rim.side]] = rim; at[rim.side] += 1 }
+    out
+}
+/// a side for each border that is filled, with the holes in it
+priv fn Solid.add_faces(mut s: Solid, way: V3, rings: Vec<Vec<u64>>, flat: bool) {
+    if rings.len() < 2 || flat {
+        if rings.len() > 0 { let side = s.add_side(way); for ring in rings { s.add_ring(side, ring) } }
+        return
+    }
+    let seen = [[s.corners[k].along(way) for k in ring] for ring in rings]
+    let size = [area_of(ring) for ring in seen]
+    let filled = [i for i in 0..rings.len() if size[i] > 0.0]
+    if filled.len() == 0 { return }  // all of it is inside out: something is wrong, and it won't close
+    filled.sort_by() { a, b => size[a].cmp(size[b]) }  // a hole is in the smallest that goes around it
+    let inside = [if size[k] > 0.0 { k } else {
+        let p = seen[k][0].plus(seen[k][1]).times(0.5)
+        filled[filled.find_index({ i => holds(seen[i], p) }) ?? 0]
+    } for k in 0..rings.len()]
+    for i in filled {
+        let side = s.add_side(way)
+        s.add_ring(side, rings[i])
+        for k in 0..rings.len() { if k != i && inside[k] == i { s.add_ring(side, rings[k]) } }
+    }
+}
+pub fn Solid.drop_unused(mut s: Solid) {
+    let (number, some): (Vec<u64>, Vec<V3>) = (Vec.filled<u64>(s.corners.len(), NONE), [])
+    for name in mut s.names {
+        if number[name] == NONE { number[name] = some.len(); some.push(s.corners[name]) }
+        name = number[name]
+    }
+    s.corners = move some
+}
+/// first and next: only to work with. all of first is NONE before and after
+priv fn without_ways_back(rims: Vec<Rim>, mut first: Vec<u64>, mut next: Vec<u64>) -> Vec<Rim> {
+    let gone = Vec.filled<bool>(rims.len(), false)
+    let start: u64 = 0
+    for i in 0..rims.len() {
+        let Rim { side, from, to } = rims[i]
+        let (back, last) = (first[to], NONE)
+        while back != NONE && rims[back].to != from { last = back; back = next[back] }
+        if back == NONE { next[i] = first[from]; first[from] = i } else {
+            if last == NONE { first[to] = next[back] } else { next[last] = next[back] }
+            gone[back] = true
+            gone[i] = true
+        }
+        if i + 1 == rims.len() || rims[i + 1].side != side { for k in start..=i { first[rims[k].from] = NONE }; start = i + 1 }
+    }
+    [rims[i] for i in 0..rims.len() if !gone[i]]
+}
+/// from one corner that isn't straight to the next
+priv fn without_straight(rims: Vec<Rim>, straight: Vec<bool>, mut first: Vec<u64>) -> Vec<Rim> {
+    let out: Vec<Rim> = Vec.with_capacity(rims.len())
+    let start: u64 = 0
+    for i in 0..rims.len() {
+        if straight[rims[i].from] { first[rims[i].from] = rims[i].to }  // it has only one on each side
+        if i + 1 < rims.len() && rims[i + 1].side == rims[i].side { continue }
+        for k in start..=i {
+            let Rim { side, from, to } = rims[k]
+            if straight[from] { continue }
+            let steps = i - start
+            while straight[to] && steps > 0 && first[to] != NONE { to = first[to]; steps -= 1 }
+            if from != to { out.push(Rim { side, from, to }) }
+        }
+        for k in start..=i { first[rims[k].from] = NONE }
+        start = i + 1
+    }
+    out
+}
+/// the next corner of a border. where there are more ways the one furthest to the left, so that rings only touch
+priv fn Solid.leave(s: Solid, rims: Vec<Rim>, mut first: Vec<u64>, mut next: Vec<u64>, before: u64, at: u64, way: V3) -> u64 {
+    let (best, last): (u64, u64) = (first[at], NONE)
+    if next[best] != NONE && before != at {
+        let come = s.corners[at].minus(s.corners[before])
+        let (one, prior, most): (u64, u64, f64) = (first[at], NONE, -10.0)
+        while one != NONE {
+            let go = s.corners[rims[one].to].minus(s.corners[at])
+            let turn = std.f64.atan2(come.cross(go).dot(way), come.dot(go))
+            if turn > most { most = turn; best = one; last = prior }
+            prior = one
+            one = next[one]
+        }
+    }
+    if last == NONE { first[at] = next[best] } else { next[last] = next[best] }
+    rims[best].to
+}
+/// the corners that only lie on a straight edge between two sides
+priv fn straight_ones(corners: Vec<V3>, rims: Vec<Rim>, sides: u64) -> Vec<bool> {
+    let count = Vec.filled<u64>(corners.len(), 0)
+    let goes = Vec.filled<[u64; 2]>(corners.len(), [NONE, NONE])
+    let (comes, arrived) = (goes.clone(), count.clone())
+    for rim in rims {
+        if count[rim.from] < 2 { goes[rim.from][count[rim.from]] = rim.to }
+        if arrived[rim.to] < 2 { comes[rim.to][arrived[rim.to]] = rim.from }
+        count[rim.from] += 1
+        arrived[rim.to] += 1
+    }
+    let out = Vec.filled<bool>(corners.len(), false)
+    for i in 0..count.len() {
+        if count[i] != sides || arrived[i] != sides { continue }
+        let (a, b) = (goes[i][0], if sides == 1 { comes[i][0] } else { goes[i][1] })
+        if a == b || sides == 2 && !(comes[i][0] == a && comes[i][1] == b || comes[i][0] == b && comes[i][1] == a) { continue }
+        let (p, q) = (corners[i].minus(corners[a]), corners[b].minus(corners[a]))
+        out[i] = p.cross(q).length() < SAME / 10.0 * p.length().max(q.length()).max(p.minus(q).length())  // also a spike without width
+    }
+    out
+}

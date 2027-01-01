@@ -1,0 +1,129 @@
+// all that a solid passes when it moves to every place in something convex: a solid, a flat or a line. every side goes as far as this
+// reaches its way, and what the sides pass, the wedges at the edges and what is left at the corners are closed bodies. all of these
+// together go around a place more than 0 times where the solid gets to. as in grown.blood, but there sides that bend share a corner
+namespace engine
+
+/// next: the corners next to each one. turned: the corners and ways if it was turned by a hair. what goes where is decided with these,
+/// so that no side looks exactly the way another one does
+priv struct Convex { corners: Vec<V3>, middle: V3, next: Vec<Vec<u64>>, rings: Vec<Vec<u64>>, ways: Vec<V3>, turned: (Vec<V3>, Vec<V3>) }
+/// from corners around a solid, or of a flat in their order, or of a line
+priv fn convex(given: Vec<V3>) -> Convex {
+    let s = hull_of(given)
+    if s.rings.len() == 0 {
+        let up = if given.len() > 2 { given[1].minus(given[0]).cross(given[2].minus(given[0])).unit() } else { V3 {} }
+        s = Solid { corners: given.clone(), ways: [up, up.times(-1.0)] }
+        let names = [i for i in 0..given.len()]
+        s.add_ring(0, names)
+        s.add_ring(1, backwards(names))
+    }
+    s.drop_unused()
+    let hair = v3(1.13e-7, -0.71e-7, 0.93e-7)
+    let (next, sum): (Vec<Vec<u64>>, V3) = ([[] for _ in s.corners], V3 {})
+    let rings = [s.names[ring.first..ring.end].to_vec() for ring in s.rings]
+    for ring in rings { for k in 0..ring.len() { let to = ring[(k + 1) % ring.len()]; if !next[ring[k]].contains(to) { next[ring[k]].push(to) } } }
+    for p in s.corners { sum = sum.plus(p) }
+    let (ways, middle) = ([s.ways[ring.side] for ring in s.rings], sum.times(1.0 / s.corners.len().to_f64()))
+    let turned = ([p.plus(hair.cross(p)) for p in s.corners], [way.plus(hair.cross(way)) for way in ways])
+    Convex { corners: s.corners.clone(), middle, next, rings, ways, turned }
+}
+/// the corner that is furthest this way, from one that may be close to it
+priv fn Convex.furthest(c: Convex, way: V3, from: u64) -> u64 {
+    let (at, more) = (from, true)
+    while more {
+        more = false
+        for i in c.next[at] { if c.turned.0[i].minus(c.turned.0[at]).dot(way) > 0.0 { at = i; more = true; break } }
+    }
+    at
+}
+/// the corners that are furthest one after the other while the way turns from one to another. none if they can't be told
+priv fn Convex.path(c: Convex, from: u64, to: u64, one: V3, two: V3) -> Vec<u64> {
+    let out: Vec<u64> = [from]
+    while out[out.len() - 1] != to {
+        let (at, best, least): (u64, u64, f64) = (out[out.len() - 1], NONE, std.f64.INFINITY)
+        for i in c.next[at] {
+            let step = c.turned.0[i].minus(c.turned.0[at])
+            let (now, later) = (step.dot(one), step.dot(two))
+            if later > 0.0 && later > now && -now / (later - now) < least { least = -now / (later - now); best = i }
+        }
+        if best == NONE || out.len() > c.corners.len() { return [] }
+        out.push(best)
+    }
+    out
+}
+
+pub fn Solid.swept(given: Solid, over: Vec<V3>) -> Solid {
+    let (s, c) = (given.apart(), convex(over))
+    let (middle, wide) = (c.corners.len(), c.corners.len() + 1)
+    c.corners.push(c.middle)
+    let (out, number): (Solid, Map<u64, u64>) = (Solid {}, Map.with_capacity(2 * s.corners.len()))
+    let (far, last): (Vec<u64>, u64) = ([], 0)  // of each side, which corner of the convex one it goes to
+    for way in s.ways { last = c.furthest(way, last); far.push(last) }
+    let edges: Map<(u64, u64), u64> = Map.with_capacity(s.names.len())  // the side of each
+    let ends: Vec<Vec<V3>> = [[] for _ in s.corners]  // the ways along the edges at a corner
+    for ring in s.rings { for k in ring.first..ring.end {
+        let (a, b) = (s.names[k], s.names[if k + 1 == ring.end { ring.first } else { k + 1 }])
+        edges.insert((a, b), ring.side)
+        ends[a].push(s.corners[b].minus(s.corners[a]))
+    } }
+    let was = NONE
+    for ring in s.rings {
+        if ring.side != was { was = ring.side; let _ = out.add_side(s.ways[was]) }
+        let names = [out.place(mut number, s, c, s.names[k] * wide + far[ring.side]) for k in ring.first..ring.end]
+        out.add_ring(out.ways.len() - 1, names)
+    }
+    // corner, two corners of the convex one, and 1 or -1: triangles with its middle. those of two bodies next to each other cancel out
+    let left: Vec<(u64, u64, u64, i64)> = []
+    for ring in s.rings { for k in ring.first..ring.end {
+        let (a, b, one) = (s.names[k], s.names[if k + 1 == ring.end { ring.first } else { k + 1 }], ring.side)
+        let .Some(two) = edges.lookup((b, a)) else { continue }
+        if a > b || far[one] == far[two] { continue }
+        let along = s.corners[b].minus(s.corners[a])
+        let path = if s.ways[one].cross(s.ways[two]).dot(along) > 0.0 { c.path(far[one], far[two], s.ways[one], s.ways[two]) } else { [] }
+        if path.len() == 0 { path = [far[one], middle, far[two]] }  // where it bends inward each side has a wall of its own
+        for i in 1..path.len() {
+            let (p, q) = (path[i - 1], path[i])
+            let across = c.corners[q].minus(c.corners[p]).cross(along)
+            if across.length() > SHARE * along.length() {  // else all of it is on a line
+                let side = out.add_side(across.unit())
+                out.add_ring(side, [out.place(mut number, s, c, name) for name in [b * wide + p, a * wide + p, a * wide + q, b * wide + q]])
+            }
+            if p == middle || q == middle { continue }
+            left.push(edge_at(a, q, p))
+            left.push(edge_at(b, p, q))
+        }
+    } }
+    for corner in 0..s.corners.len() { for i in 0..c.rings.len() {
+        let way = c.turned.1[i]
+        if c.rings[i].len() < 3 || ends[corner].len() == 0 || !ends[corner].all({ along => along.dot(way) < 0.0 }) { continue }
+        let ring = c.rings[i].clone()
+        let side = out.add_side(c.ways[i])
+        out.add_ring(side, [out.place(mut number, s, c, corner * wide + p) for p in ring])
+        for k in 0..ring.len() {
+            let (p, q) = (ring[k], ring[(k + 1) % ring.len()])
+            left.push(edge_at(corner, q, p))
+        }
+    } }
+    left.sort_unstable_by() { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)) }
+    let i: u64 = 0
+    while i < left.len() {
+        let ((corner, p, q, _), sum) = (left[i], 0i64)
+        while i < left.len() && left[i].0 == corner && left[i].1 == p && left[i].2 == q { sum += left[i].3; i += 1 }
+        let (one, two) = if sum > 0 { (p, q) } else { (q, p) }
+        let across = c.corners[two].minus(c.corners[one]).cross(c.middle.minus(c.corners[one]))
+        if across.length() <= SHARE { continue }
+        for _ in 0..sum.abs() {
+            let side = out.add_side(across.unit())
+            out.add_ring(side, [out.place(mut number, s, c, corner * wide + name) for name in [one, two, middle]])
+        }
+    }
+    out.resolved().without_crumbs(SAME).mesh().solid()
+}
+/// the same for both ways along an edge, except for the last number
+priv fn edge_at(corner: u64, from: u64, to: u64) -> (u64, u64, u64, i64) { if from < to { (corner, from, to, 1) } else { (corner, to, from, -1) } }
+/// the new corner for a corner of the solid moved to a corner of the convex one
+priv fn Solid.place(mut out: Solid, mut number: Map<u64, u64>, s: Solid, c: Convex, name: u64) -> u64 {
+    if number.lookup(name) is .Some(known) { return known }
+    number.insert(name, out.corners.len())
+    out.corners.push(s.corners[name / c.corners.len()].plus(c.corners[name % c.corners.len()]))
+    out.corners.len() - 1
+}

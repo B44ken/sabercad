@@ -28,7 +28,7 @@ pub fn strokes_of(n: [f64]) -> Vec<Stroke> {
 priv const CLOSE: f64 = 0.05
 
 /// y goes down in SVG and up here
-pub fn drawn_path(strokes: Vec<Stroke>, closed: bool, off: f64) -> Shape needs { Kernel } fails { Bad } {
+pub fn drawn_path(strokes: Vec<Stroke>, closed: bool, off: f64) -> Shape fails { Bad } {
     let curves: Vec<Vec<V3>> = []
     for stroke in strokes {
         let points: Vec<V2> = [stroke.start]

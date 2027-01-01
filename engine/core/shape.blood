@@ -10,7 +10,6 @@ pub struct Shape {
     pub curves: Vec<Vec<V3>> = []
     pub flats: Vec<Flat> = []
     pub solid: Option<Solid> = .None
-    pub column: Option<Column> = .None  // if the solid is one
     pub ball: Option<Ball> = .None
 }
 
@@ -37,13 +36,12 @@ pub fn Kind.name(k: Kind) -> str {
     if names.len() == 0 { "nothing" } else { std.text.join(names, " and ") }
 }
 
-pub fn Shape.placed(s: Shape, by: Placing) -> Shape needs { Kernel } {
+pub fn Shape.placed(s: Shape, by: Placing) -> Shape {
     Shape {
         points: [p.placed(by) for p in s.points]
         curves: [[p.placed(by) for p in curve] for curve in s.curves]
         flats: [flat.placed(by) for flat in s.flats]
         solid: if s.solid is .Some(solid) { .Some(solid.placed(by)) } else { .None }
-        column: if s.column is .Some(column) { column.placed(by) } else { .None }
         ball: if s.ball is .Some(ball) { .Some(Ball { matrix: ball.matrix.then(by.turn), center: ball.center.placed(by) }) } else { .None }
     }
 }
@@ -53,23 +51,26 @@ pub fn without_doubles(points: [V3]) -> Vec<V3> {
     [p for p in points if seen.insert(((p.x + 0.0).to_bits(), (p.y + 0.0).to_bits(), (p.z + 0.0).to_bits()))]
 }
 
+/// the solids of all these shapes, if there are any
+pub fn solids_together(shapes: [Shape], how: How) -> Option<Solid> {
+    let f = Field {}
+    let none = true
+    for one in shapes { if one.solid is .Some(solid) { f.add(solid.clone()); f.join(how); none = false } }
+    if none { .None } else { .Some(f.solid()) }
+}
 /// all parts together. solids: what of them is solid
-pub fn gathered(points: [V3], move curves: Vec<Vec<V3>>, flats: [Flat], solids: [Shape]) -> Shape needs { Kernel } {
-    let Shape { solid, column, .. } = solids_together(solids, .Add)
-    Shape { points: without_doubles(points), curves, flats: merged(flats), solid, column }
+pub fn gathered(points: [V3], move curves: Vec<Vec<V3>>, flats: [Flat], solids: [Shape]) -> Shape {
+    Shape { points: without_doubles(points), curves, flats: merged(flats), solid: solids_together(solids, .Add) }
 }
 
-pub fn Shape.volume(s: Shape) -> f64 needs { C } { if s.solid is .Some(solid) { solid.volume() } else { 0.0 } }
+pub fn Shape.volume(s: Shape) -> f64 { if s.solid is .Some(solid) { solid.volume() } else { 0.0 } }
 /// its corners in space
-pub fn Shape.corners(s: Shape) -> Vec<V3> needs { Kernel } {
+pub fn Shape.corners(s: Shape) -> Vec<V3> {
     let out = s.points.clone()
     for curve in s.curves { out.append_copy(curve) }
     for flat in s.flats {
-        for ring in flat.outline.neat_rings() { for p in ring { out.push(flat.plane.in_space(p)) } }
+        for ring in flat.outline.rings { for p in ring { out.push(flat.plane.in_space(p)) } }
     }
-    if s.solid is .Some(solid) {
-        let mesh = solid.mesh()
-        out.append_copy(mesh.corners)
-    }
+    if s.solid is .Some(solid) { out.append_copy(solid.corners) }
     out
 }

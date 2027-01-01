@@ -13,10 +13,10 @@ priv const NO_GRAPH: i64 = -1  // an earlier call broke off in the middle. no me
 /// a new shape. what: its name in api/make.blood
 @export("saber_make") pub fn make(at: u64, what: [u8], shapes: [u64], numbers: [f64], text: [u8], font: [u8]) -> i64 {
     let .Some(graph) = std.hot.try_box_take<Graph>(at) else { return NO_GRAPH }
-    let out = provide { C } { provide { Pool.Live } {
+    let out = {
         try { graph.make(std.text.from_utf8_lossy(what), shapes, numbers, std.text.from_utf8_lossy(text), font)?.to_i64() }
         catch { Bad { text } => graph.says(text) }
-    } }
+    }
     let _ = std.hot.try_box_put(at, move graph)
     out
 }
@@ -25,9 +25,9 @@ priv const NO_GRAPH: i64 = -1  // an earlier call broke off in the middle. no me
 @export("saber_ask") pub fn ask(at: u64, what: [u8], shapes: [u64]) -> i64 {
     let .Some(graph) = std.hot.try_box_take<Graph>(at) else { return NO_GRAPH }
     graph.answer.clear()
-    let out = provide { C } { provide { Pool.Live } {
+    let out = {
         try { graph.ask(std.text.from_utf8_lossy(what), shapes)?; graph.answer.len().to_i64() } catch { Bad { text } => graph.says(text) }
-    } }
+    }
     let _ = std.hot.try_box_put(at, move graph)
     out
 }
@@ -37,7 +37,7 @@ priv const NO_GRAPH: i64 = -1  // an earlier call broke off in the middle. no me
 
 @export("saber_drop") pub fn drop(at: u64, shape: u64) {
     let .Some(graph) = std.hot.try_box_take<Graph>(at) else { return }
-    provide { C } { graph.release(shape) }
+    graph.release(shape)
     let _ = std.hot.try_box_put(at, move graph)
 }
 

@@ -1,7 +1,7 @@
 // what Python can ask about a shape, by name
 namespace engine
 
-pub fn Graph.ask(mut g: Graph, what: str, shapes: [u64]) needs { Kernel } fails { Bad } {
+pub fn Graph.ask(mut g: Graph, what: str, shapes: [u64]) fails { Bad } {
     match what {
         "name" => { let name = g.nodes[shapes[0]].kind.name(); g.answer = std.bytes.of_str(name) }
         "dimension" => { let dimension = g.nodes[shapes[0]].kind.dimension(); g.tell([dimension.to_f64()]) }
@@ -34,13 +34,13 @@ pub fn Graph.ask(mut g: Graph, what: str, shapes: [u64]) needs { Kernel } fails 
         _ => fail Bad { text: "nobody knows its $what" },
     }
 }
-priv fn Graph.box(mut g: Graph, a: u64) -> Box needs { Kernel } fails { Bad } {
+priv fn Graph.box(mut g: Graph, a: u64) -> Box fails { Bad } {
     let box = empty_box()
     for p in g.corners(a)? { box = box.with(p) }
     box
 }
 priv fn Graph.tell(mut g: Graph, numbers: [f64]) { for x in numbers { g.answer.push_u64_le(x.to_bits()) } }
-priv fn Graph.corners(mut g: Graph, a: u64) -> Vec<V3> needs { Kernel } fails { Bad } {
+priv fn Graph.corners(mut g: Graph, a: u64) -> Vec<V3> fails { Bad } {
     let corners = g.shape(a)?.corners()
     if corners.len() == 0 { fail Bad { text: "nothing is left of this shape" } }
     corners
@@ -48,7 +48,7 @@ priv fn Graph.corners(mut g: Graph, a: u64) -> Vec<V3> needs { Kernel } fails { 
 
 /// all it takes to draw a shape: points, curves, flats, solid, each with how many there are in front. a flat: the way it faces,
 /// its rings and the triangles between their corners. a solid: corners and triangles
-priv fn picture(shape: Shape) -> Vec<f64> needs { Kernel } {
+priv fn picture(shape: Shape) -> Vec<f64> {
     let out: Vec<f64> = []
     corners_into(mut out, shape.points)
     out.push(shape.curves.len().to_f64())
@@ -57,7 +57,7 @@ priv fn picture(shape: Shape) -> Vec<f64> needs { Kernel } {
     for flat in shape.flats {
         let up = flat.plane.rows.z
         out.append_copy([up.x, up.y, up.z])
-        let rings = flat.outline.neat_rings()
+        let rings = flat.outline.rings
         out.push(rings.len().to_f64())
         for ring in rings { corners_into(mut out, [flat.plane.in_space(p) for p in ring]) }
         triangles_into(mut out, triangulated(rings))

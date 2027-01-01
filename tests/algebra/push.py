@@ -1,4 +1,4 @@
-"""a solid with dents * a line. only the faces that look along the line are swept (engine/change/push.blood)"""
+"""a solid with dents * a line. only the faces that look along the line are swept (engine/change/swept.blood)"""
 from saber import *
 
 

@@ -1,7 +1,7 @@
 // the smallest shape without dents around others
 namespace engine
 
-pub fn hull_shape(shapes: [view Shape]) -> Shape needs { Kernel } fails { Bad } {
+pub fn hull_shape(shapes: [view Shape]) -> Shape fails { Bad } {
     let corners: Vec<V3> = []
     for shape in shapes { corners.append_move(shape.corners()) }
     if corners.len() == 0 { fail Bad { text: "nothing is left of this shape" } }

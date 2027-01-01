@@ -1,0 +1,169 @@
+// outlines in the plane. what they make together is found with the same cells as for solids: each piece of an outline is a wall, and
+// the cells are so flat that no wall ends in them
+namespace engine
+
+/// counterclockwise rings are filled, clockwise ones are holes
+pub struct Outline { pub rings: Vec<Vec<V2>> = [] }
+@derive(Copy, Eq) pub enum Corners { Round { sides: u64 }, Sharp }
+
+pub fn circle(radius: f64, sides: u64) -> Outline { Outline { rings: [[around(radius, i, sides) for i in 0..sides]] } }
+/// a point on a circle, after i of so many equal steps. exact on the axes
+pub fn around(radius: f64, i: u64, sides: u64) -> V2 {
+    let (s, c) = (std.f64.TAU * (i % sides).to_f64() / sides.to_f64()).sin_cos()
+    v2(if c.abs() < SHARE { 0.0 } else { radius * c }, if s.abs() < SHARE { 0.0 } else { radius * s })
+}
+pub fn rectangle(x: f64, y: f64) -> Outline {
+    let (a, b) = (x / 2.0, y / 2.0)
+    Outline { rings: [[v2(-a, -b), v2(a, -b), v2(a, b), v2(-a, b)]] }
+}
+
+/// what rings go around, however they cross, and whichever way
+pub fn outline_of(rings: Vec<Vec<V2>>) -> Outline {
+    if rings.find_index({ ring => area_of(ring) < 0.0 }).is_none() { return resolved(rings) }
+    let f = Field { flat: true }
+    f.add_walls(rings, false)
+    let other = rings.clone()
+    for ring in mut other { ring.reverse() }
+    f.add_walls(other, false)
+    f.join(.Add)
+    f.outline()
+}
+/// what they go around counterclockwise more often than clockwise
+priv fn resolved(rings: Vec<Vec<V2>>) -> Outline {
+    let f = Field { flat: true }
+    f.add_walls(rings, false)
+    f.outline()
+}
+pub fn boolean_flat(outlines: [Outline], how: How) -> Outline {
+    let f = Field { flat: true }
+    for one in outlines { if one.rings.len() > 0 || how != .Add { f.add_walls(one.rings, true); f.join(how) } }
+    f.outline()
+}
+/// the border counterclockwise around all of it
+pub fn hull_outline(corners: [V2]) -> Outline {
+    let all = corners.to_vec()
+    all.sort_unstable_by() { a, b => a.x.cmp(b.x).then(a.y.cmp(b.y)) }
+    let out: Vec<V2> = []
+    for up in [false, true] {
+        let start = out.len()
+        for k in 0..all.len() {
+            let p = all[if up { all.len() - 1 - k } else { k }]
+            while out.len() >= start + 2 && out[out.len() - 1].minus(out[out.len() - 2]).cross(p.minus(out[out.len() - 2])) <= 0.0 {
+                let _ = out.try_pop()
+            }
+            out.push(p)
+        }
+        let _ = out.try_pop()
+    }
+    if out.len() < 3 { Outline {} } else { Outline { rings: [out] } }
+}
+
+pub fn Outline.moved(a: Outline, by: V2) -> Outline { a.placed(v2(1.0, 0.0), v2(0.0, 1.0), by) }
+/// x and y: where these go
+pub fn Outline.placed(a: Outline, x: V2, y: V2, by: V2) -> Outline {
+    let out = Outline { rings: [[x.times(p.x).plus(y.times(p.y)).plus(by) for p in ring] for ring in a.rings] }
+    if x.cross(y) < 0.0 { for ring in mut out.rings { ring.reverse() } }
+    out
+}
+/// all that is no further from it than by. with less than 0 all that is further from its outside
+pub fn Outline.grown(a: Outline, by: f64, corners: Corners) -> Outline {
+    let rings: Vec<Vec<V2>> = []
+    for ring in a.rings {
+        let (out, count): (Vec<V2>, u64) = ([], ring.len())
+        let ways = [ring[(i + 1) % count].minus(ring[i]).unit() for i in 0..count]
+        let turns = [std.f64.atan2(ways[(i + count - 1) % count].cross(ways[i]), ways[(i + count - 1) % count].dot(ways[i])) for i in 0..count]
+        // how much a corner that closes takes from both its sides, and whether they have it
+        let less = [if (turn > 0.0) != (by > 0.0) { by.abs() * (turn.abs() / 2.0).tan().abs() } else { 0.0 } for turn in turns]
+        let fits = [ring[(i + 1) % count].minus(ring[i]).length() > less[i] + less[(i + 1) % count] for i in 0..count]
+        for i in 0..count {
+            let (at, one, two, turn) = (ring[i], ways[(i + count - 1) % count], ways[i], turns[i])
+            let (p, q) = (v2(one.y, -one.x).times(by), v2(two.y, -two.x).times(by))
+            if turn.abs() < SHARE { out.push(at.plus(p)); continue }
+            let tip = at.plus(p.plus(q).times(1.0 / (1.0 + one.dot(two))))
+            let closes = (turn > 0.0) != (by > 0.0)
+            if closes && fits[(i + count - 1) % count] && fits[i] { out.push(tip); continue }
+            out.push(at.plus(p))
+            if closes { out.push(at) } else if corners is .Round { sides } {
+                let steps = (turn.abs() * sides.to_f64() / std.f64.TAU - SHARE).ceil().max(1.0).to_u64()
+                for k in 1..steps {
+                    let (s, c) = (turn * k.to_f64() / steps.to_f64()).sin_cos()
+                    out.push(at.plus(v2(p.x * c - p.y * s, p.x * s + p.y * c)))
+                }
+            } else if turn.abs() < std.f64.PI * 2.0 / 3.0 { out.push(tip) }
+            out.push(at.plus(q))
+        }
+        rings.push(out)
+    }
+    resolved(rings)
+}
+pub fn V2.unit(a: V2) -> V2 { a.times(1.0 / a.length().max(TINY)) }
+pub fn Outline.convex_hull(a: Outline) -> Outline { hull_outline(all_of(a.rings)) }
+pub fn Outline.area(a: Outline) -> f64 {
+    let out: f64 = 0.0
+    for ring in a.rings { out += area_of(ring) }
+    out
+}
+pub fn area_of(ring: Vec<V2>) -> f64 {
+    let out: f64 = 0.0
+    for i in 2..ring.len() { out += ring[i - 1].minus(ring[0]).cross(ring[i].minus(ring[0])) / 2.0 }
+    out
+}
+pub fn all_of(rings: Vec<Vec<V2>>) -> Vec<V2> {
+    let out: Vec<V2> = []
+    for ring in rings { out.append_copy(ring) }
+    out
+}
+/// each filled ring with the holes in it
+pub fn Outline.pieces(a: Outline) -> Vec<Outline> {
+    let filled = [ring.clone() for ring in a.rings if area_of(ring) > 0.0]
+    if filled.len() == 1 { return [a.clone()] }
+    filled.sort_by() { p, q => area_of(p).cmp(area_of(q)) }  // a hole is in the smallest that goes around it
+    let out = [Outline { rings: [ring.clone()] } for ring in filled]
+    for ring in a.rings {
+        if area_of(ring) > 0.0 { continue }
+        let middle = ring[0].plus(ring[1]).times(0.5)
+        for i in 0..filled.len() { if holds(filled[i], middle) { out[i].rings.push(ring.clone()); break } }
+    }
+    out
+}
+pub fn holds(ring: Vec<V2>, p: V2) -> bool {
+    let out = false
+    let a = ring[ring.len() - 1]
+    for b in ring {
+        if (a.y > p.y) != (b.y > p.y) && (b.minus(a).cross(p.minus(a)) > 0.0) == (b.y > a.y) { out = !out }
+        a = b
+    }
+    out
+}
+
+/// a wall on each piece of the rings. clean: whether none of them cross
+priv fn Field.add_walls(mut f: Field, rings: Vec<Vec<V2>>, clean: bool) {
+    let (body, sides, corners) = f.next()
+    let count: u64 = 0
+    for ring in rings {
+        for i in 0..ring.len() {
+            let k = (i + 1) % ring.len()
+            let (a, b) = (ring[i], ring[k])
+            if a == b { continue }
+            let way = b.minus(a).unit()
+            let first = f.rim.len()
+            for (p, z, name) in [(a, -1.0f64, i), (b, -1.0f64, k), (b, 1.0f64, k), (a, 1.0f64, i)] {
+                f.rim.push(Knot { at: v3(p.x, p.y, z), name: corners + count + name, sharp: f.rim.len() == first })
+            }
+            f.add_piece(v3(way.y, -way.x, 0.0), body, f.pieces.len(), first)
+        }
+        count += ring.len()
+    }
+    f.add_body(Body { sides: (sides, f.pieces.len()), corners: (corners, corners + count), clean })
+}
+
+/// what is left of the outlines in a flat field
+priv fn Field.outline(move field: Field) -> Outline {
+    if field.pieces.len() == 0 { return Outline {} }
+    for again in 0..4u64 {
+        let s = surface_of(move field, again)
+        if s.outline() is .Some(out) { return out }
+        field = std.mem.replace(mut s.c.field, Field {})
+    }
+    Outline {}
+}

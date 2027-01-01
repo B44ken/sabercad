@@ -1,7 +1,7 @@
 // a flat outline from its corners
 namespace engine
 
-pub fn polygon(corners: Vec<V3>) -> Outline needs { Kernel } fails { Bad } {
+pub fn polygon(corners: Vec<V3>) -> Outline fails { Bad } {
     if corners.len() < 3 { fail Bad { text: "a polygon needs three corners" } }
     let ring: Vec<V2> = []
     let area: f64 = 0.0

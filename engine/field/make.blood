@@ -1,0 +1,305 @@
+// solids to start from, and what else can be asked of one
+namespace engine
+
+/// a ball of triangles: the eight of an octahedron, each cut into rows
+pub fn sphere(radius: f64, sides: u64) -> Solid {
+    let n = (sides + 3) / 4
+    let m = Mesh { corners: [], triangles: [] }
+    let known: Map<(i64, i64, i64), u64> = Map.new()
+    for octant in 0..8u64 {
+        let (x, y, z): (i64, i64, i64) = (if octant & 1 == 0 { 1 } else { -1 }, if octant & 2 == 0 { 1 } else { -1 }, if octant & 4 == 0 { 1 } else { -1 })
+        let row: Vec<u64> = []
+        for i in 0..=n {
+            let below: Vec<u64> = []
+            for k in 0..=i {
+                let at = (x * (n - i).to_i64(), y * (i - k).to_i64(), z * k.to_i64())
+                if known.lookup(at) is .Some(one) { below.push(one); continue }
+                known.insert(at, m.corners.len())
+                below.push(m.corners.len())
+                let turn = std.f64.PI / 2.0 / n.to_f64()
+                m.corners.push(v3((at.0.to_f64() * turn).sin(), (at.1.to_f64() * turn).sin(), (at.2.to_f64() * turn).sin()).unit().times(radius))
+            }
+            for k in 0..row.len() {
+                m.triangles.push(Triangle { a: row[k], b: below[k], c: below[k + 1] })
+                if k + 1 < row.len() { m.triangles.push(Triangle { a: row[k], b: below[k + 1], c: row[k + 1] }) }
+            }
+            row = move below
+        }
+        if x * y * z < 0 {
+            for i in m.triangles.len() - n * n..m.triangles.len() { let t = m.triangles[i]; m.triangles[i] = Triangle { a: t.a, b: t.c, c: t.b } }
+        }
+    }
+    m.solid()
+}
+
+/// a flat outline around the z axis, its y upwards
+pub fn revolved(outline: Outline, sides: u64, angle: f64) -> Solid {
+    let whole = angle >= 360.0
+    let steps = if whole { sides } else { (sides.to_f64() * angle / 360.0).ceil().max(1.0).to_u64() }
+    let m = Mesh { corners: [], triangles: [] }
+    let rows: Vec<Vec<Vec<u64>>> = []  // of each step, of each ring
+    for i in 0..(if whole { steps } else { steps + 1 }) {
+        let at = if whole { around(1.0, i, steps) } else { let (s, c) = (angle * std.f64.PI / 180.0 * i.to_f64() / steps.to_f64()).sin_cos(); v2(c, s) }
+        let row: Vec<Vec<u64>> = []
+        for ring in outline.rings {
+            let names: Vec<u64> = []
+            for k in 0..ring.len() {
+                if i > 0 && ring[k].x.abs() < SAME { names.push(rows[0][row.len()][k]); continue }
+                names.push(m.corners.len())
+                m.corners.push(if ring[k].x.abs() < SAME { v3(0.0, 0.0, ring[k].y) } else { v3(ring[k].x * at.x, ring[k].x * at.y, ring[k].y) })
+            }
+            row.push(names)
+        }
+        rows.push(row)
+    }
+    for i in 0..steps {
+        let next = (i + 1) % rows.len()
+        for r in 0..outline.rings.len() { let count = outline.rings[r].len(); for k in 0..count {
+            let (a, b, c, d) = (rows[i][r][k], rows[i][r][(k + 1) % count], rows[next][r][(k + 1) % count], rows[next][r][k])
+            if a != d { m.triangles.push(Triangle { a, b: d, c }) }
+            if b != c { m.triangles.push(Triangle { a, b: c, c: b }) }
+        } }
+    }
+    if !whole {
+        let (first, last) = (all_names(rows[0]), all_names(rows[steps]))
+        for t in triangulated(outline.rings) {
+            m.triangles.push(Triangle { a: first[t.a], b: first[t.b], c: first[t.c] })
+            m.triangles.push(Triangle { a: last[t.a], b: last[t.c], c: last[t.b] })
+        }
+    }
+    m.solid()
+}
+priv fn all_names(rows: Vec<Vec<u64>>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for row in rows { out.append_copy(row) }
+    out
+}
+
+/// a triangle of a hull as it grows, what is next to its edges from a to b, b to c and c to a, and the points in front of it
+priv struct Front { names: [u64; 3], out: V3, deep: f64, beside: [u64; 3] = [0, 0, 0], points: Vec<u64> = [], gone: bool = false }
+priv fn front(points: Vec<V3>, a: u64, b: u64, c: u64) -> Front {
+    let across = points[b].minus(points[a]).cross(points[c].minus(points[a]))
+    let out = across.times(1.0 / across.length().max(TINY))
+    Front { names: [a, b, c], out, deep: out.dot(points[a]) }
+}
+
+/// the smallest solid without dents around points. it starts with four of them and grows to the furthest one in front of a triangle:
+/// all triangles that this one sees go, and new ones lead from it to the edge of what is left
+pub fn hull_of(given: [V3]) -> Solid {
+    let points = without_doubles(given)
+    let hair = reach(points, { p => p.x.abs().max(p.y.abs()).max(p.z.abs()) }).1 * 1e-12
+    // two that are far apart, the one furthest from their line, and the one furthest from the plane of all three
+    let a = reach(points, { p => -p.x }).0
+    let b = reach(points, { p => p.minus(points[a]).length() }).0
+    let way = points[b].minus(points[a]).unit()
+    let c = reach(points, { p => p.minus(points[a]).cross(way).length() }).0
+    let up = way.cross(points[c].minus(points[a])).unit()
+    let (d, high) = reach(points, { p => p.minus(points[a]).dot(up).abs() })
+    if !(high > hair) { return Solid {} }
+    if points[d].minus(points[a]).dot(up) > 0.0 { let t = b; b = c; c = t }
+    let all: Vec<Front> = [front(points, a, b, c), front(points, b, a, d), front(points, c, b, d), front(points, a, c, d)]
+    all[0].beside = [1, 2, 3]
+    all[1].beside = [0, 3, 2]
+    all[2].beside = [0, 1, 3]
+    all[3].beside = [0, 2, 1]
+    share_out(mut all, points, [i for i in 0..points.len()], 0, hair)
+    let todo: Vec<u64> = [0, 1, 2, 3]
+    while todo.try_pop() is .Some(at) {
+        if all[at].gone || all[at].points.len() == 0 { continue }
+        let (way, some) = (all[at].out, all[at].points.clone())
+        let far = some[reach([points[i] for i in some], { p => p.dot(way) }).0]
+        let (seen, loose, rim, k): (Vec<u64>, Vec<u64>, Vec<(u64, u64, u64)>, u64) = ([at], [], [], 0)
+        all[at].gone = true
+        while k < seen.len() {
+            let (names, beside) = (all[seen[k]].names, all[seen[k]].beside)
+            loose.append_copy(all[seen[k]].points)
+            k += 1
+            for e in 0..3u64 {
+                let other = beside[e]
+                if all[other].gone { continue }
+                if all[other].out.dot(points[far]) - all[other].deep > hair {
+                    all[other].gone = true
+                    seen.push(other)
+                } else {
+                    rim.push((names[e], names[(e + 1) % 3], other))
+                }
+            }
+        }
+        let first = all.len()
+        let starts: Map<u64, u64> = Map.with_capacity(rim.len())
+        for (a, b, other) in rim {
+            starts.insert(a, all.len())
+            for e in 0..3u64 { if all[other].names[e] == b { all[other].beside[e] = all.len() } }
+            all.push(front(points, a, b, far))
+            all[all.len() - 1].beside[0] = other
+        }
+        for i in first..all.len() {
+            let next = starts.lookup(all[i].names[1]) ?? first
+            all[i].beside[1] = next
+            all[next].beside[2] = i
+            todo.push(i)
+        }
+        loose.retain() { i => i != far }  // or it may be in front of its own triangles by a hair, forever
+        share_out(mut all, points, loose, first, hair)
+    }
+    Mesh { corners: points, triangles: [Triangle { a: one.names[0], b: one.names[1], c: one.names[2] } for one in all if !one.gone] }.solid()
+}
+/// where something is most, and how much
+priv fn reach(points: [V3], of: V3 -> f64 from { of }) -> (u64, f64) {
+    let (at, most): (u64, f64) = (0, -std.f64.INFINITY)
+    for i in 0..points.len() { let one = of(points[i]); if one > most { most = one; at = i } }
+    (at, most)
+}
+/// each point goes to a triangle that it is in front of
+priv fn share_out(mut all: Vec<Front>, points: Vec<V3>, some: Vec<u64>, first: u64, hair: f64) {
+    for i in some { for k in first..all.len() { if all[k].out.dot(points[i]) - all[k].deep > hair { all[k].points.push(i); break } } }
+}
+
+/// how it is cut by the plane z = height
+pub fn Solid.sliced(s: Solid, height: f64) -> Outline {
+    let mesh = s.mesh()
+    let next: Map<(u64, u64), (V2, (u64, u64))> = Map.new()
+    let above = [p.z > height for p in mesh.corners]
+    for t in mesh.triangles {
+        for (a, b, c) in [(t.a, t.b, t.c), (t.b, t.c, t.a), (t.c, t.a, t.b)] {
+            // the line goes from the edge that leads down to the one that leads up
+            if !above[a] || above[b] { continue }
+            let up = if above[c] { (b, c) } else { (c, a) }
+            let (p, q) = (mesh.corners[a], mesh.corners[b])
+            let at = p.plus(q.minus(p).times((height - p.z) / (q.z - p.z)))
+            next.insert((b, a), (v2(at.x, at.y), up))
+        }
+    }
+    let rings: Vec<Vec<V2>> = []
+    while next.len() > 0 {
+        let (ring, at): (Vec<V2>, (u64, u64)) = ([], next.keys_view()[0])
+        while next.remove(at) is .Some((p, to)) { ring.push(p); at = (to.1, to.0); if !next.contains(at) { at = to } }
+        if ring.len() > 2 { rings.push(ring) }
+    }
+    Outline { rings }
+}
+
+/// where parts only touch, in a corner or along an edge, each gets its own corners
+pub fn Solid.apart(s: Solid) -> Solid {
+    // the places in rings where a corner is, and of each place the next one in its ring and its side
+    let (first, next, after, side) = (Vec.filled<u64>(s.corners.len(), NONE), s.names.clone(), s.names.clone(), s.names.clone())
+    for ring in s.rings { for i in ring.first..ring.end {
+        after[i] = if i + 1 == ring.end { ring.first } else { i + 1 }
+        side[i] = ring.side
+        next[i] = first[s.names[i]]
+        first[s.names[i]] = i
+    } }
+    let pairs: Vec<(u64, u64)> = Vec.with_capacity(2 * s.names.len())
+    for i in 0..s.names.len() {
+        // the side across an edge. if there are more, the one that is next through the solid
+        let (a, b, out) = (s.names[i], s.names[after[i]], s.ways[side[i]])
+        let (best, least, at): (u64, f64, u64) = (NONE, std.f64.INFINITY, first[b])
+        while at != NONE {
+            if s.names[after[at]] == a {
+                let way = s.corners[b].minus(s.corners[a])
+                let (here, there) = (out.cross(way), way.cross(s.ways[side[at]]))
+                let turn = std.f64.atan2(-there.dot(out) * way.length(), there.dot(here))
+                if turn < 0.0 { turn += std.f64.TAU }
+                if turn < least { least = turn; best = at }
+            }
+            at = next[at]
+        }
+        if best != NONE { pairs.push((after[i], best)); pairs.push((i, after[best])) }
+    }
+    let name = groups(s.names.len(), pairs)
+    let (out, number, taken) = (s.clone(), Vec.filled<u64>(s.names.len(), NONE), Vec.filled<bool>(s.corners.len(), false))
+    for i in 0..s.names.len() {
+        let (corner, group) = (s.names[i], name[i])
+        if number[group] == NONE {
+            number[group] = if taken[corner] { out.corners.len() } else { corner }
+            if taken[corner] { out.corners.push(s.corners[corner]) } else { taken[corner] = true }
+        }
+        out.names[i] = number[group]
+    }
+    out
+}
+/// its bodies, and the hollows in them
+pub fn Solid.pieces(given: Solid) -> Vec<Solid> {
+    let s = given.apart()
+    let pairs: Vec<(u64, u64)> = Vec.with_capacity(s.names.len() + s.rings.len())
+    let first = Vec.filled<u64>(s.ways.len(), NONE)
+    for ring in s.rings {
+        if first[ring.side] == NONE { first[ring.side] = s.names[ring.first] }
+        for i in ring.first..ring.end { pairs.push((s.names[i], first[ring.side])) }
+    }
+    let name = groups(s.corners.len(), pairs)
+    let place: Map<u64, u64> = Map.new()
+    for one in first { if one != NONE && !place.contains(name[one]) { place.insert(name[one], place.len()) } }
+    if place.len() == 1 { return [s.clone()] }
+    let out = [Solid {} for _ in 0..place.len()]
+    let (number, side, was) = (Vec.filled<u64>(s.corners.len(), NONE), Vec.filled<u64>(place.len(), 0), Vec.filled<u64>(place.len(), NONE))
+    for ring in s.rings {
+        let at = place.lookup(name[first[ring.side]]) ?? 0
+        if was[at] != ring.side { was[at] = ring.side; side[at] = out[at].add_side(s.ways[ring.side]) }
+        for i in ring.first..ring.end {
+            let k = s.names[i]
+            if number[k] == NONE { number[k] = out[at].corners.len(); out[at].corners.push(s.corners[k]) }
+        }
+        out[at].add_ring(side[at], [number[s.names[i]] for i in ring.first..ring.end])
+    }
+    out
+}
+/// how many tunnels go through it, if it is one piece
+pub fn Solid.genus(s: Solid) -> i64 {
+    let mesh = s.apart().mesh().without_unused()
+    1 - (mesh.corners.len().to_i64() - mesh.triangles.len().to_i64() / 2) / 2
+}
+/// without the pieces and hollows that are thinner than this everywhere
+pub fn Solid.without_crumbs(s: Solid, thin: f64) -> Solid {
+    let out = Solid {}
+    for piece in s.pieces() {
+        let surface: f64 = 0.0
+        for ring in piece.rings { surface += piece.across(ring).dot(piece.ways[ring.side]) / 2.0 }
+        if piece.volume().abs() <= thin * surface / 2.0 { continue }  // a plate has its thickness times half its surface
+        let (sides, corners) = (out.ways.len(), out.corners.len())
+        out.ways.append_copy(piece.ways)
+        out.corners.append_copy(piece.corners)
+        for ring in piece.rings { out.add_ring(sides + ring.side, [corners + piece.names[k] for k in ring.first..ring.end]) }
+    }
+    out
+}
+pub fn Solid.convex_hull(s: Solid) -> Solid { hull_of(s.corners) }
+pub fn Solid.triangle_count(s: Solid) -> u64 { s.names.len() }
+/// in triangles with no edge longer than this, moved to where `to` says
+pub fn Solid.bent(s: Solid, longest: f64, to: V3 -> V3 from { to }) -> Solid {
+    let m = s.mesh()
+    let more = true
+    while more {
+        more = false
+        let middle: Map<(u64, u64), u64> = Map.new()
+        for t in m.triangles { for (a, b) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+            if a < b && m.corners[a].minus(m.corners[b]).length() > longest {
+                middle.insert((a, b), m.corners.len())
+                m.corners.push(m.corners[a].plus(m.corners[b]).times(0.5))
+            }
+        } }
+        let old = m.triangles.clone()
+        m.triangles = []
+        for t in old {
+            let ring: Vec<u64> = []
+            let cut: Vec<u64> = []
+            for (a, b) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+                ring.push(a)
+                if middle.lookup(if a < b { (a, b) } else { (b, a) }) is .Some(one) { cut.push(ring.len()); ring.push(one); more = true }
+            }
+            // corners between two cuts come off first
+            if cut.len() == 3 {
+                for (a, b, c) in [(0u64, 1u64, 5u64), (1, 2, 3), (3, 4, 5), (1, 3, 5)] {
+                    m.triangles.push(Triangle { a: ring[a], b: ring[b], c: ring[c] })
+                }
+                continue
+            }
+            let first = if cut.len() > 0 { cut[0] } else { 0 }
+            for i in 2..ring.len() {
+                m.triangles.push(Triangle { a: ring[first], b: ring[(first + i - 1) % ring.len()], c: ring[(first + i) % ring.len()] })
+            }
+        }
+    }
+    for p in mut m.corners { p = to(p) }
+    m.solid()
+}

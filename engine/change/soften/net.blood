@@ -27,7 +27,7 @@ pub struct Net {
 pub const SHARP: f64 = 2.0 * std.f64.PI / FEWEST.to_f64() + SAME  // radians: more than from one side of the coarsest circle to the next
 
 /// how: whether edges are cut round, or filled. seen from inside the solid its inward edges are outward ones
-pub fn net_of(solid: Solid, size: f64, off: f64, how: How) -> Net needs { Kernel } {
+pub fn net_of(solid: Solid, size: f64, off: f64, how: How) -> Net {
     let Mesh { corners: points, triangles: given } = solid.mesh()
     let triangles = if how == .Add { [Triangle { a: t.a, b: t.c, c: t.b } for t in given] } else { given }
     let mesh = Mesh { corners: points, triangles }

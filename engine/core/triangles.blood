@@ -3,7 +3,59 @@ namespace engine
 
 /// triangles between the corners of all rings, counted one ring after the other. counterclockwise rings are filled, the others
 /// are holes. in n log n: a line sweeps down over the corners, and every region it is in keeps those that still see new ones
-pub fn triangulated(rings: Vec<Vec<V2>>) -> Vec<Triangle> needs { C } { swept(rings) ?? triangulated_by_manifold(rings) }
+pub fn triangulated(rings: Vec<Vec<V2>>) -> Vec<Triangle> {
+    let count: u64 = 0  // how many it takes, if no ring is left out
+    for ring in rings { count += ring.len() + (if area_of(ring) > 0.0 { 2 } else { 6 }) }
+    if swept(rings) is .Some(out) && out.len() + 4 * rings.len() == count { out.clone() } else { clipped(rings) }
+}
+
+/// the same for an outline that touches itself, or crosses itself by a hair: whatever it is, each side gets one triangle. holes are
+/// tied to the nearest corner, then the best corner is cut off again and again
+priv fn clipped(rings: Vec<Vec<V2>>) -> Vec<Triangle> {
+    let (all, loops): (Vec<V2>, Vec<Vec<u64>>) = ([], [])
+    for ring in rings { loops.push([all.len() + i for i in 0..ring.len()]); all.append_copy(ring) }
+    let (out, filled, tied): (Vec<Triangle>, Vec<bool>, Vec<bool>) = ([], [area_of(ring) > 0.0 for ring in rings], [false for _ in rings])
+    // the holes last: one that is in nothing is cut up like the others, so that no border stays open
+    for n in 0..2 * loops.len() {
+        let (n, first) = (n % loops.len(), n < loops.len())
+        if filled[n] != first || tied[n] { continue }
+        let left = loops[n].clone()
+        for m in 0..loops.len() {
+            let hole = loops[m]
+            if !filled[n] || filled[m] || tied[m] || !holds(rings[n], all[hole[0]]) { continue }
+            tied[m] = true
+            let (at, from, least): (u64, u64, f64) = (0, 0, std.f64.INFINITY)
+            for i in 0..left.len() {
+                for k in 0..hole.len() { let far = all[left[i]].minus(all[hole[k]]).length(); if far < least { least = far; at = i; from = k } }
+            }
+            let more = left[..at + 1].to_vec()
+            for k in 0..=hole.len() { more.push(hole[(from + k) % hole.len()]) }
+            for i in at..left.len() { more.push(left[i]) }
+            left = move more
+        }
+        while left.len() > 2 {
+            let (best, most): (u64, f64) = (0, -std.f64.INFINITY)
+            for i in 0..left.len() {
+                let (a, b, c) = (all[left[(i + left.len() - 1) % left.len()]], all[left[i]], all[left[(i + 1) % left.len()]])
+                let (size, long) = (b.minus(a).cross(c.minus(a)), b.minus(a).length() + c.minus(b).length() + c.minus(a).length())
+                let good = size / (long * long).max(TINY)
+                if good > 0.0 {
+                    for k in left {
+                        let p = all[k]
+                        if p != a && p != b && p != c && b.minus(a).cross(p.minus(a)) > 0.0 && c.minus(b).cross(p.minus(b)) > 0.0 && a.minus(c).cross(p.minus(c)) > 0.0 {
+                            good -= 1.0
+                            break
+                        }
+                    }
+                }
+                if good > most { most = good; best = i }
+            }
+            out.push(Triangle { a: left[(best + left.len() - 1) % left.len()], b: left[best], c: left[(best + 1) % left.len()] })
+            left = [left[i] for i in 0..left.len() if i != best]
+        }
+    }
+    out
+}
 
 /// a corner on a fine grid, in whole numbers. before and after: in its ring. begins: how many of these two lie below
 @derive(Copy) priv struct Corner { x: f64, y: f64, before: u64, after: u64, begins: u64 }
