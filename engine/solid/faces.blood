@@ -1,0 +1,251 @@
+// a solid from its faces: what lies in one plane becomes one flat again, without corners that nothing needs, and is cut into
+// triangles once
+namespace engine
+
+pub const NONE: u64 = std.u64.MAX  // no corner, side or face
+
+/// a triangle, or what is left of one. first: of its sides. out: the way out of it, of length 1, and far: how far along that it
+/// lies. size: twice the area of the triangle. whole: whether it is still one. base: the longest side of one so thin that it can look anywhere
+@derive(Copy) priv struct Face { first: u64, out: V3, far: f64, size: f64, whole: bool, base: u64 = NONE }
+/// faces side by side: each side is there in both directions, as two numbers of corners. still: triangles that are fine as they are,
+/// and beside: the twins of their sides, or none where a face begins
+pub struct Faces { pub corners: Vec<V3>, faces: Vec<Face> = [], sides: Vec<(u64, u64)> = [], owner: Vec<u64> = [], pub still: Vec<Triangle> = [], pub beside: Vec<u64> = [] }
+
+/// the sides that follow belong to this face. across: twice its area, along the way out
+pub fn Faces.begin(mut f: Faces, across: V3, on: V3, whole: bool) {
+    let size = across.length()
+    let out = across.times(1.0 / size.max(TINY))
+    f.faces.push(Face { first: f.sides.len(), out, far: out.dot(on), size, whole })
+}
+/// so many times, or that often the other way round
+@inline pub fn Faces.side(mut f: Faces, from: u64, to: u64, copies: i64) {
+    if from == to { return }
+    for _ in 0..copies.abs() { f.sides.push(if copies > 0 { (from, to) } else { (to, from) }); f.owner.push(f.faces.len() - 1) }
+}
+/// the same solid with as few triangles as its flats need
+pub fn Mesh.neat(m: Mesh) -> Solid {
+    let f = Faces { corners: [p.on_grid() for p in m.corners] }
+    f.fill(m.triangles)
+    f.solid()
+}
+priv fn Faces.fill(mut f: Faces, triangles: Vec<Triangle>) {
+    f.faces.clear()
+    f.sides.clear()
+    f.owner.clear()
+    for t in triangles {
+        let (p, q, r) = (f.corners[t.a], f.corners[t.b], f.corners[t.c])
+        f.begin(q.minus(p).cross(r.minus(p)), p, true)
+        f.side(t.a, t.b, 1)
+        f.side(t.b, t.c, 1)
+        f.side(t.c, t.a, 1)
+    }
+}
+pub fn Faces.solid(mut f: Faces) -> Solid {
+    let triangles = f.tidied()
+    // a corner that lies on the side across becomes one of the triangle beyond, and that can go on a few times
+    for _ in 0..4u64 {
+        f.fill(triangles)
+        if f.find_thin() == 0 { break }
+        triangles = f.tidied()
+    }
+    closed(f.corners.clone(), f.still.clone(), f.beside.clone(), triangles)
+}
+priv fn Faces.find_thin(mut f: Faces) -> u64 {
+    let (least, count): (f64, u64) = (THIN * box_around(f.corners).size(), 0)
+    for i in 0..f.faces.len() {
+        let Face { first, size, whole, .. } = f.faces[i]
+        if size >= least || !whole || f.count(i) != 3 { continue }
+        let (best, long) = (first, 0.0f64)
+        for side in first..first + 3 {
+            let far = f.corners[f.sides[side].1].minus(f.corners[f.sides[side].0]).length()
+            if far > long { best = side; long = far }
+        }
+        if size < THIN * long { f.faces[i].base = best; count += 1 }
+    }
+    count
+}
+priv fn Faces.tidied(mut f: Faces) -> Vec<Triangle> {
+    f.join_close()
+    let _ = f.find_thin()
+    let twins = twins_of(f.sides, f.corners.len()) { a, b =>
+        angle_between(f.corners[f.sides[a].1].minus(f.corners[f.sides[a].0]), f.faces[f.owner[a]].out, f.faces[f.owner[b]].out)
+    }
+    let flat = f.flats(twins)  // of each face: the first one of its flat
+    let border = [twins[i] == NONE || flat[f.owner[i]] != flat[f.owner[twins[i]]] for i in 0..f.sides.len()]
+    let needed = f.needed(border)
+    for i in 0..twins.len() { if twins[i] == NONE { needed[f.sides[i].0] = true; needed[f.sides[i].1] = true } }  // beside what stays
+    // flats that are as they were keep their triangles
+    let changed = [!face.whole || face.base != NONE for face in f.faces]
+    for i in 0..f.faces.len() { if f.count(i) != 3 { changed[i] = true } }
+    for i in 0..f.sides.len() { if !needed[f.sides[i].0] { changed[f.owner[i]] = true } }
+    for i in 0..flat.len() { if changed[i] { changed[flat[i]] = true } }
+    let triangles: Vec<Triangle> = Vec.with_capacity(f.faces.len())
+    let around: Vec<(u64, u64)> = []  // the flats that change, and their sides
+    for i in 0..f.faces.len() {
+        let first = f.faces[i].first
+        if !changed[flat[i]] {
+            let ((a, b), (c, d)) = (f.sides[first], f.sides[first + 1])
+            triangles.push(Triangle { a, b, c: if b == c { d } else { c } })
+            continue
+        }
+        for side in first..first + f.count(i) { if border[side] { around.push((flat[i], side)) } }
+    }
+    around.sort_unstable()
+    let first = Vec.filled<u64>(f.corners.len(), NONE)
+    let start: u64 = 0
+    while start < around.len() {
+        let end = start
+        while end < around.len() && around[end].0 == around[start].0 { end += 1 }
+        let out = f.faces[around[start].0].out
+        let sides = [f.sides[one.1] for one in around[start..end]]
+        let whole = rings_of(sides, mut first) { i => f.corners[i].seen_along(out) }
+        let rings: Vec<Vec<u64>> = [f.without_spikes([i for i in ring if needed[i]], mut triangles) for ring in whole]
+        rings.retain() { ring => ring.len() > 2 }
+        if filled([[f.corners[i].seen_along(out) for i in ring] for ring in rings]) is .Some(inside) {
+            let all: Vec<u64> = []
+            for ring in rings { all.append_copy(ring) }
+            for t in inside { triangles.push(Triangle { a: all[t.a], b: all[t.b], c: all[t.c] }) }
+        } else { f.untangle(rings, f.faces[around[start].0], mut triangles) }
+        start = end
+    }
+    triangles.retain() { t => t.a != t.b && t.b != t.c && t.c != t.a }
+    triangles
+}
+priv fn Faces.count(f: Faces, i: u64) -> u64 { (if i + 1 < f.faces.len() { f.faces[i + 1].first } else { f.sides.len() }) - f.faces[i].first }
+
+/// as seen from where a way comes from, but slanted: so all numbers stay the same
+@inline pub fn V3.seen_along(p: V3, out: V3) -> V2 {
+    let most = out.largest()
+    if out.z.abs() == most { if out.z > 0.0 { v2(p.x, p.y) } else { v2(p.y, p.x) } }
+    else if out.x.abs() == most { if out.x > 0.0 { v2(p.y, p.z) } else { v2(p.z, p.y) } }
+    else if out.y > 0.0 { v2(p.z, p.x) } else { v2(p.x, p.z) }
+}
+
+/// where rings of a flat cross each other: what they go around twice, once each way, is a gap or a skin without thickness and goes. sides
+/// get new corners for that. to the triangles beyond them they are still whole, and what lies between is for the next round again
+priv fn Faces.untangle(mut f: Faces, rings: Vec<Vec<u64>>, plane: Face, mut triangles: Vec<Triangle>) {
+    let known: Map<(u64, u64), u64> = Map.new()
+    let (ends, sides): (Vec<(u64, u64)>, Vec<(V2, V2)>) = ([], [])
+    for ring in rings { for i in 0..ring.len() {
+        let (from, to) = (ring[i], ring[(i + 1) % ring.len()])
+        let (a, b) = (f.corners[from].seen_along(plane.out), f.corners[to].seen_along(plane.out))
+        known.insert((a.x.to_bits(), a.y.to_bits()), from)
+        ends.push((from, to))
+        sides.push((a, b))
+    } }
+    let (inside, paths) = untangled(sides)
+    for t in inside { triangles.push(Triangle { a: f.corner_at(t[0], plane, mut known), b: f.corner_at(t[1], plane, mut known), c: f.corner_at(t[2], plane, mut known) }) }
+    for i in 0..paths.len() {  // from the start to the end and back over the places between. where corners share a place, these are others
+        let (a, last) = ends[i]
+        for back in 1..=paths[i].len() {
+            let next = f.corner_at(paths[i][paths[i].len() - back], plane, mut known)
+            if a != last && last != next && next != a { triangles.push(Triangle { a, b: last, c: next }) }
+            last = next
+        }
+    }
+}
+priv fn Faces.corner_at(mut f: Faces, p: V2, plane: Face, mut known: Map<(u64, u64), u64>) -> u64 {
+    let key = (p.x.to_bits(), p.y.to_bits())
+    if known.lookup(key) is .Some(i) { return i }
+    known.insert(key, f.corners.len())
+    f.corners.push(p.back_on(plane.out, plane.far).on_grid())
+    f.corners.len() - 1
+}
+/// where a ring goes back the way it came, the corner there goes. what lay between is a triangle without width, for the next round
+priv fn Faces.without_spikes(f: Faces, move ring: Vec<u64>, mut triangles: Vec<Triangle>) -> Vec<u64> {
+    let (i, left): (u64, u64) = (0, ring.len())  // how many corners are not looked at since the last change
+    while left > 0 && ring.len() > 2 {
+        i = i % ring.len()
+        let before = (i + ring.len() - 1) % ring.len()
+        let (a, b, c) = (ring[before], ring[i], ring[(i + 1) % ring.len()])
+        let (one, two) = (f.corners[b].minus(f.corners[a]), f.corners[c].minus(f.corners[b]))
+        left -= 1
+        if one.dot(two) < 0.0 && one.cross(two).length() < THIN * one.length().max(two.length()) {
+            if a != c { triangles.push(Triangle { a, b, c }) }
+            let _ = ring.try_remove(i)
+            i = i + ring.len() - 1
+            left = std.num.min(left + 2, ring.len())
+        } else { i += 1 }
+    }
+    ring
+}
+/// the place in a plane that is seen there. out: the way out of the plane, and far: how far along that it lies
+pub fn V2.back_on(p: V2, out: V3, far: f64) -> V3 {
+    let most = out.largest()
+    let q = if (if out.z.abs() == most { out.z } else if out.x.abs() == most { out.x } else { out.y }) > 0.0 { p } else { v2(p.y, p.x) }
+    if out.z.abs() == most { v3(q.x, q.y, (far - q.x * out.x - q.y * out.y) / out.z) }
+    else if out.x.abs() == most { v3((far - q.x * out.y - q.y * out.z) / out.x, q.x, q.y) }
+    else { v3(q.y, (far - q.y * out.x - q.x * out.z) / out.y, q.x) }
+}
+/// corners at the two ends of a side that is next to nothing become one
+priv fn Faces.join_close(mut f: Faces) {
+    let close: Vec<(u64, u64)> = []
+    for side in f.sides {
+        let way = f.corners[side.1].minus(f.corners[side.0])
+        if way.dot(way) < THIN * THIN { close.push(side) }
+    }
+    if close.len() == 0 { return }
+    let stays = Vec.filled<bool>(f.corners.len(), false)
+    for t in f.still { for i in [t.a, t.b, t.c] { stays[i] = true } }
+    let name = groups_around(stays, f.corners.len(), close)
+    let old = Faces { corners: [], faces: std.mem.take(mut f.faces), sides: std.mem.take(mut f.sides) }
+    f.owner.clear()
+    for i in 0..old.faces.len() {
+        f.faces.push(Face { first: f.sides.len(), ..old.faces[i] })
+        for side in old.sides[old.faces[i].first..old.faces[i].first + old.count(i)] { f.side(name[side.0], name[side.1], 1) }
+    }
+}
+
+/// for each face the first one of those that lie in one plane with it and hang together, also if they look the other way. the largest are first, as their planes are known best
+priv fn Faces.flats(f: Faces, twins: [u64]) -> Vec<u64> {
+    let out = Vec.filled<u64>(f.faces.len(), NONE)
+    let (left, least): (u64, f64) = (f.faces.len(), 0.0)
+    for face in f.faces { least = least.max(face.size) }
+    let todo: Vec<u64> = []
+    while left > 0 {
+        least = if least > TINY { least / 64.0 } else { 0.0 }
+        for i in 0..f.faces.len() {
+            if out[i] != NONE || f.faces[i].size < least { continue }
+            let plane = f.faces[i]
+            out[i] = i
+            left -= 1
+            todo.push(i)
+            while todo.try_pop() is .Some(at) {
+                for side in f.faces[at].first..f.faces[at].first + f.count(at) {
+                    if twins[side] == NONE { continue }
+                    let next = f.owner[twins[side]]
+                    let fits = if f.faces[next].base != NONE { f.faces[next].base == twins[side] } else { f.lies_in(next, plane) }
+                    if out[next] == NONE && fits { out[next] = i; left -= 1; todo.push(next) }
+                }
+            }
+        }
+    }
+    out
+}
+priv fn Faces.lies_in(f: Faces, i: u64, plane: Face) -> bool {
+    let face = f.faces[i]
+    let sides = f.sides[face.first..face.first + f.count(i)]
+    if face.out.dot(plane.out).abs() < 0.999 {
+        let long: f64 = 0.0
+        for side in sides { long = long.max(f.corners[side.1].minus(f.corners[side.0]).length()) }
+        if face.size > 100.0 * THIN * long { return false }  // a thinner one can look anywhere
+    }
+    for side in sides { if (f.corners[side.0].dot(plane.out) - plane.far).abs() > THIN { return false } }
+    true
+}
+/// the corners where flats end, but not those in the middle of a straight edge between two of them
+priv fn Faces.needed(f: Faces, border: [bool]) -> Vec<bool> {
+    let count = Vec.filled<u32>(f.corners.len(), 0)
+    let ends = Vec.filled<[u64; 2]>(f.corners.len(), [0, 0])
+    for i in 0..border.len() { if border[i] {
+        let (from, to) = f.sides[i]
+        if count[from] < 2 { ends[from][count[from].to_u64()] = to }
+        count[from] += 1
+    } }
+    [count[i] > 2 || count[i] == 2 && !f.is_between(i, ends[i][0], ends[i][1]) for i in 0..count.len()]
+}
+priv fn Faces.is_between(f: Faces, i: u64, a: u64, b: u64) -> bool {
+    let (one, two) = (f.corners[a].minus(f.corners[i]), f.corners[b].minus(f.corners[i]))
+    let way = two.minus(one)
+    one.dot(two) < 0.0 && one.cross(two).length() < 4.0 / GRID * way.length()
+}

@@ -3,16 +3,16 @@ namespace engine
 
 /// the corners turn, so there have to be enough of them. at the distance r from the axis a straight line that turns by a is off by
 /// up to r * a ** 2 / 8, and a line across, of length s, whose ends turn by a leaves a surface off by s * a / 4
-pub fn Shape.twisted(shape: Shape, angle: f64, off: f64) -> Shape needs { Kernel } {
+pub fn Shape.twisted(shape: Shape, angle: f64, off: f64) -> Shape {
     let .Some(solid) = shape.solid else { return Shape {} }
-    if solid.triangle_count() == 0 { return Shape { solid: .Some(solid) } }  // all of it was cut away
-    let Box { low, high } = solid.box()
+    if solid.mesh.triangles.len() == 0 { return Shape { solid: .Some(solid.clone()) } }  // all of it was cut away
+    let Box { low, high } = solid.box
     let far = low.x.abs().max(high.x.abs()).hypot(low.y.abs().max(high.y.abs()))
     let most = (8.0 * off / far).sqrt()  // from one layer to the next
     let turn = angle / (high.z - low.z)
     if solid.layers(off / 100.0, 4.0 * off / most) is .Some((points, levels)) {
         let out = stacked(points.all, levels, turn, most)
-        if out.triangle_count() > 0 { return Shape { solid: .Some(out) } }
+        if out.mesh.triangles.len() > 0 { return Shape { solid: .Some(out) } }
     }
     let step = (4.0 * off / turn.abs()).sqrt().min(most / turn.abs())
     let turned = solid.refined(step).warped() { p => p.turned(turn * (p.z - low.z)) }
@@ -25,7 +25,7 @@ priv fn V3.turned(p: V3, angle: f64) -> V3 {
 
 /// the layers as one mesh, turned by `turn` for each mm above the lowest level, from one row of corners to the next by `most`.
 /// each row has all points, and at a level the walls below, those above and the faces between them share one row
-priv fn stacked(points: Vec<V2>, levels: Vec<Level>, turn: f64, most: f64) -> Solid needs { Kernel } {
+priv fn stacked(points: Vec<V2>, levels: Vec<Level>, turn: f64, most: f64) -> Solid {
     let count = points.len()
     let corners: Vec<V3> = []
     let triangles: Vec<Triangle> = []
@@ -54,10 +54,10 @@ priv fn stacked(points: Vec<V2>, levels: Vec<Level>, turn: f64, most: f64) -> So
             }
         } }
     }
-    Mesh { corners, triangles }.without_unused().solid()
+    Mesh { corners, triangles }.solid()
 }
 /// triangles between the points of these rings
-priv fn triangles_in(points: Vec<V2>, rings: Vec<Vec<u64>>) -> Vec<Triangle> needs { C } {
+priv fn triangles_in(points: Vec<V2>, rings: Vec<Vec<u64>>) -> Vec<Triangle> {
     let at: Vec<u64> = []
     for ring in rings { at.append_copy(ring) }
     [Triangle { a: at[t.a], b: at[t.b], c: at[t.c] } for t in triangulated([[points[i] for i in ring] for ring in rings])]

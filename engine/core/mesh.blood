@@ -9,63 +9,11 @@ pub struct Mesh { pub corners: Vec<V3>, pub triangles: Vec<Triangle> }
 pub fn Mesh.across(m: Mesh, t: Triangle) -> V3 {
     m.corners[t.b].minus(m.corners[t.a]).cross(m.corners[t.c].minus(m.corners[t.a]))
 }
-/// without corners that no triangle has
-pub fn Mesh.without_unused(m: Mesh) -> Mesh {
-    let corners: Vec<V3> = []
-    let place = Vec.filled<u64>(m.corners.len(), std.u64.MAX)
-    for t in m.triangles { for i in [t.a, t.b, t.c] {
-        if place[i] == std.u64.MAX { place[i] = corners.len(); corners.push(m.corners[i]) }
-    } }
-    Mesh { corners, triangles: [Triangle { a: place[t.a], b: place[t.b], c: place[t.c] } for t in m.triangles] }
+@inline pub fn Triangle.corner(t: Triangle, i: u64) -> u64 { match i { 0 => t.a, 1 => t.b, _ => t.c } }
+@inline pub fn Triangle.with_corner(t: Triangle, i: u64, to: u64) -> Triangle {
+    match i { 0 => Triangle { a: to, b: t.b, c: t.c }, 1 => Triangle { a: t.a, b: to, c: t.c }, _ => Triangle { a: t.a, b: t.b, c: to } }
 }
-/// how many separate pieces it has
-pub fn Mesh.piece_count(m: Mesh) -> u64 {
-    let pairs: Vec<(u64, u64)> = Vec.with_capacity(2 * m.triangles.len())
-    for t in m.triangles { pairs.push((t.a, t.b)); pairs.push((t.a, t.c)) }
-    let name = groups(m.corners.len(), pairs)
-    let out: u64 = 0
-    for i in 0..name.len() { if name[i] == i { out += 1 } }
-    out
-}
-
-/// takes away triangles that lie back to back, two with the same corners the other way round: a wall or slit without width,
-/// which a boolean leaves where faces lie on each other. false, and nothing done, if there is none, or if joining what was
-/// beside them would not leave each edge with one triangle on each side
-pub fn Mesh.unfold(mut m: Mesh) -> bool {
-    // a number for each triangle that does not depend on where it starts, so that only pairs with the same one need a look
-    let marks = [mark(p) for p in m.corners]
-    let first: Map<u64, u64> = Map.new()
-    let gone = Vec.filled<bool>(m.triangles.len(), false)
-    let welds: Vec<(u64, u64)> = []
-    for i in 0..m.triangles.len() {
-        let t = m.triangles[i]
-        let key = added(added(marks[t.a], marks[t.b]), marks[t.c])
-        let k = first.get(key) ?? i
-        if k == i { first.insert(key, i); continue }
-        let (p, q, r) = (m.corners[t.a], m.corners[t.b], m.corners[t.c])
-        if gone[k] || p == q || q == r || r == p { continue }
-        let o = m.triangles[k]
-        for turned in [(o.a, o.c, o.b), (o.c, o.b, o.a), (o.b, o.a, o.c)] {
-            let (a, b, c) = turned
-            if m.corners[a] == p && m.corners[b] == q && m.corners[c] == r {
-                gone[i] = true
-                gone[k] = true
-                welds.push((t.a, a)); welds.push((t.b, b)); welds.push((t.c, c))
-                break
-            }
-        }
-    }
-    if welds.len() == 0 { return false }
-    let name = groups(m.corners.len(), welds)
-    let left = [Triangle { a: name[m.triangles[i].a], b: name[m.triangles[i].b], c: name[m.triangles[i].c] }
-        for i in 0..m.triangles.len() if !gone[i]]
-    let edges: Set<(u64, u64)> = Set.new()
-    for t in left { for edge in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
-        if edge.0 == edge.1 || !edges.insert(edge) { return false }
-    } }
-    m.triangles = move left
-    true
-}
-priv fn mark(p: V3) -> u64 { mixed(mixed(mixed((p.x + 0.0).to_bits()), (p.y + 0.0).to_bits()), (p.z + 0.0).to_bits()) }
-@overflow(wrap) priv fn mixed(a: u64, b: u64 = 0) -> u64 { let x = (a + b) * 0x9e3779b97f4a7c15; x ^ (x >> 29) }
-@overflow(wrap) priv fn added(a: u64, b: u64) -> u64 { a + b }
+/// the corner where a side begins. side 3 * i + k goes from corner k of triangle i to the next one
+@inline pub fn Mesh.start(m: Mesh, side: u64) -> u64 { m.triangles[side / 3].corner(side % 3) }
+@inline pub fn next_side(side: u64) -> u64 { if side % 3 == 2 { side - 2 } else { side + 1 } }
+pub fn Mesh.boxes(m: Mesh) -> Vec<Box> { [empty_box().with(m.corners[t.a]).with(m.corners[t.b]).with(m.corners[t.c]) for t in m.triangles] }

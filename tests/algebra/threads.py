@@ -8,7 +8,7 @@ done = {}
 
 def work(thread):
     for i in range(3):
-        done[thread, i] = soften(Cube(5 + i) - Disc(1) * Line(z=20)) + Cube(1) * (0, 0, 4)
+        done[thread, i] = soften(Cube(5 + i) - Disc(1) * Line(z=20), .7) + Cube(1) * (0, 0, 4)
 
 
 threads = [threading.Thread(target=work, args=(t,)) for t in range(4)]

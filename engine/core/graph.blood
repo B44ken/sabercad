@@ -20,7 +20,7 @@ pub enum Make {
     Revolve { a: u64, angle: f64 }
     Twist { a: u64, angle: f64 }
     Shrink { a: u64, by: f64 }
-    Soften { a: u64, by: f64, inside: bool }
+    Soften { a: u64, deep: f64, by: f64 }
 }
 
 /// a shape as drawn for something that makes it this much larger later. fine: how much that can be before its circles need more sides
@@ -65,7 +65,7 @@ priv fn Make.is_round(make: Make) -> bool {
 pub fn Graph.known_kind(g: Graph, make: Make) -> Option<Kind> {
     match make {
         .Add { a, b } => if g.go_together(a, b) { .Some(g.nodes[a].kind.clone()) } else { .None },
-        .Cut { a, .. } | .Soften { a, .. } => .Some(g.nodes[a].kind.clone()),
+        .Cut { a, .. } => .Some(g.nodes[a].kind.clone()),
         .Sphere { .. } | .Cone { .. } | .Thread { .. } | .Twist { .. } => .Some(Kind { solid: true }),
         .Disc { .. } | .Text { .. } => .Some(Kind { planes: [ground()] }),
         .Arc(_) | .Spline { .. } => .Some(Kind { curves: true }),
@@ -102,15 +102,15 @@ pub fn Graph.go_together(g: Graph, a: u64, b: u64) -> bool {
 }
 
 /// a shape that needs no others
-pub fn Graph.given(mut g: Graph, shape: Shape) -> u64 needs { Kernel } {
+pub fn Graph.given(mut g: Graph, move shape: Shape) -> u64 {
     let id = g.insert(.Given, shape.kind())
-    g.keep(id, 1.0, std.f64.INFINITY, shape)
+    g.nodes[id].drawn.push(Drawn { larger: 1.0, fine: std.f64.INFINITY, shape })
     id
 }
 
 /// a shape that is drawn when something needs it, unless its dimension is not clear before. what can still go wrong in
 /// drawn_from must not have a known kind, as mistakes have to show right away
-pub fn Graph.made(mut g: Graph, move make: Make) -> u64 needs { Kernel } fails { Bad } {
+pub fn Graph.made(mut g: Graph, move make: Make) -> u64 fails { Bad } {
     match g.known_kind(make) {
         .Some(kind) => g.insert(move make, move kind),
         .None => {
@@ -153,7 +153,7 @@ priv fn Graph.forget_key(mut g: Graph, id: u64) {
 }
 
 pub fn Graph.hold(mut g: Graph, id: u64) -> u64 { g.nodes[id].held += 1; id }
-pub fn Graph.release(mut g: Graph, id: u64) needs { C } {
+pub fn Graph.release(mut g: Graph, id: u64) {
     g.nodes[id].held -= 1
     if g.nodes[id].held + g.nodes[id].parents == 0 { g.sweep([id]) }
 }
@@ -167,15 +167,9 @@ priv fn Graph.let_go(mut g: Graph, args: Vec<u64>) -> Vec<u64> {
     out
 }
 /// throws these away, and what only they needed
-priv fn Graph.sweep(mut g: Graph, move todo: Vec<u64>) needs { C } {
+priv fn Graph.sweep(mut g: Graph, move todo: Vec<u64>) {
     while todo.try_pop() is .Some(id) {
-        let node = g.nodes[id]
-        for drawn in node.drawn {
-            for flat in drawn.shape.flats { C.outline_delete(flat.outline) }
-            if drawn.shape.solid is .Some(solid) { C.solid_delete(solid) }
-            if drawn.shape.column is .Some(column) { C.outline_delete(column.flat.outline) }
-        }
-        let args = node.make.args()
+        let args = g.nodes[id].make.args()
         g.nodes[id].drawn = []
         g.forget_key(id)
         g.nodes[id].make = .Given
@@ -184,7 +178,7 @@ priv fn Graph.sweep(mut g: Graph, move todo: Vec<u64>) needs { C } {
     }
 }
 /// a shape that is never drawn again needs what it is made from no more
-pub fn Graph.forget_make(mut g: Graph, id: u64) needs { C } {
+pub fn Graph.forget_make(mut g: Graph, id: u64) {
     let args = g.nodes[id].make.args()
     g.forget_key(id)
     g.nodes[id].make = .Given

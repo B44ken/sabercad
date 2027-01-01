@@ -42,7 +42,7 @@ pub fn thread(radius: f64, pitch: f64, length: f64, off: f64) -> Mesh {
             if z == other && (z == 0.0 || z == length) { triangles.push(Triangle { a: q, b: p, c: if z == 0.0 { low } else { high } }) }
         }
     } }
-    Mesh { corners: t.corners.clone(), triangles }.without_unused()
+    Mesh { corners: t.corners.clone(), triangles }
 }
 
 /// between: the corners made so far where a side was cut

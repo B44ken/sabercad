@@ -38,16 +38,16 @@ pub fn letters_of(font: [u8], text: str, size: f64) -> Vec<Vec<Vec<Pull>>> fails
 }
 
 /// in the middle, with curves this fine
-pub fn text_outline(letters: Vec<Vec<Vec<Pull>>>, off: f64) -> Outline needs { Kernel } {
+pub fn text_outline(letters: Vec<Vec<Vec<Pull>>>, off: f64) -> Outline {
     let outlines: Vec<Outline> = []
     for letter in letters {
         let rings = [smooth(ring, off) for ring in letter]
         for ring in mut rings { ring.reverse() }  // TrueType goes clockwise
         if rings.len() > 0 { outlines.push(outline_of(rings)) }
     }
-    let outline = boolean_flat(outlines, .Add)
+    let outline = joined(outlines)
     let box = empty_box()
-    for p in all_of(outline.rings()) { box = box.with(v3(p.x, p.y, 0.0)) }
+    for p in all_of(outline.rings) { box = box.with(v3(p.x, p.y, 0.0)) }
     outline.moved(v2(-(box.low.x + box.high.x) / 2.0, -(box.low.y + box.high.y) / 2.0))
 }
 priv fn smooth(pulls: Vec<Pull>, off: f64) -> Vec<V2> {

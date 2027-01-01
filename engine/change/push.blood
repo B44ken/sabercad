@@ -4,17 +4,16 @@ namespace engine
 /// every point of the solid plus every point from none to `way`. the faces that look along the way are sorted into groups of
 /// which no two pass through the same space. each group, the same moved by `way` and walls along its edge are then one closed
 /// solid, however many pieces the group is in, and all that is left is to join those to the solid
-pub fn pushed_along(solid: Solid, way: V3) -> Solid needs { Kernel } {
-    let mesh = solid.mesh()
+pub fn pushed_along(solid: Solid, way: V3) -> Solid {
+    let mesh = solid.mesh
     let front: Vec<Triangle> = []
     for t in mesh.triangles {
         let across = mesh.across(t)
         if across.dot(way) > SHARE * across.length() * way.length() { front.push(t) }
     }
-    if front.len() == 0 { return solid }
+    if front.len() == 0 { return solid.clone() }
     let sweeps = [prisms(mesh.corners, group, way).solid() for group in apart_along(mesh.corners, front, way)]
-    // the sweeps first and the solid then: so manifold leaves fewer of the walls that two groups share in the result
-    boolean([solid, boolean(sweeps, .Add)], .Add).without_crumbs(SAME)  // joining faces that lie on each other leaves thinner pieces behind
+    solid.plus(union_of(sweeps)).without_crumbs(SAME)
 }
 
 /// a triangle as seen along the way, and from how far to how far along it goes
@@ -22,7 +21,6 @@ pub fn pushed_along(solid: Solid, way: V3) -> Solid needs { Kernel } {
 
 /// the number of an edge from one corner to another
 @inline priv fn edge(a: u64, b: u64) -> u64 { (a << 32) | b }
-@inline priv fn corner_of(t: Triangle, i: u64) -> u64 { match i { 0 => t.a, 1 => t.b, _ => t.c } }
 
 /// the front triangles in groups, within which what they pass through does not overlap
 priv fn apart_along(corners: [V3], front: [Triangle], way: V3) -> Vec<Vec<Triangle>> {
@@ -85,7 +83,7 @@ priv fn neighbors_first(triangles: [Triangle]) -> Vec<u64> {
     let beside: Map<u64, u64> = Map.new()
     for i in 0..triangles.len() {
         let t = triangles[i]
-        for k in 0..3 { beside.insert(edge(corner_of(t, k), corner_of(t, (k + 1) % 3)), i) }
+        for k in 0..3 { beside.insert(edge(t.corner(k), t.corner((k + 1) % 3)), i) }
     }
     let out: Vec<u64> = Vec.with_capacity(triangles.len())
     let found = Vec.filled<bool>(triangles.len(), false)
@@ -98,7 +96,7 @@ priv fn neighbors_first(triangles: [Triangle]) -> Vec<u64> {
             let t = triangles[out[next]]
             next += 1
             for k in 0..3 {
-                let i = beside.get(edge(corner_of(t, (k + 1) % 3), corner_of(t, k))) ?? triangles.len()
+                let i = beside.get(edge(t.corner((k + 1) % 3), t.corner(k))) ?? triangles.len()
                 if i < triangles.len() && !found[i] {
                     found[i] = true
                     out.push(i)
@@ -146,14 +144,14 @@ priv fn prisms(corners: [V3], triangles: [Triangle], way: V3) -> Mesh {
     let beside: Map<u64, u64> = Map.new()
     for i in 0..triangles.len() {
         let t = triangles[i]
-        for k in 0..3 { beside.insert(edge(corner_of(t, k), corner_of(t, (k + 1) % 3)), 3 * i + k) }
+        for k in 0..3 { beside.insert(edge(t.corner(k), t.corner((k + 1) % 3)), 3 * i + k) }
     }
     let count = 3 * triangles.len()
     let rim = Vec.filled<bool>(count, false)
     let pairs: Vec<(u64, u64)> = []
     for i in 0..count {
         let t = triangles[i / 3]
-        let (a, b) = (corner_of(t, i % 3), corner_of(t, (i + 1) % 3))
+        let (a, b) = (t.corner(i % 3), t.corner((i + 1) % 3))
         let other = beside.get(edge(b, a)) ?? count
         if other < count { pairs.push((i, other - other % 3 + (other + 1) % 3)) } else { rim[i] = true }
     }
@@ -162,7 +160,7 @@ priv fn prisms(corners: [V3], triangles: [Triangle], way: V3) -> Mesh {
     let own: Vec<u64> = []  // which corner of the solid each new one is
     for i in 0..count { if name[i] == i {
         number[i] = own.len()
-        own.push(corner_of(triangles[i / 3], i % 3))
+        own.push(triangles[i / 3].corner(i % 3))
     } }
     let q = own.len()
     let made: Vec<V3> = [corners[i] for i in own]

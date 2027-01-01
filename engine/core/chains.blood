@@ -52,7 +52,7 @@ pub fn Graph.needed(g: Graph, id: u64, larger: f64) -> Vec<(u64, f64)> {
     [(a, g.fine(a, inner)) for a in g.nodes[id].make.args()]
 }
 
-pub fn Graph.worked_out(g: Graph, id: u64, larger: f64) -> Shape needs { Kernel } fails { Bad } {
+pub fn Graph.worked_out(g: Graph, id: u64, larger: f64) -> Shape fails { Bad } {
     if !g.is_step(id) { return drawn_from(g.nodes[id].make, [g.drawn(one.0, one.1) for one in g.needed(id, larger)], g.nodes[id].off / larger)? }
     let chain = g.chain(id, larger)
     let base = g.drawn(chain.base, chain.larger)
@@ -61,7 +61,7 @@ pub fn Graph.worked_out(g: Graph, id: u64, larger: f64) -> Shape needs { Kernel 
 }
 /// moves along the way are passed on to what is added or cut. what only shifts is shifted first, so that numbers stay exact.
 /// what turns is turned last, as faces along the axes are easier
-priv fn Graph.solid_chain(g: Graph, chain: Chain, base: view Shape) -> Shape needs { Kernel } {
+priv fn Graph.solid_chain(g: Graph, chain: Chain, base: view Shape) -> Shape {
     let turns = chain.way.turn != identity()
     let inverse = chain.way.turn.inverse()
     let back = Placing { turn: inverse, move_by: V3 {}.minus(chain.way.move_by.at(inverse)) }
@@ -76,15 +76,15 @@ priv fn Graph.solid_chain(g: Graph, chain: Chain, base: view Shape) -> Shape nee
     }
     if turns { shape.placed(chain.way) } else { shape }
 }
-priv fn Graph.flat_chain(g: Graph, chain: Chain, base: view Shape) -> Shape needs { Kernel } {
+priv fn Graph.flat_chain(g: Graph, chain: Chain, base: view Shape) -> Shape {
     if base.flats.len() == 0 { return Shape {} }
     let Flat { outline, plane } = base.flats[0].placed(chain.way)
     for steps in chain.groups() {
-        let all: Vec<Outline> = [outline]
+        let others: Vec<Outline> = []
         for step in steps {
-            for flat in g.drawn(step.other, step.larger).flats { all.push(plane.view(flat.placed(step.way))) }
+            for flat in g.drawn(step.other, step.larger).flats { others.push(plane.view(flat.placed(step.way))) }
         }
-        outline = boolean_flat(all, steps[0].how)
+        outline = outline.combined(others, steps[0].how)
     }
     Shape { flats: [Flat { outline, plane }] }
 }

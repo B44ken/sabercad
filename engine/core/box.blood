@@ -7,12 +7,17 @@ pub fn empty_box() -> Box {
     let far = std.f64.INFINITY
     Box { low: v3(far, far, far), high: v3(-far, -far, -far) }
 }
-pub fn Box.with(a: Box, p: V3) -> Box { Box { low: a.low.low(p), high: a.high.high(p) } }
-pub fn Box.meets(a: Box, b: Box) -> bool {
-    a.low.x <= b.high.x && a.low.y <= b.high.y && a.low.z <= b.high.z && b.low.x <= a.high.x && b.low.y <= a.high.y && b.low.z <= a.high.z
+@inline pub fn Box.with(a: Box, p: V3) -> Box { Box { low: a.low.low(p), high: a.high.high(p) } }
+@inline pub fn Box.around(a: Box, b: Box) -> Box { Box { low: a.low.low(b.low), high: a.high.high(b.high) } }
+@inline pub fn Box.meets(a: Box, b: Box) -> bool {
+    let gap = a.low.minus(b.high).high(b.low.minus(a.high))  // one question instead of six
+    more(more(gap.x, gap.y), gap.z) <= 0.0
 }
+@inline pub fn Box.contains(a: Box, p: V3) -> bool { a.with(p) == a }
+pub fn Box.size(a: Box) -> f64 { a.high.minus(a.low).length() }
 pub fn Box.holds(a: Box, b: Box) -> bool { a.with(b.low).with(b.high) == a }
 pub fn Box.wider(a: Box, by: f64) -> Box {
     let more = v3(by, by, by)
     Box { low: a.low.minus(more), high: a.high.plus(more) }
 }
+pub fn box_around(corners: [V3]) -> Box { let out = empty_box(); for p in corners { out = out.with(p) }; out }

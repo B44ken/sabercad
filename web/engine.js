@@ -2,19 +2,20 @@
 const BROKEN = 'a mistake in the engine of saber itself, please report it. The engine has to be loaded again'
 
 export async function load() {
-  const { instance: { exports: c } } = await WebAssembly.instantiate(await file(), { env: { emscripten_notify_memory_growth() {} } })
-  c._initialize()
+  const { instance: { exports: c } } = await WebAssembly.instantiate(await file())
+  c.__wasm_call_ctors()
   const graph = c.saber_open()
   let broken = false
 
+  const room = size => c.blood_alloc(size || 1, 16) >>> 0
   // calls with lists that lie in the engine's memory meanwhile, each as its place and its length
   function call(name, ...lists) {
     if (broken) throw new Error(BROKEN)
-    const places = lists.map(list => c.malloc(list.byteLength || 1) >>> 0)
+    const places = lists.map(list => room(list.byteLength))
     try {
       lists.forEach((list, i) => new Uint8Array(c.memory.buffer, places[i]).set(bytes(list)))
       const out = Number(c[name](graph, ...lists.flatMap((list, i) => [places[i], list.length])))
-      for (const place of places) c.free(place)
+      lists.forEach((list, i) => c.blood_free(places[i], list.byteLength || 1))
       return out
     } catch (error) {
       broken = true
@@ -26,10 +27,10 @@ export async function load() {
     return out
   }
   function answer(size) {
-    const place = c.malloc(size || 1) >>> 0
+    const place = room(size)
     c.saber_answer(graph, place, size)
     const out = new Uint8Array(c.memory.buffer, place, size).slice()
-    c.free(place)
+    c.blood_free(place, size || 1)
     return out
   }
   return {

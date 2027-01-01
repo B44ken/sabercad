@@ -5,7 +5,7 @@ namespace engine
 priv struct Parts { points: Vec<V3> = [], curves: Vec<Vec<V3>> = [], flats: Vec<Flat> = [], solids: Vec<Solid> = [], columns: Vec<Shape> = [] }
 
 /// a * b: every point of a plus every point of b
-pub fn product(a: Shape, b: Shape, off: f64) -> Shape needs { Kernel } {
+pub fn product(a: Shape, b: Shape, off: f64) -> Shape {
     let out = Parts {}
     let thin: Vec<Line> = []
     for p in a.points { for q in b.points { out.points.push(p.plus(q)) } }
@@ -18,31 +18,33 @@ pub fn product(a: Shape, b: Shape, off: f64) -> Shape needs { Kernel } {
     }
     for one in a.flats { for two in b.flats {
         if one.plane.rows.z.dot(two.plane.rows.z).abs() > 1.0 - SHARE {
-            let seen = one.plane.view(Flat { outline: two.outline, plane: Plane { rows: two.plane.rows, origin: one.plane.origin } })
+            let seen = one.plane.view(Flat { outline: two.outline.clone(), plane: Plane { rows: two.plane.rows, origin: one.plane.origin } })
             let others = seen.convex_pieces()
             let hulls: Vec<Outline> = []
             for p in one.outline.convex_pieces() { for q in others { hulls.push(hull_outline(sums(p, q) { a, b => a.plus(b) })) } }
-            out.flats.push(Flat { outline: boolean_flat(hulls, .Add), plane: one.plane.moved(two.plane.origin) })
+            out.flats.push(Flat { outline: joined(hulls), plane: one.plane.moved(two.plane.origin) })
         } else {
             for p in one.outline.convex_pieces() { for q in two.outline.convex_pieces() {
                 out.solids.push(hull_of(sums(p, q) { a, b => one.plane.in_space(a).plus(two.plane.in_space(b)) }))
             } }
         }
     } }
-    if a.solid is .Some(one) && b.solid is .Some(two) && one.triangle_count() > 0 && two.triangle_count() > 0 {
-        out.solids.push(if b.ball is .Some(ball) { times_ball(one, ball, off) } else if a.ball is .Some(ball) { times_ball(two, ball, off) } else { one.minkowski(two) })
+    if a.solid is .Some(one) && b.solid is .Some(two) && one.mesh.triangles.len() > 0 && two.mesh.triangles.len() > 0 {
+        if b.ball is .Some(ball) { out.solids.push(times_ball(one, ball, off)) }
+        else if a.ball is .Some(ball) { out.solids.push(times_ball(two, ball, off)) }
+        else { out.solids.append_move(times_solid(one, two)) }
     }
-    for solid in out.solids { out.columns.push(Shape { solid: .Some(solid) }) }
+    for solid in out.solids { out.columns.push(Shape { solid: .Some(solid.clone()) }) }
     let shape = gathered(out.points, out.curves.clone(), out.flats, out.columns)
     for line in thin { if !lies_in_one(line, shape.flats) { shape.curves.push([line.from, line.to]) } }
     shape
 }
 /// the points of one times all of two, its curves times flats and solids, and its flats times solids
-priv fn Parts.of_unlike(mut out: Parts, one: Shape, two: Shape, off: f64) needs { Kernel } {
+priv fn Parts.of_unlike(mut out: Parts, one: Shape, two: Shape, off: f64) {
     for p in one.points {
         let copy = two.placed(shift(p))
         for curve in copy.curves { out.curves.push(curve.clone()) }
-        out.flats.append_copy(copy.flats)
+        out.flats.append_cloned(copy.flats)
         if copy.solid.is_some() { out.columns.push(Shape { solid: copy.solid, column: copy.column }) }
     }
     for flat in two.flats {
@@ -56,12 +58,12 @@ priv fn Parts.of_unlike(mut out: Parts, one: Shape, two: Shape, off: f64) needs 
     for curve in one.curves {
         let round: Option<Mesh> = if two.ball is .Some(ball) { tube(curve, ball, off) } else { .None }
         if round is .Some(mesh) { out.solids.push(mesh.solid()) } else {
-            out.solids.append_copy(times_pieces(solid, [[line.from, line.to] for line in lines_of(curve)]))
+            out.solids.append_move(times_pieces(solid, [[line.from, line.to] for line in lines_of(curve)]))
         }
     }
     for flat in one.flats {
         for part in flat.outline.pieces() {
-            out.solids.append_copy(times_pieces(solid, [[flat.plane.in_space(p) for p in piece] for piece in part.convex_pieces()]))
+            out.solids.append_move(times_pieces(solid, [[flat.plane.in_space(p) for p in piece] for piece in part.convex_pieces()]))
         }
     }
 }
@@ -86,7 +88,7 @@ priv fn Line.longer(a: Line, b: Line) -> Line {
     Line { from: a.from.plus(first), to: a.to.plus(last) }
 }
 /// none if they are parallel
-priv fn parallelogram(one: Line, two: Line) -> Option<Flat> needs { Kernel } {
+priv fn parallelogram(one: Line, two: Line) -> Option<Flat> {
     let (a, b) = (one.to.minus(one.from), two.to.minus(two.from))
     let out = a.cross(b)
     if out.length() < SHARE * a.length() * b.length() { return .None }
@@ -95,7 +97,7 @@ priv fn parallelogram(one: Line, two: Line) -> Option<Flat> needs { Kernel } {
     .Some(Flat { outline: hull_outline(corners), plane })
 }
 /// a flat and all it passes on its way, which stays in the plane
-priv fn Flat.slid(f: Flat, way: V3) -> Flat needs { Kernel } {
+priv fn Flat.slid(f: Flat, way: V3) -> Flat {
     let by = f.plane.seen(way)
     let hulls: Vec<Outline> = []
     for piece in f.outline.convex_pieces() {
@@ -103,9 +105,9 @@ priv fn Flat.slid(f: Flat, way: V3) -> Flat needs { Kernel } {
         for p in piece { corners.push(p.plus(by)) }
         hulls.push(hull_outline(corners))
     }
-    Flat { outline: boolean_flat(hulls, .Add), plane: f.plane }
+    Flat { outline: joined(hulls), plane: f.plane }
 }
-priv fn lies_in_one(line: Line, flats: Vec<Flat>) -> bool needs { Kernel } {
+priv fn lies_in_one(line: Line, flats: Vec<Flat>) -> bool {
     for flat in flats {
         let (from, to) = (line.from.minus(flat.plane.origin), line.to.minus(flat.plane.origin))
         let out = flat.plane.rows.z
@@ -116,44 +118,45 @@ priv fn lies_in_one(line: Line, flats: Vec<Flat>) -> bool needs { Kernel } {
         let hair = 0.01
         let beside = v2(a.y - b.y, b.x - a.x).times(SAME / (2.0 * hair) / b.minus(a).length())
         let strip = hull_outline([a.plus(beside), a.minus(beside), b.plus(beside), b.minus(beside)])
-        if boolean_flat([strip, flat.outline], .Common).area() > (0.5 - hair) * strip.area() { return true }
+        if strip.common(flat.outline).area() > (0.5 - hair) * strip.area() { return true }
     }
     false
 }
 
+/// if the second one has dents: the first one times all of its surface, and what is left is the second one, moved to a place in the first
+priv fn times_solid(a: Solid, b: Solid) -> Vec<Solid> {
+    if b.is_convex() { return times_pieces(a, [b.mesh.corners.clone()]) }
+    if a.is_convex() { return times_pieces(b, [a.mesh.corners.clone()]) }
+    let out = times_pieces(a, [[b.mesh.corners[t.a], b.mesh.corners[t.b], b.mesh.corners[t.c]] for t in b.mesh.triangles])
+    for body in a.pieces() { out.push(b.placed(shift(body.mesh.corners[0]))) }
+    out
+}
 /// a solid times a connected set that is given as convex pieces
-pub fn times_pieces(solid: Solid, pieces: Vec<Vec<V3>>) -> Vec<Solid> needs { Kernel } {
+pub fn times_pieces(solid: Solid, pieces: Vec<Vec<V3>>) -> Vec<Solid> {
     let out: Vec<Solid> = []
     let bodies = solid.pieces()
-    let convex = [body.convex_hull().volume() - body.volume() < SHARE * body.volume() for body in bodies]
+    let convex = [body.is_convex() for body in bodies]
     if convex.contains(false) && pieces.all({ piece => piece.len() == 2 }) {  // lines, and dents
         return [pushed_along(solid.placed(shift(piece[0])), piece[1].minus(piece[0])) for piece in pieces]
     }
     for i in 0..bodies.len() {
         let body = bodies[i]
-        let mesh = body.mesh()
+        let mesh = body.mesh
         if convex[i] {
             // neighbors overlap, so it is one body: anything else is a crumb without volume
-            let all = boolean([hull_of(sums(mesh.corners, piece) { a, b => a.plus(b) }) for piece in pieces], .Add).pieces()
-            let largest = all[0]
-            for one in all { if one.volume() > largest.volume() { largest = one } }
-            out.push(largest)
-        } else {  // its surface reaches everything new
-            for piece in pieces { out.push(body.placed(shift(piece[0]))) }
-            for piece in pieces { for t in mesh.triangles {
-                out.push(hull_of(sums([mesh.corners[t.a], mesh.corners[t.b], mesh.corners[t.c]], piece) { a, b => a.plus(b) }))
-            } }
-        }
+            let (whole, _) = union_of([hull_of(sums(mesh.corners, piece) { a, b => a.plus(b) }) for piece in pieces]).largest_piece()
+            out.push(move whole)
+        } else { for piece in pieces { out.push(body.times_convex(piece)) } }
     }
     out
 }
 
 /// convex pieces, as corners in the plane
-pub fn Outline.convex_pieces(a: Outline) -> Vec<Vec<V2>> needs { Kernel } {
+pub fn Outline.convex_pieces(a: Outline) -> Vec<Vec<V2>> {
     let out: Vec<Vec<V2>> = []
     for part in a.pieces() {
-        let rings = part.neat_rings()
-        if part.convex_hull().area() - part.area() < SHARE * part.area().max(1.0) {
+        let rings = part.rings
+        if part.is_convex() {
             for ring in rings { out.push(ring.clone()) }
         } else {
             let corners = all_of(rings)

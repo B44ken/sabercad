@@ -1,0 +1,255 @@
+// solids: closed meshes, with all corners on the grid
+namespace engine
+
+/// twins: for each side of a triangle the same one of the triangle beside it. a corner where parts only touch is there once for each of them
+pub struct Solid { pub mesh: Mesh, pub twins: Vec<u64>, pub box: Box }
+
+pub fn Mesh.twins(m: Mesh) -> Vec<u64> {
+    twins_of([(m.start(side), m.start(next_side(side))) for side in 0..3 * m.triangles.len()], m.corners.len()) { a, b => m.angle(a, b) }
+}
+/// closed triangles as a solid. what no triangle has is left out
+pub fn Mesh.solid(m: Mesh) -> Solid { closed([p.on_grid() for p in m.corners], [], [], m.triangles) }
+/// triangles with known twins and new ones, which are beside each other and beside those without a twin
+pub fn closed(move corners: Vec<V3>, move still: Vec<Triangle>, move twins: Vec<u64>, new: Vec<Triangle>) -> Solid {
+    let first = twins.len()
+    let m = Mesh { corners, triangles: still }
+    m.triangles.append_copy(new)
+    twins.append_move(Vec.filled<u64>(3 * new.len(), NONE))
+    let open = [side for side in 0..twins.len() if twins[side] == NONE]
+    let found = twins_of([(m.start(side), m.start(next_side(side))) for side in open], m.corners.len()) { a, b => m.angle(open[a], open[b]) }
+    for i in 0..open.len() { if found[i] != NONE { twins[open[i]] = open[found[i]] } }
+    let _ = m.part(twins, first)
+    let number = Vec.filled<u64>(m.corners.len(), NONE)
+    let used: Vec<V3> = Vec.with_capacity(m.corners.len())
+    for t in mut m.triangles {
+        for i in [t.a, t.b, t.c] { if number[i] == NONE { number[i] = used.len(); used.push(m.corners[i]) } }
+        t = Triangle { a: number[t.a], b: number[t.b], c: number[t.c] }
+    }
+    Solid { box: box_around(used), mesh: Mesh { corners: used, triangles: m.triangles.clone() }, twins }
+}
+/// where parts only touch in a corner, each gets one of its own. first: the side to start with. gives back for each new corner the old one
+pub fn Mesh.part(mut m: Mesh, twins: [u64], first: u64) -> Vec<u64> {
+    let (seen, taken, old): (Vec<bool>, Vec<bool>, Vec<u64>) = (Vec.filled<bool>(twins.len(), false), Vec.filled<bool>(m.corners.len(), false), [])
+    for side in first..twins.len() {
+        if seen[side] { continue }
+        let corner = m.start(side)
+        if taken[corner] { old.push(corner); m.corners.push(m.corners[corner]); corner = m.corners.len() - 1 } else { taken[corner] = true }
+        while side != NONE && !seen[side] {  // once around
+            seen[side] = true
+            m.triangles[side / 3] = m.triangles[side / 3].with_corner(side % 3, corner)
+            side = if twins[side] == NONE { NONE } else { next_side(twins[side]) }
+        }
+    }
+    old
+}
+/// how far it is through the inside, from the triangle with one side to the one with another, that lies on it the other way round
+priv fn Mesh.angle(m: Mesh, one: u64, two: u64) -> f64 {
+    let (t, u) = (m.triangles[one / 3], m.triangles[two / 3])
+    let from = m.corners[t.corner(one % 3)]
+    angle_between(m.corners[t.corner((one + 1) % 3)].minus(from), m.across(t), m.across(u))
+}
+/// the same for two flats beside an edge, from the ways out of them. where one goes on straight into the other: -1, and where it lies
+/// on the other, with nothing between: also less than anything else, as both are about to go
+pub fn angle_between(edge: V3, out: V3, other: V3) -> f64 {
+    let (high, along) = (out.cross(other).dot(edge) / edge.length().max(TINY), out.dot(other))
+    if high.abs() < 1e-6 * along.abs() { return if along > 0.0 { -1.0 } else { -0.5 } }
+    let inside = std.f64.PI - std.f64.atan2(high, along)
+    if inside <= 0.0 { inside + std.f64.TAU } else { inside }
+}
+
+pub fn Solid.plus(a: Solid, b: Solid) -> Solid { boolean_of_two(a, b, .Add) }
+pub fn Solid.minus(a: Solid, b: Solid) -> Solid { boolean_of_two(a, b, .Cut) }
+pub fn Solid.common(a: Solid, b: Solid) -> Solid { boolean_of_two(a, b, .Common) }
+/// all of these together. those that are not near each other go side by side without any work, and most of many are not
+pub fn union_of(move all: Vec<Solid>) -> Solid {
+    all.sort_unstable_by() { a, b => b.mesh.triangles.len().cmp(a.mesh.triangles.len()) }
+    let layers: Vec<Vec<u64>> = []
+    for i in 0..all.len() {
+        let layer = layers.find_index({ layer => !layer.any({ k => all[k].box.meets(all[i].box) }) }) ?? layers.len()
+        if layer == layers.len() { layers.push([]) }
+        layers[layer].push(i)
+    }
+    let left: Vec<Solid> = [side_by_side(all, layer) for layer in layers]
+    while left.len() > 1 {
+        left.sort_unstable_by() { a, b => b.mesh.triangles.len().cmp(a.mesh.triangles.len()) }
+        let (a, b) = (left.try_pop() ?? nothing(), left.try_pop() ?? nothing())
+        left.push(a.plus(b))
+    }
+    left.try_pop() ?? nothing()
+}
+/// the first one with, or without, the others
+pub fn combined(move all: Vec<Solid>, how: How) -> Solid {
+    if how == .Add { return union_of(all) }
+    let first = all[0].clone()
+    let _ = all.try_remove(0)
+    if how == .Cut { return if all.len() == 0 { first } else { first.minus(union_of(all)) } }
+    for one in all { first = first.common(one) }
+    first
+}
+pub fn nothing() -> Solid { Solid { mesh: Mesh { corners: [], triangles: [] }, twins: [], box: empty_box() } }
+/// some of these, that don't meet, as one
+priv fn side_by_side(all: [Solid], which: [u64]) -> Solid {
+    if which.len() == 1 { return all[which[0]].clone() }
+    let out = nothing()
+    for i in which {
+        let one = all[i]
+        let (corners, sides) = (out.mesh.corners.len(), out.twins.len())
+        out.mesh.corners.append_copy(one.mesh.corners)
+        for t in one.mesh.triangles { out.mesh.triangles.push(Triangle { a: t.a + corners, b: t.b + corners, c: t.c + corners }) }
+        for side in one.twins { out.twins.push(side + sides) }
+        out.box = out.box.around(one.box)
+    }
+    out
+}
+/// each surface that hangs together alone: the bodies, and the hollows in them as bodies turned inside out
+priv fn Solid.shells(a: Solid) -> Vec<Solid> {
+    let count = a.mesh.corners.len()
+    let name = groups(count, [(a.mesh.triangles[i / 3].corner(i % 3), a.mesh.triangles[i / 3].corner((i + 1) % 3)) for i in 0..a.twins.len() if i % 3 < 2])
+    let place = Vec.filled<u64>(count, std.u64.MAX)
+    let meshes: Vec<Mesh> = []
+    let number = Vec.filled<u64>(count, 0)
+    for i in 0..count {
+        if place[name[i]] == std.u64.MAX { place[name[i]] = meshes.len(); meshes.push(Mesh { corners: [], triangles: [] }) }
+        number[i] = meshes[place[name[i]]].corners.len()
+        meshes[place[name[i]]].corners.push(a.mesh.corners[i])
+    }
+    if meshes.len() == 1 { return [a.clone()] }
+    for t in a.mesh.triangles { meshes[place[name[t.a]]].triangles.push(Triangle { a: number[t.a], b: number[t.b], c: number[t.c] }) }
+    [mesh.solid() for mesh in meshes]
+}
+
+/// bodies that hang together, each with the hollows in it
+pub fn Solid.pieces(a: Solid) -> Vec<Solid> {
+    let shells = a.shells()
+    let volumes = [shell.volume() for shell in shells]
+    let parts: Vec<Vec<u64>> = [[i] for i in 0..shells.len() if volumes[i] >= 0.0]
+    if parts.len() == shells.len() || parts.len() == 0 { return shells }
+    parts.sort_unstable_by() { one, two => volumes[one[0]].cmp(volumes[two[0]]) }
+    for i in 0..shells.len() { if volumes[i] < 0.0 {
+        let t = shells[i].mesh.triangles[0]
+        let middle = shells[i].mesh.corners[t.a].plus(shells[i].mesh.corners[t.b]).plus(shells[i].mesh.corners[t.c]).times(1.0 / 3.0)
+        let around = parts.find_index({ part => shells[part[0]].holds(middle) }) ?? parts.len() - 1
+        parts[around].push(i)
+    } }
+    [side_by_side(shells, part) for part in parts]
+}
+/// whether a place, which is not on the surface, is inside: then the triangles fill all that can be seen from there
+priv fn Solid.holds(a: Solid, p: V3) -> bool {
+    if !a.box.contains(p) { return false }
+    let seen: f64 = 0.0
+    for t in a.mesh.triangles {
+        let (x, y, z) = (a.mesh.corners[t.a].minus(p), a.mesh.corners[t.b].minus(p), a.mesh.corners[t.c].minus(p))
+        let (l, m, n) = (x.length(), y.length(), z.length())
+        seen += std.f64.atan2(x.dot(y.cross(z)), l * m * n + x.dot(y) * n + y.dot(z) * l + z.dot(x) * m)
+    }
+    seen > std.f64.PI
+}
+/// and how much volume the others have
+pub fn Solid.largest_piece(a: Solid) -> (Solid, f64) {
+    let pieces = a.pieces()
+    let (best, most, all): (u64, f64, f64) = (0, 0.0, 0.0)
+    for i in 0..pieces.len() {
+        let volume = pieces[i].volume()
+        all += volume
+        if volume > most { best = i; most = volume }
+    }
+    (pieces.try_remove(best) ?? nothing(), all - most)
+}
+/// without the bodies and hollows that are thinner than this everywhere
+pub fn Solid.without_crumbs(a: Solid, thin: f64) -> Solid {
+    let stay = a.mesh.thicker(thin)
+    if stay.contains(false) { Mesh { corners: a.mesh.corners.clone(), triangles: [a.mesh.triangles[i] for i in 0..stay.len() if stay[i]] }.solid() } else { a.clone() }
+}
+/// of each triangle: whether all that hangs together with it is thicker than this somewhere. a plate has its thickness times half its surface
+pub fn Mesh.thicker(m: Mesh, thin: f64) -> Vec<bool> {
+    let name = groups(m.corners.len(), [(m.triangles[i / 2].corner(i % 2), m.triangles[i / 2].corner(i % 2 + 1)) for i in 0..2 * m.triangles.len()])
+    let much = Vec.filled<(f64, f64)>(m.corners.len(), (0.0, 0.0))  // six times its volume, and twice its surface
+    for t in m.triangles {
+        let (all, part) = (much[name[t.a]], m.across(t))
+        much[name[t.a]] = (all.0 + m.corners[t.a].dot(part), all.1 + part.length())
+    }
+    [{ let (volume, surface) = much[name[t.a]]; volume.abs() / 6.0 > thin * surface / 4.0 } for t in m.triangles]
+}
+/// with every corner moved to where `to` says
+pub fn Solid.warped(a: Solid, to: V3 -> V3 from { to }) -> Solid {
+    let corners = [to(p).on_grid() for p in a.mesh.corners]
+    Solid { box: box_around(corners), mesh: Mesh { corners, triangles: a.mesh.triangles.clone() }, twins: a.twins.clone() }
+}
+pub fn Solid.placed(a: Solid, by: Placing) -> Solid {
+    let out = a.warped() { p => p.placed(by) }
+    if by.turn.det() >= 0.0 { return out }
+    for t in mut out.mesh.triangles { t = Triangle { a: t.a, b: t.c, c: t.b } }
+    // side 0, 1, 2 of a triangle are now 2, 1, 0
+    let mirrored = [3 * (side / 3) + 2 - side % 3 for side in a.twins]
+    for i in 0..mirrored.len() { out.twins[3 * (i / 3) + 2 - i % 3] = mirrored[i] }
+    out
+}
+pub fn Solid.convex_hull(a: Solid) -> Solid { hull_of(a.mesh.corners) }
+
+pub fn Solid.volume(a: Solid) -> f64 {
+    let (sum, m): (f64, view Mesh) = (0.0, a.mesh)
+    if m.corners.len() == 0 { return 0.0 }
+    for t in m.triangles { sum += m.corners[t.a].minus(m.corners[0]).dot(m.across(t)) / 6.0 }
+    sum
+}
+pub fn Solid.surface(a: Solid) -> f64 {
+    let sum: f64 = 0.0
+    for t in a.mesh.triangles { sum += a.mesh.across(t).length() / 2.0 }
+    sum
+}
+pub fn Solid.is_convex(a: Solid) -> bool { a.convex_hull().volume() - a.volume() < SAME * a.surface() }
+/// how many tunnels, less one for each body but the first
+pub fn Solid.genus(a: Solid) -> i64 { 1 - (a.mesh.corners.len().to_i64() - a.mesh.triangles.len().to_i64() / 2) / 2 }
+
+/// what of it lies at this height
+pub fn Solid.sliced(a: Solid, height: f64) -> Outline {
+    let (sides, m): (Vec<(V2, V2)>, view Mesh) = ([], a.mesh)
+    for t in m.triangles {
+        let (down, up) = (V2 {}, V2 {})
+        let cut = false
+        for (i, k) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+            if (m.corners[i].z >= height) == (m.corners[k].z >= height) { continue }
+            let (p, q) = (m.corners[std.num.min(i, k)], m.corners[std.num.max(i, k)])
+            let at = p.plus(q.minus(p).times((height - p.z) / (q.z - p.z)))
+            cut = true
+            if m.corners[i].z >= height { down = v2(at.x, at.y) } else { up = v2(at.x, at.y) }
+        }
+        if cut { sides.push((down.on_grid(), up.on_grid())) }
+    }
+    arranged(sides, []) { a, _ => a > 0 }
+}
+
+/// with no edge longer than this. each that is gets halved, over and over
+pub fn Solid.refined(a: Solid, longest: f64) -> Solid {
+    let out = a.clone()
+    loop {
+        let middle = Vec.filled<u64>(out.twins.len(), std.u64.MAX)
+        let corners = out.mesh.corners.clone()
+        for side in 0..middle.len() {
+            let t = out.mesh.triangles[side / 3]
+            let (p, q) = (corners[t.corner(side % 3)], corners[t.corner((side + 1) % 3)])
+            if side < out.twins[side] && p.minus(q).length() > longest {
+                middle[side] = corners.len()
+                middle[out.twins[side]] = corners.len()
+                corners.push(p.plus(q).times(0.5))
+            }
+        }
+        if corners.len() == out.mesh.corners.len() { return out }
+        let triangles: Vec<Triangle> = []
+        for i in 0..out.mesh.triangles.len() {
+            let ring: Vec<u64> = []
+            for k in 0..3u64 { ring.push(out.mesh.triangles[i].corner(k)); if middle[3 * i + k] != std.u64.MAX { ring.push(middle[3 * i + k]) } }
+            while ring.len() > 3 {  // the shortest way across cuts off an old corner, until only a triangle is left
+                let (best, least): (u64, f64) = (0, std.f64.INFINITY)
+                for k in 0..ring.len() {
+                    let far = corners[ring[(k + 2) % ring.len()]].minus(corners[ring[k]]).length()
+                    if far < least && ring[(k + 1) % ring.len()] < out.mesh.corners.len() { best = k; least = far }
+                }
+                triangles.push(Triangle { a: ring[best], b: ring[(best + 1) % ring.len()], c: ring[(best + 2) % ring.len()] })
+                let _ = ring.try_remove((best + 1) % ring.len())
+            }
+            triangles.push(Triangle { a: ring[0], b: ring[1], c: ring[2] })
+        }
+        out = Mesh { corners, triangles }.solid()
+    }
+}

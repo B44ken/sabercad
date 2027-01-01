@@ -90,6 +90,8 @@ for wrong in [
     lambda: shrink(Cube(3), 2),
     lambda: shrink(Cube(9)),
     lambda: soften(Circle(3), 1),
+    lambda: soften(Square(20) * Line(z=3), 2),
+    lambda: soften(Rectangle(60, 4), 3),
     lambda: soften(Cube(9), 1, inside=2),
     lambda: soften(Square(9), 1, inside=True),
     lambda: param('Width', 60, 10, 50),

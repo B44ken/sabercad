@@ -5,7 +5,7 @@ description = "3D models for printing, as algebra on sets of points"
 requires-python = ">=3.10"
 
 [project.optional-dependencies]
-tests = ["numpy", "manifold3d>=3.5,<4"]
+tests = ["numpy"]
 
 [build-system]
 requires = ["setuptools>=64"]

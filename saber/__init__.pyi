@@ -322,10 +322,11 @@ def shrink(shape: Shape, by: float) -> Shape:
 
 
 def soften(shape: Shape | Zero, by: float = 1, inside: bool = False) -> Shape:
-    """Rounds the outward corners of a flat, or every sharp outward edge of a solid.
-    Flat sides stay where they are, edges move back: a size that ends in an edge, not a side, gets a little smaller.
-    Where by doesn't fit it takes less. Without by it is 1 mm.
-    inside=True fills the sharp inward edges of a solid too, so pockets and slots get tighter in their corners.
+    """All that a ball inside of a solid gets to: shrink(body, by) * Sphere(by). Of a flat, all that a disc gets to.
+    Outward corners and edges get round, flat sides stay where they are, and what is thinner than 2 * by goes.
+    Without by it is 1 mm.
+    inside=True fills what a ball outside doesn't get into as well: shrink(body * Sphere(by), 2 * by) * Sphere(by).
+    So inward edges get round too, and gaps narrower than 2 * by close.
     What must stay sharp is added or cut afterwards: soften(body, 2) - holes."""
     ...
 

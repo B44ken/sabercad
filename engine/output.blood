@@ -2,7 +2,7 @@
 namespace engine
 
 /// a mistake if there is nothing solid, or something is left over that has no volume
-pub fn printable(shape: Shape) needs { Kernel } fails { Bad } {
+pub fn printable(shape: Shape) fails { Bad } {
     let .Some(solid) = shape.solid else { fail nothing_solid(shape) }
     if solid.volume() < SAME * SAME * SAME { fail nothing_solid(shape) }
     let left = if shape.points.len() > 0 { "points" } else { "" }
@@ -14,13 +14,11 @@ priv fn nothing_solid(shape: Shape) -> Bad {
     Bad { text: "nothing solid to print: ${shape.kind().name()} has no volume. flat * Line(z=5) has" }
 }
 /// whether the solid touches all of the flat, on one side or the other
-priv fn Flat.covered(flat: Flat, solid: Solid) -> bool needs { Kernel } {
+priv fn Flat.covered(flat: Flat, solid: Solid) -> bool {
     let back = flat.plane.rows.flipped()
     let seen = solid.placed(Placing { turn: back, move_by: V3 {}.minus(flat.plane.origin.at(back)) })
-    let left = boolean_flat([flat.outline, seen.sliced(SAME), seen.sliced(-SAME)], .Cut)
-    let around = 0.0
-    for ring in flat.outline.rings() { for i in 0..ring.len() { around += ring[(i + 1) % ring.len()].minus(ring[i]).length() } }
-    left.area() < SAME * around  // rounding leaves a sliver along the border
+    let left = flat.outline.minus(seen.sliced(SAME)).minus(seen.sliced(-SAME))
+    left.area() < SAME * flat.outline.around()  // rounding leaves a sliver along the border
 }
 
 /// the file for the printer: of each triangle the way out and the corners. It holds f32, where two corners of a sliver can

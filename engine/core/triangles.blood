@@ -3,7 +3,60 @@ namespace engine
 
 /// triangles between the corners of all rings, counted one ring after the other. counterclockwise rings are filled, the others
 /// are holes. in n log n: a line sweeps down over the corners, and every region it is in keeps those that still see new ones
-pub fn triangulated(rings: Vec<Vec<V2>>) -> Vec<Triangle> needs { C } { swept(rings) ?? triangulated_by_manifold(rings) }
+pub fn triangulated(rings: Vec<Vec<V2>>) -> Vec<Triangle> { filled(rings) ?? clipped(rings) }
+/// none if the outline is not clean enough
+pub fn filled(rings: Vec<Vec<V2>>) -> Option<Vec<Triangle>> {
+    if rings.len() == 1 && rings[0].len() == 3 { return .Some([Triangle { a: 0, b: 1, c: 2 }]) }
+    if rings.len() == 1 && rings[0].len() == 4 {  // across so that the smaller triangle is as large as it can be, or the shorter way if all is next to nothing
+        let p = rings[0]
+        let (one, two) = (p[2].minus(p[0]), p[3].minus(p[1]))
+        let first = p[1].minus(p[0]).cross(one).min(one.cross(p[3].minus(p[0])))
+        let second = p[2].minus(p[1]).cross(two).min(two.cross(p[0].minus(p[1])))
+        let nothing = first.abs().max(second.abs()) < THIN * one.length().max(two.length())
+        return if (if nothing { one.length() <= two.length() } else { first >= second }) { .Some([Triangle { a: 0, b: 1, c: 2 }, Triangle { a: 0, b: 2, c: 3 }]) }
+            else { .Some([Triangle { a: 0, b: 1, c: 3 }, Triangle { a: 1, b: 2, c: 3 }]) }
+    }
+    let out = swept(rings, THIN)
+    if out.is_some() { out } else { swept(rings, 0.0) }
+}
+/// where an outline crosses itself by a hair: one corner after the other is cut off, one that no other is in if there is one. holes
+/// and other rings are tied to the first one, there and back again. so each side of a ring gets one triangle, whatever it looks like
+priv fn clipped(rings: Vec<Vec<V2>>) -> Vec<Triangle> {
+    let places = all_of(rings)
+    let left: Vec<Vec<u64>> = []
+    let count: u64 = 0
+    for ring in rings { left.push([count + i for i in 0..ring.len()]); count += ring.len() }
+    let whole = left.try_pop() ?? []
+    while left.len() > 0 {
+        let (least, here, other, there): (f64, u64, u64, u64) = (std.f64.INFINITY, 0, 0, 0)
+        for i in 0..whole.len() { for r in 0..left.len() { for k in 0..left[r].len() {
+            let far = places[whole[i]].minus(places[left[r][k]]).length()
+            if far < least { least = far; here = i; other = r; there = k }
+        } } }
+        let ring = left.try_remove(other) ?? []
+        let tied = whole[..here + 1].to_vec()
+        for k in 0..=ring.len() { tied.push(ring[(there + k) % ring.len()]) }
+        tied.append_copy(whole[here..].to_vec())
+        whole = move tied
+    }
+    let out: Vec<Triangle> = []
+    while whole.len() > 2 {
+        let n = whole.len()
+        let (best, most): (u64, f64) = (0, -std.f64.INFINITY)
+        for i in 0..n {
+            let (a, b, c) = (whole[(i + n - 1) % n], whole[i], whole[(i + 1) % n])
+            let size = places[b].minus(places[a]).cross(places[c].minus(places[a]))
+            if size > 0.0 && whole.find_index({ k => is_inside(places[k], places[a], places[b], places[c]) }).is_none() { best = i; break }
+            if size <= 0.0 && size > most { best = i; most = size }
+        }
+        out.push(Triangle { a: whole[(best + n - 1) % n], b: whole[best], c: whole[(best + 1) % n] })
+        let _ = whole.try_remove(best)
+    }
+    out
+}
+priv fn is_inside(p: V2, a: V2, b: V2, c: V2) -> bool {
+    p != a && p != b && p != c && b.minus(a).cross(p.minus(a)) >= 0.0 && c.minus(b).cross(p.minus(b)) >= 0.0 && a.minus(c).cross(p.minus(c)) >= 0.0
+}
 
 /// a corner on a fine grid, in whole numbers. before and after: in its ring. begins: how many of these two lie below
 @derive(Copy) priv struct Corner { x: f64, y: f64, before: u64, after: u64, begins: u64 }
@@ -13,7 +66,8 @@ pub fn triangulated(rings: Vec<Vec<V2>>) -> Vec<Triangle> needs { C } { swept(ri
 priv struct Border { all: Vec<u64>, left: bool }
 /// a piece of the sweep line inside the outline. two chains: they meet at the last corner of both, where two regions became one
 priv struct Region { left: Slope, right: Slope, chains: Vec<Border> }
-priv struct Sweep { corners: Vec<Corner>, regions: Vec<Region> = [], out: Vec<Triangle> = [] }
+/// hair: how high a triangle has to be, or it waits for a wider one
+priv struct Sweep { corners: Vec<Corner>, hair: f64 = 0.0, regions: Vec<Region> = [], out: Vec<Triangle> = [] }
 
 /// more than 0 if c lies left of the way from a to b, and 0 only if it is exactly on it
 priv fn Sweep.turn(s: Sweep, a: u64, b: u64, c: u64) -> f64 {
@@ -31,13 +85,14 @@ priv fn rounded_away(a: f64, b: f64, product: f64) -> f64 {
 // 2 ** 27 + 1 splits a number into halves
 priv fn upper_half(x: f64) -> f64 { let big = x * 134217729.0; big - (big - x) }
 
-/// none if the outline is not clean enough
-pub fn swept(rings: Vec<Vec<V2>>) -> Option<Vec<Triangle>> {
+/// none if the outline is not clean enough, or if no triangle can be lower than this and there is no other way
+pub fn swept(rings: Vec<Vec<V2>>, thin: f64) -> Option<Vec<Triangle>> {
     let s = Sweep { corners: [] }
     let largest: f64 = SAME
     for ring in rings { for p in ring { largest = largest.max(p.x.abs()).max(p.y.abs()) } }
     let grid: f64 = 1.0
     while grid * largest < 5e14 { grid *= 2.0 }  // below 2 ** 49: so fine, and differences are still exact
+    s.hair = thin * grid
     let (area, count): (f64, f64) = (0.0, 0.0)
     for ring in rings {
         let first = s.corners.len()
@@ -166,7 +221,8 @@ priv fn Sweep.add(mut s: Sweep, mut chain: Border, at: u64, left: bool) {
     while chain.all.len() > 1 {
         let (above, last) = (chain.all[chain.all.len() - 2], chain.all[chain.all.len() - 1])
         let (a, b) = if left { (above, last) } else { (last, above) }
-        if s.turn(a, b, at) <= 0.0 { break }
+        let (high, one, two) = (s.turn(a, b, at), s.corners[above], s.corners[at])
+        if high <= 0.0 || high * high < s.hair * s.hair * ((one.x - two.x) * (one.x - two.x) + (one.y - two.y) * (one.y - two.y)) { break }
         s.out.push(Triangle { a, b, c: at })
         let _ = chain.all.try_pop()
     }

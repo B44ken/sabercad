@@ -1,0 +1,99 @@
+// what is around a solid and all its cells
+namespace engine
+
+/// closed triangles around them. where cells go through each other it goes through itself. cell: of each triangle. home: of each corner,
+/// the one of the solid that it comes from. fresh: whether it is as the cells made it, so that edges can have come to nothing or be turned round
+pub struct Skin { pub mesh: Mesh, pub cell: Vec<u64>, pub home: Vec<u64>, pub fresh: bool = true }
+
+/// all walls at the outside, and those inside that no other cell has the other way round. only cells in `apart` have such, and those at gaps
+pub fn Cells.skin(c: Cells, apart: [u64]) -> Skin {
+    let out = Skin { mesh: Mesh { corners: c.corners.clone(), triangles: [] }, cell: [], home: c.home.clone() }
+    let near = Vec.filled<bool>(c.corners.len(), false)
+    for (v, m, n) in c.gaps().items() { for i in [v, m, n] { near[i] = true } }
+    for cell in apart { for t in c.walls[c.first[cell]..c.first[cell + 1]] { for i in [t.a, t.b, t.c] { near[i] = true } } }
+    let open: Map<(u64, u64, u64), (Triangle, u64, u64)> = Map.new()  // with their cell, and how often: cells can lie on each other
+    for cell in 0..c.outer.len() {
+        let inner = c.first[cell] + c.outer[cell]
+        for t in c.walls[c.first[cell]..inner] { out.mesh.triangles.push(t); out.cell.push(cell) }
+        for w in (if cell < c.solid.len() { inner + 1 } else { inner })..c.first[cell + 1] {  // the first inner wall of a prism lies on the solid
+            let t = c.walls[w]
+            if !near[t.a] || !near[t.b] || !near[t.c] { continue }
+            let (here, back) = (smallest_first(t.a, t.b, t.c), smallest_first(t.a, t.c, t.b))
+            if open.lookup(back) is .Some((other, one, count)) && count > 0 { open.insert(back, (other, one, count - 1)) }
+            else { open.insert(here, (t, cell, (open.lookup(here) ?? (t, cell, 0)).2 + 1)) }
+        }
+    }
+    for (t, cell, count) in open.values() { for _ in 0..count { out.mesh.triangles.push(t); out.cell.push(cell) } }
+    out
+}
+priv fn smallest_first(a: u64, b: u64, c: u64) -> (u64, u64, u64) {
+    if a < b && a < c { (a, b, c) } else if b < c { (b, c, a) } else { (c, a, b) }
+}
+
+/// only what is outside of all, without what is thinner than this everywhere. or none, where rounding makes that a matter of opinion
+pub fn Skin.outermost(k: Skin, inward: bool, thin: f64) -> Option<Skin> {
+    let (m, twins, cell) = (Mesh { corners: k.mesh.corners.clone(), triangles: k.mesh.triangles.clone() }, k.mesh.twins(), k.cell.clone())
+    if twins.contains(NONE) { return .None }
+    m.without_lines(mut twins, mut cell)
+    for seed in 1..4u64 {
+        if m.outermost(twins, if inward { -1.0 } else { 1.0 }, seed) is .Some((mesh, from, old)) {
+            let stay = mesh.thicker(thin)
+            return .Some(Skin {
+                mesh: Mesh { corners: mesh.corners.clone(), triangles: [mesh.triangles[i] for i in 0..stay.len() if stay[i]] }
+                cell: [cell[from[i]] for i in 0..stay.len() if stay[i]], home: [if v == NONE { NONE } else { k.home[v] } for v in old], fresh: false
+            })
+        }
+    }
+    .None
+}
+/// the solid with all cells
+pub fn Cells.together(c: Cells, apart: [u64], thin: f64) -> Solid {
+    if c.skin(apart).outermost(false, thin) is .Some(all) { all.mesh.neat() } else { c.one_by_one(false) }
+}
+/// or without them. one after the other, which is slow, but always right
+pub fn Cells.one_by_one(c: Cells, inward: bool) -> Solid {
+    let solid = Mesh { corners: c.corners.clone(), triangles: c.solid.clone() }.solid()
+    let cells: Vec<Solid> = [Mesh { corners: c.corners.clone(), triangles: [if inward { Triangle { a: t.a, b: t.c, c: t.b } } else { t } for t in c.walls[c.first[i]..c.first[i + 1]]] }.solid() for i in 0..c.outer.len()]
+    if inward { return solid.minus(union_of(cells)) }
+    cells.push(solid)
+    union_of(cells)
+}
+
+/// how all goes back: each triangle to the triangle, edge or corner of the solid that its cell is at. by: how far that is, and far: how
+/// far it goes
+pub fn Skin.way_back(k: Skin, c: Cells, s: Surface, by: f64, far: f64, off: f64) -> Surface {
+    let (m, twin, home) = (Mesh { corners: k.mesh.corners.clone(), triangles: k.mesh.triangles.clone() }, k.mesh.twins(), k.home.clone())
+    for v in m.part(twin, 0) { home.push(home[v]) }
+    let out = Surface { corners: m.corners.clone(), triangles: m.triangles.clone(), twin, normals: [], along: [], goal: [], root: [], bend: []
+        home: [if home[i] == NONE { .None } else { .Some(m.corners[i].plus(c.corners[home[i]].minus(m.corners[i]).times(far / by))) } for i in 0..home.len()] }
+    for side in 0..out.twin.len() {  // an edge that came to nothing, or was turned round, still goes the way it went
+        let (v, u) = (home[out.start(side)], home[out.end(side)])
+        out.along.push(if v == u || !k.fresh { out.way(side).unit() } else { c.corners[u].minus(c.corners[v]).unit() })
+    }
+    for i in 0..k.cell.len() {
+        let (cell, t) = (k.cell[i], m.triangles[i])
+        let (one, two) = c.at[cell]
+        let root: Root = if cell < c.solid.len() { .Face(s.normals[cell]) } else if one == two { .Corner } else { .Edge(c.corners[two].minus(c.corners[one]).unit()) }
+        out.root.push(root)
+        let ways = [root.away(c.corners[one].minus(m.corners[at])).times(1.0 / by) for at in [t.a, t.b, t.c]]
+        for way in ways { out.goal.push(way) }
+        out.normals.push(ways[0].plus(ways[1]).plus(ways[2]).unit())
+    }
+    // around an edge that closes all that comes from the same corner goes back to one place on it, if that is about right
+    let ends: Map<(u64, u64), Vec<u64>> = Map.new()
+    for side in 0..out.goal.len() { if out.root[side / 3] is .Edge(_) && home[out.start(side)] != NONE {
+        let key = (c.at[k.cell[side / 3]].0 * c.base + c.at[k.cell[side / 3]].1, home[out.start(side)])
+        let some = ends.remove(key) ?? []
+        some.push(side)
+        ends.insert(key, move some)
+    } }
+    for some in ends.values() {
+        let places = [out.corners[out.start(side)].plus(out.goal[side].times(by)) for side in some]
+        let middle = V3 {}
+        for p in places { middle = middle.plus(p.times(1.0 / places.len().to_f64())) }
+        if places.any({ p => p.minus(middle).dot(p.minus(middle)) > 2.0 * by * off }) { continue }
+        for side in some { out.goal[side] = middle.minus(out.corners[out.start(side)]).times(1.0 / by) }
+    }
+    out.find_bends()
+    out
+}

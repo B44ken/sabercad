@@ -1,0 +1,83 @@
+// which of many boxes meet
+namespace engine
+
+priv const FEW: u64 = 2000  // pairs that are looked at one by one
+
+/// every pair of a box from one list and a box from the other that meet, once. of two equal lists the second one goes in order
+pub fn meeting(one: [Box], two: [Box], each: (u64, u64) -> () from { each }) {
+    let (a, b) = (around_all(one), around_all(two))
+    let some = [i for i in 0..one.len() if one[i].meets(b)]
+    let others = [k for k in 0..two.len() if two[k].meets(a)]
+    if some.len() * others.len() <= FEW || std.num.min(some.len(), others.len()) < 4 {
+        for i in some { for k in others { if one[i].meets(two[k]) { each(i, k) } } }
+    } else if some.len() < others.len() {
+        let tree = tree_of(two, others)
+        let todo: Vec<(u64, u64)> = []
+        for i in some { tree.search(one[i], mut todo) { k => each(i, k); true } }
+    } else {
+        let tree = tree_of(one, some)
+        let todo: Vec<(u64, u64)> = []
+        for k in others { tree.search(two[k], mut todo) { i => each(i, k); true } }
+    }
+}
+/// every pair of one list that meets, once, the first in order being the first one
+pub fn meeting_others(boxes: [Box], each: (u64, u64) -> () from { each }) {
+    let tree = tree_of(boxes, [i for i in 0..boxes.len()])
+    let todo = [(tree.levels.len() - 1, 0u64, 0u64) for _ in 0..std.num.min(1, boxes.len())]
+    while todo.try_pop() is .Some((level, one, two)) {
+        if level == 0 {
+            let (i, k) = (tree.names[one], tree.names[two])
+            if i < k { each(i, k) } else if k < i { each(k, i) }
+            continue
+        }
+        let (start, end) = (tree.levels[level - 1], tree.levels[level])
+        for i in 4 * one..std.num.min(4 * one + 4, end - start) {
+            let box = tree.boxes[start + i]
+            for k in std.num.max(4 * two, i)..std.num.min(4 * two + 4, end - start) { if tree.boxes[start + k].meets(box) { todo.push((level - 1, i, k)) } }
+        }
+    }
+}
+priv fn around_all(boxes: [Box]) -> Box { let out = empty_box(); for one in boxes { out = out.around(one) }; out }
+
+/// boxes in an order where neighbors are close, then a box around each four of these, and so on up to a single one
+priv struct Tree { boxes: Vec<Box>, levels: Vec<u64>, names: Vec<u64> }
+
+priv fn tree_of(boxes: [Box], which: Vec<u64>) -> Tree {
+    let around = empty_box()
+    for i in which { around = around.with(boxes[i].low.plus(boxes[i].high)) }
+    let size = around.high.minus(around.low)
+    let fine = 1023.0 / size.largest().max(TINY)
+    let order: Vec<(u64, u64)> = [(near_code(boxes[i].low.plus(boxes[i].high).minus(around.low).times(fine)), i) for i in which]
+    order.sort_unstable()
+    let out = Tree { boxes: [boxes[one.1] for one in order], levels: [0], names: [one.1 for one in order] }
+    let from: u64 = 0
+    while out.boxes.len() - from > 1 {
+        let to = out.boxes.len()
+        out.levels.push(to)
+        for i in from..to {
+            if (i - from) % 4 == 0 { out.boxes.push(empty_box()) }
+            let last = out.boxes.len() - 1
+            out.boxes[last] = out.boxes[last].around(out.boxes[i])
+        }
+        from = to
+    }
+    out
+}
+/// a number whose bits are those of x, y and z in turn
+priv fn near_code(p: V3) -> u64 { spread(p.x.to_u64()) | spread(p.y.to_u64()) << 1 | spread(p.z.to_u64()) << 2 }
+priv fn spread(n: u64) -> u64 {
+    let a = (n | n << 16) & 0x30000ff
+    let b = (a | a << 8) & 0x300f00f
+    let c = (b | b << 4) & 0x30c30c3
+    (c | c << 2) & 0x9249249
+}
+/// the boxes that meet this one, as long as each wants more
+priv fn Tree.search(t: Tree, box: Box, mut todo: Vec<(u64, u64)>, each: (u64) -> bool from { each }) {
+    todo.clear()
+    todo.push((t.levels.len() - 1, 0))
+    while todo.try_pop() is .Some((level, at)) {
+        if level == 0 { if each(t.names[at]) { continue } else { return } }
+        let (start, end) = (t.levels[level - 1], t.levels[level])
+        for i in 4 * at..std.num.min(4 * at + 4, end - start) { if t.boxes[start + i].meets(box) { todo.push((level - 1, i)) } }
+    }
+}

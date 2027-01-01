@@ -1,0 +1,232 @@
+// a + b, a - b and a & b of two solids. every triangle that meets one of the other solid is cut, and of the pieces those stay that
+// lie at the right depth in the other solid: outside for +, inside for &. nothing is decided by rounding or in two ways, so what
+// comes out is closed because what goes in is
+namespace engine
+
+@derive(Copy, Eq) pub enum How { Add, Cut, Common }
+
+/// where an edge goes through a triangle of the other solid. edge: that of its two sides with the lower number. along: how far on
+/// that side, from 0 to 1. deeper: 1 if the side leads into the other solid there, else -1. at: the corner there
+@derive(Copy) priv struct Hit { edge: u64, along: f64, deeper: i64, at: u64 }
+/// the line from corner to corner in which a triangle meets one of the other solid, with the inside of that on the left
+@derive(Copy) priv struct Seam { triangle: u64, from: u64, to: u64 }
+/// one of the two solids. spots: its corners. touched: triangles with a seam
+priv struct Half { solid: view Solid, spots: Vec<Spot>, touched: Vec<bool>, hits: Vec<Hit> = [], seams: Vec<Seam> = [] }
+/// the corners of the result
+priv struct Made { all: Vec<V3> = [], names: Map<(u64, u64, u64), u64> = Map.new() }
+
+priv fn Made.name(mut c: Made, p: V3) -> u64 {
+    let key = (p.x.to_bits(), p.y.to_bits(), p.z.to_bits())
+    if c.names.lookup(key) is .Some(known) { return known }
+    c.names.insert(key, c.all.len())
+    c.all.push(p)
+    c.all.len() - 1
+}
+@inline priv fn Half.corners_of(h: Half, i: u64) -> [Spot; 3] { let t = h.solid.mesh.triangles[i]; [h.spots[t.a], h.spots[t.b], h.spots[t.c]] }
+
+pub fn boolean_of_two(a: Solid, b: Solid, how: How) -> Solid {
+    // one of them grows or shrinks by a hair, so that faces that lie on each other become one with +, and leave no skin with - and &
+    let (one, two) = (half(a, if how == .Add { 1.0 } else { -1.0 }, 1), half(b, 0.0, 7))
+    let made = Made {}
+    let (first, second) = (a.mesh.boxes(), b.mesh.boxes())
+    meeting(first, second) { i, k => pierce(mut one, mut two, i, k, mut made) }
+    let out = Faces { corners: [] }
+    one.kept(two, second, how, true, mut made, mut out)
+    two.kept(one, first, how, false, mut made, mut out)
+    out.corners = move made.all
+    out.solid()
+}
+/// each corner goes where all triangles around it move out by 1, or as nearly as can be, with some disorder: so no two do quite the same
+pub fn Mesh.spots(m: Mesh, grows: f64, move seed: u64) -> Vec<Spot> {
+    let corners = m.corners
+    let sum = Vec.filled<(V3, Matrix)>(corners.len(), (V3 {}, identity().scaled(1e-4)))
+    if grows != 0.0 { for t in m.triangles {
+        let across = m.across(t)
+        let out = across.times(1.0 / across.length().max(TINY))
+        for i in [t.a, t.b, t.c] {
+            let (way, lean) = sum[i]
+            sum[i] = (way.plus(out), Matrix { x: lean.x.plus(out.times(out.x)), y: lean.y.plus(out.times(out.y)), z: lean.z.plus(out.times(out.z)) })
+        }
+    } }
+    let spots: Vec<Spot> = Vec.with_capacity(corners.len())
+    for i in 0..corners.len() {
+        let more = v3(random(mut seed), random(mut seed), random(mut seed))
+        let way = if sum[i].0 == (V3 {}) { V3 {} } else { sum[i].0.at(sum[i].1.inverse()).times(1048576.0 * grows) }
+        spots.push(Spot { at: corners[i], way: way.plus(more).rounded().times(1.0 / GRID) })
+    }
+    spots
+}
+priv fn half(a: Solid, grows: f64, seed: u64) -> Half {
+    Half { solid: a, spots: a.mesh.spots(grows, seed), touched: Vec.filled<bool>(a.mesh.triangles.len(), false) }
+}
+
+priv fn random(mut seed: u64) -> f64 { seed = seed * 48271 % 2147483647; (seed % 65521).to_f64() }
+
+/// a triangle of each: where the sides of one go through the other. that is nowhere or in two places
+priv fn pierce(mut one: Half, mut two: Half, i: u64, k: u64, mut made: Made) {
+    let (p, q) = (one.corners_of(i), two.corners_of(k))
+    let high = [above(p[0], p[1], p[2], q[0]), above(p[0], p[1], p[2], q[1]), above(p[0], p[1], p[2], q[2])]
+    if (high[0] >= 0.0) == (high[1] >= 0.0) && (high[1] >= 0.0) == (high[2] >= 0.0) { return }
+    let far = [above(q[0], q[1], q[2], p[0]), above(q[0], q[1], q[2], p[1]), above(q[0], q[1], q[2], p[2])]
+    if (far[0] >= 0.0) == (far[1] >= 0.0) && (far[1] >= 0.0) == (far[2] >= 0.0) { return }
+    let left = [[above(p[x], p[(x + 1) % 3], q[y], q[(y + 1) % 3]) >= 0.0 for y in 0..3u64] for x in 0..3u64]
+    let (from, to) = (NONE, NONE)
+    for x in 0..3u64 {
+        let y = (x + 1) % 3
+        if (far[x] >= 0.0) != (far[y] >= 0.0) && left[x][0] == left[x][1] && left[x][1] == left[x][2] {
+            let at = one.hit(3 * i + x, far[x], far[y], mut made)
+            if far[x] >= 0.0 { to = at } else { from = at }
+        }
+        if (high[x] >= 0.0) != (high[y] >= 0.0) && left[0][x] == left[1][x] && left[1][x] == left[2][x] {
+            let at = two.hit(3 * k + x, high[x], high[y], mut made)
+            if high[x] >= 0.0 { from = at } else { to = at }
+        }
+    }
+    if from == NONE || to == NONE { return }
+    one.seams.push(Seam { triangle: i, from, to })
+    two.seams.push(Seam { triangle: k, from: to, to: from })
+    one.touched[i] = true
+    two.touched[k] = true
+}
+/// a side goes through a triangle, so high above it at its start and at its end. gives the corner there. both triangles beside the
+/// edge find the same one, and one of them writes it down
+priv fn Half.hit(mut h: Half, side: u64, start: f64, end: f64, mut made: Made) -> u64 {
+    let edge = std.num.min(side, h.solid.twins[side])
+    let along = if edge == side { start / (start - end) } else { end / (end - start) }
+    let (from, to) = h.ends(edge)
+    let place = h.solid.mesh.corners[from]
+    let at = made.name(place.plus(h.solid.mesh.corners[to].minus(place).times(along)).on_grid())
+    if edge == side { h.hits.push(Hit { edge, along, deeper: if start >= 0.0 { 1 } else { -1 }, at }) }
+    at
+}
+@inline priv fn Half.ends(h: Half, side: u64) -> (u64, u64) { let t = h.solid.mesh.triangles[side / 3]; (t.corner(side % 3), t.corner(next_side(side) % 3)) }
+
+/// what stays of one solid, given how often each part of it is inside the other one
+priv fn Half.kept(mut h: Half, other: Half, boxes: [Box], how: How, first: bool, mut made: Made, mut out: Faces) {
+    h.hits.sort_unstable_by() { a, b => a.edge.cmp(b.edge).then(a.along.cmp(b.along)) }
+    h.seams.sort_unstable_by() { a, b => a.triangle.cmp(b.triangle) }
+    let hits = Vec.filled<u64>(h.solid.twins.len(), NONE)  // where those of an edge begin
+    for back in 1..=h.hits.len() { hits[h.hits[h.hits.len() - back].edge] = h.hits.len() - back }
+    let depth = h.depths(other, boxes, hits)
+    let more: i64 = if how == .Common { 1 } else { -1 }  // copies of a face for each time it lies inside
+    let base: i64 = if how == .Add || how == .Cut && first { 1 } else { 0 }
+    let corners = h.solid.mesh.corners
+    let triangles = h.solid.mesh.triangles
+    let number = Vec.filled<u64>(corners.len(), NONE)
+    for i in 0..h.touched.len() { if h.touched[i] {
+        for c in [triangles[i].a, triangles[i].b, triangles[i].c] { if number[c] == NONE { number[c] = made.name(corners[c]) } }
+    } }
+    let near = h.near(number)
+    let turned = how == .Cut && !first
+    let place = Vec.filled<u64>(triangles.len(), NONE)  // of those that stay as they are
+    let count = out.still.len()
+    for i in 0..triangles.len() { if !near[i] && base + more * depth[triangles[i].a] == (if turned { -1 } else { 1 }) { place[i] = count; count += 1 } }
+    let seam: u64 = 0
+    for i in 0..triangles.len() {
+        let t = triangles[i]
+        if !h.touched[i] && base + more * depth[t.a] == 0 { continue }
+        for c in [t.a, t.b, t.c] { if number[c] == NONE { number[c] = made.all.len(); made.all.push(corners[c]) } }
+        if place[i] != NONE {
+            let (a, b, c) = (number[t.a], number[t.b], number[t.c])
+            out.still.push(if turned { Triangle { a, b: c, c: b } } else { Triangle { a, b, c } })
+            for k in 0..3u64 {  // sides 0, 1, 2 become 2, 1, 0
+                let twin = h.solid.twins[3 * i + if turned { 2 - k } else { k }]
+                out.beside.push(if place[twin / 3] == NONE { NONE } else { 3 * place[twin / 3] + if turned { 2 - twin % 3 } else { twin % 3 } })
+            }
+            continue
+        }
+        out.begin(h.solid.mesh.across(t).times(if turned { -1.0 } else { 1.0 }), corners[t.a], !h.touched[i])
+        for side in 3 * i..3 * i + 3 {
+            let edge = std.num.min(side, h.solid.twins[side])
+            let (from, to) = h.ends(edge)
+            let (copies, last, at) = (base + more * depth[from], number[from], hits[edge])
+            while at < h.hits.len() && h.hits[at].edge == edge {
+                out.side(last, h.hits[at].at, if edge == side { copies } else { -copies })
+                copies += more * h.hits[at].deeper
+                last = h.hits[at].at
+                at += 1
+            }
+            out.side(last, number[to], if edge == side { copies } else { -copies })
+        }
+        while seam < h.seams.len() && h.seams[seam].triangle == i { out.side(h.seams[seam].from, h.seams[seam].to, more); seam += 1 }
+    }
+}
+/// the triangles around all corners that a cut one has, and whole flats of them: only there corners can be needed no more
+priv fn Half.near(h: Half, number: Vec<u64>) -> Vec<bool> {
+    let (m, todo): (view Mesh, Vec<u64>) = (h.solid.mesh, [])
+    let out = [number[t.a] != NONE || number[t.b] != NONE || number[t.c] != NONE for t in m.triangles]
+    for i in 0..out.len() { if out[i] { todo.push(i) } }
+    while todo.try_pop() is .Some(i) {
+        let across = m.across(m.triangles[i])
+        let on = m.corners[m.triangles[i].a]
+        for side in 3 * i..3 * i + 3 {
+            let twin = h.solid.twins[side]
+            let far = m.corners[m.start(next_side(next_side(twin)))].minus(on).dot(across)
+            if !out[twin / 3] && far.abs() <= THIN * across.length() { out[twin / 3] = true; todo.push(twin / 3) }
+        }
+    }
+    out
+}
+
+/// for each corner how often it lies inside the other solid. from corner to corner that only changes where an edge has hits. so one
+/// corner of all that hang together is enough, and where none reaches out of the box of the other, a line down from there tells
+priv fn Half.depths(h: Half, other: Half, boxes: [Box], hits: Vec<u64>) -> Vec<i64> {
+    let outside = h.spots.len()
+    let around = other.solid.box
+    let deep = Depths { up: [(if i == outside || around.contains(h.spots[i].at) { i } else { outside }, 0) for i in 0..=outside] }
+    for edge in 0..hits.len() {
+        if edge > h.solid.twins[edge] { continue }
+        let ((from, to), sum, at) = (h.ends(edge), 0i64, hits[edge])
+        while at < h.hits.len() && h.hits[at].edge == edge { sum += h.hits[at].deeper; at += 1 }
+        deep.join(from, to, sum)
+    }
+    let from = [i for i in 0..outside if deep.up[i].0 == i]
+    if from.len() > 0 {
+        let sums = depths_of([h.spots[i] for i in from], other.solid.mesh.triangles, other.spots, boxes)
+        for i in 0..from.len() { deep.up[from[i]] = (outside, sums[i]) }
+    }
+    [deep.find(i).1 for i in 0..outside]
+}
+/// how often each of some places lies inside a solid with these triangles
+pub fn depths_of(places: [Spot], triangles: [Triangle], spots: [Spot], boxes: [Box]) -> Vec<i64> {
+    let low: f64 = 0.0
+    for box in boxes { low = low.min(box.low.z - 1.0) }
+    let ends = [Spot { at: v3(p.at.x, p.at.y, on_grid(low)), way: p.way } for p in places]
+    let sums = Vec.filled<i64>(places.len(), 0)
+    meeting([empty_box().with(places[i].at).with(ends[i].at) for i in 0..places.len()], boxes) { i, k =>
+        let t = triangles[k]
+        sums[i] -= deeper(places[i], ends[i], [spots[t.a], spots[t.b], spots[t.c]])
+    }
+    sums
+}
+/// whether the line from a to b goes into a solid through this triangle: 1, or out of it: -1
+pub fn deeper(a: Spot, b: Spot, t: [Spot; 3]) -> i64 {
+    let high = above(t[0], t[1], t[2], a) >= 0.0
+    if high == (above(t[0], t[1], t[2], b) >= 0.0) { return 0 }
+    let left = above(a, b, t[0], t[1]) >= 0.0
+    if left != (above(a, b, t[1], t[2]) >= 0.0) || left != (above(a, b, t[2], t[0]) >= 0.0) { return 0 }
+    if high { 1 } else { -1 }
+}
+/// corners that hang together: for each another one, and how much deeper it is itself
+pub struct Depths { pub up: Vec<(u64, i64)> }
+pub fn Depths.find(mut d: Depths, of: u64) -> (u64, i64) {
+    let (at, deep): (u64, i64) = (of, 0)
+    while d.up[at].0 != at {
+        let (next, more) = d.up[at]
+        let (beyond, rest) = d.up[next]
+        d.up[at] = (beyond, more + rest)
+        deep += more + rest
+        at = beyond
+    }
+    (at, deep)
+}
+/// the same, but false if that is known to be wrong
+pub fn Depths.fits(mut d: Depths, a: u64, b: u64, more: i64) -> bool {
+    d.join(a, b, more)
+    d.find(b).1 - d.find(a).1 == more
+}
+/// b is this much deeper than a
+priv fn Depths.join(mut d: Depths, a: u64, b: u64, more: i64) {
+    let ((one, deep), (two, deeper)) = (d.find(a), d.find(b))
+    if one < two { d.up[one] = (two, deeper - more - deep) } else if two < one { d.up[two] = (one, deep + more - deeper) }
+}

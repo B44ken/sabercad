@@ -1,0 +1,85 @@
+// the smallest solid without dents around some corners
+namespace engine
+
+
+/// it starts as four corners and grows. sides: the corner where each side of a triangle begins. above: for each triangle the first of
+/// the corners that it has below the outside, next: another one of the same triangle
+priv struct Hull { corners: Vec<V3>, sides: Vec<u64> = [], twins: Vec<u64> = [], gone: Vec<bool> = [], above: Vec<u64> = [], next: Vec<u64> }
+
+@inline priv fn Hull.height(h: Hull, t: u64, p: u64) -> f64 {
+    volume_of(h.corners[h.sides[3 * t]], h.corners[h.sides[3 * t + 1]], h.corners[h.sides[3 * t + 2]], h.corners[p])
+}
+priv fn Hull.add(mut h: Hull, a: u64, b: u64, c: u64) {
+    h.sides.append_copy([a, b, c])
+    h.twins.append_copy([NONE, NONE, NONE])
+    h.gone.push(false)
+    h.above.push(NONE)
+}
+/// a corner goes to one of the triangles from `first` on that it lies above, or nowhere: then it is inside
+priv fn Hull.sort_in(mut h: Hull, p: u64, first: u64) {
+    for t in first..h.gone.len() { if h.height(t, p) > 0.0 { h.next[p] = h.above[t]; h.above[t] = p; return } }
+}
+
+/// nothing if all of them lie in one plane
+pub fn hull_of(corners: [V3]) -> Solid {
+    let h = Hull { corners: [p.on_grid() for p in corners], next: Vec.filled<u64>(corners.len(), NONE) }
+    let (a, b, c, d) = h.start()
+    if d == NONE { return Mesh { corners: [], triangles: [] }.solid() }
+    h.add(a, b, c)
+    h.add(a, d, b)
+    h.add(b, d, c)
+    h.add(c, d, a)
+    h.twins = [5, 8, 11, 10, 6, 0, 4, 9, 1, 7, 3, 2]
+    for p in 0..h.corners.len() { h.sort_in(p, 0) }
+    let first = Vec.filled<u64>(h.corners.len(), NONE)  // the new triangle on the side that begins at a corner
+    let t: u64 = 0
+    while t < h.gone.len() {
+        if h.gone[t] || h.above[t] == NONE { t += 1; continue }
+        let (p, most): (u64, f64) = (NONE, 0.0)
+        let one = h.above[t]
+        while one != NONE { let high = h.height(t, one); if high > most { most = high; p = one }; one = h.next[one] }
+        // all triangles that are seen from there go, and new ones go from there to where they end
+        let seen: Vec<u64> = [t]
+        h.gone[t] = true
+        let (at, new): (u64, u64) = (0, h.gone.len())
+        while at < seen.len() {
+            for side in 3 * seen[at]..3 * seen[at] + 3 {
+                let other = h.twins[side] / 3
+                if !h.gone[other] && h.height(other, p) > 0.0 { h.gone[other] = true; seen.push(other) }
+            }
+            at += 1
+        }
+        for one in seen { for side in 3 * one..3 * one + 3 {
+            let other = h.twins[side]
+            if h.gone[other / 3] { continue }
+            let from = h.sides[side]
+            first[from] = h.gone.len()
+            h.twins[other] = h.sides.len()
+            h.add(from, h.sides[next_side(side)], p)
+            h.twins[h.sides.len() - 3] = other
+        } }
+        for one in new..h.gone.len() {
+            let beside = first[h.sides[3 * one + 1]]
+            h.twins[3 * one + 1] = 3 * beside + 2
+            h.twins[3 * beside + 2] = 3 * one + 1
+        }
+        for one in seen {
+            let point = h.above[one]
+            while point != NONE { let next = h.next[point]; if point != p { h.sort_in(point, new) }; point = next }
+        }
+    }
+    let triangles = [Triangle { a: h.sides[3 * t], b: h.sides[3 * t + 1], c: h.sides[3 * t + 2] } for t in 0..h.gone.len() if !h.gone[t]]
+    Mesh { corners: h.corners.clone(), triangles }.neat()
+}
+/// four corners far from each other, the last one below the others. none if there is no such one
+priv fn Hull.start(h: Hull) -> (u64, u64, u64, u64) {
+    let p = h.corners
+    let (a, b, c, d, most): (u64, u64, u64, u64, f64) = (0, 0, 0, NONE, 0.0)
+    for i in 0..p.len() { if p[i].x < p[a].x { a = i } }
+    for i in 0..p.len() { let far = p[i].minus(p[a]).length(); if far > most { most = far; b = i } }
+    most = 0.0
+    for i in 0..p.len() { let far = p[b].minus(p[a]).cross(p[i].minus(p[a])).length(); if far > most { most = far; c = i } }
+    most = 0.0
+    for i in 0..p.len() { let far = volume_of(p[a], p[b], p[c], p[i]).abs(); if far > most { most = far; d = i } }
+    if d != NONE && volume_of(p[a], p[b], p[c], p[d]) > 0.0 { (a, c, b, d) } else { (a, b, c, d) }
+}
