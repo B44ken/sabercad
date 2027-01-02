@@ -77,7 +77,7 @@ class Matrix:
         return f'Matrix({[tuple(round(x, 4) for x in row) for row in self.rows]})'
 
 
-SHARE = 1e-9  # as in engine/core/fineness.blood
+SHARE = 1e-9  # as in engine/src/base/basics.rs
 
 
 def Facing(direction, up=None):

@@ -7,11 +7,9 @@ cylinder = Disc(r=4) * Line(z=8)
 ```
 
 ## install & use
-you might not have [blood](https://blood-lang.org).
+you might not have [rust](https://rustup.rs).
 
 ```bash
-cd engine
-blood build --emit cdylib -o ../saber/core/libsaber.dylib
-cd ..
+engine/build.sh
 pip install -e .
 ```
