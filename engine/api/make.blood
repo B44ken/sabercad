@@ -2,7 +2,7 @@
 namespace engine
 
 /// what can be made. numbers: points as three, a matrix as nine, angles in degrees
-pub fn Graph.make(mut g: Graph, what: str, shapes: [u64], numbers: [f64], text: str, font: [u8]) -> u64 needs { Kernel } fails { Bad } {
+pub fn Graph.make(mut g: Graph, what: str, shapes: [u64], numbers: [f64], text: str, font: [u8]) -> u64 fails { Bad } {
     let key = key_of(what, shapes, numbers, g.off)
     if key.len() > 0 && g.known.lookup(key) is .Some(id) { return g.hold(id) }
     let out = g.make_new(what, shapes, numbers, text, font)?
@@ -19,7 +19,7 @@ priv fn key_of(what: str, shapes: [u64], numbers: [f64], off: f64) -> Vec<u64> {
     for x in numbers { out.push(x.to_bits()) }
     out
 }
-priv fn Graph.make_new(mut g: Graph, what: str, shapes: [u64], numbers: [f64], text: str, font: [u8]) -> u64 needs { Kernel } fails { Bad } {
+priv fn Graph.make_new(mut g: Graph, what: str, shapes: [u64], numbers: [f64], text: str, font: [u8]) -> u64 fails { Bad } {
     let n = numbers
     match what {
         "precision" => { g.off = n[0]; g.hold(0) }  // no new shape
@@ -52,10 +52,17 @@ priv fn Graph.make_new(mut g: Graph, what: str, shapes: [u64], numbers: [f64], t
         "revolve" => { g.need(shapes[0], what, [2])?; g.made(.Revolve { a: shapes[0], angle: n[0] })? }
         "twist" => { g.need(shapes[0], what, [3])?; g.made(.Twist { a: shapes[0], angle: radians(n[0]) })? }
         "shrink" => { g.need(shapes[0], what, [2, 3])?; g.made(.Shrink { a: shapes[0], by: n[0] })? }
-        "soften" => { g.need(shapes[0], what, [2, 3])?; g.made(.Soften { a: shapes[0], by: n[0], inside: false })? }
-        "soften inside" => { g.need(shapes[0], what, [3])?; g.made(.Soften { a: shapes[0], by: n[0], inside: true })? }
+        "soften" => { g.need(shapes[0], what, [2, 3])?; g.made(.Soften { a: shapes[0], deep: n[0], by: n[0] })? }
+        "soften inside" => {  // times the ball first: that fills all it doesn't get into from outside
+            g.need(shapes[0], what, [3])?
+            let ball = g.made(.Sphere { radius: n[0] })?
+            defer g.release(ball)
+            let grown = g.made(.Times { a: shapes[0], b: ball })?
+            defer g.release(grown)
+            g.made(.Soften { a: grown, deep: 2.0 * n[0], by: n[0] })?
+        }
         "its solid" => {
-            let solid = g.shape(shapes[0])?.solid
+            let solid = g.shape(shapes[0])?.solid.clone()
             g.given(Shape { solid })
         }
         "slot line" => { g.need(shapes[0], "Slot", [1])?; g.hold(shapes[0]) }
@@ -66,14 +73,14 @@ priv fn radians(degrees: f64) -> f64 { degrees * std.f64.PI / 180.0 }
 priv fn point_at(n: [f64], at: u64) -> V3 { v3(n[at], n[at + 1], n[at + 2]) }
 priv fn points_of(n: [f64]) -> Vec<V3> { [point_at(n, 3 * i) for i in 0..n.len() / 3] }
 
-priv fn Graph.add(mut g: Graph, a: u64, b: u64) -> u64 needs { Kernel } fails { Bad } {
+priv fn Graph.add(mut g: Graph, a: u64, b: u64) -> u64 fails { Bad } {
     if g.nodes[b].kind.count() == 0 { return g.hold(a) }
     if g.nodes[a].kind.count() == 0 { return g.hold(b) }
     // the long chain goes first, whichever way round a loop adds
     if g.go_together(a, b) && g.nodes[b].depth > g.nodes[a].depth { return g.made(.Add { a: b, b: a })? }
     g.made(.Add { a, b })?
 }
-priv fn Graph.cut(mut g: Graph, a: u64, b: u64, how: How) -> u64 needs { Kernel } fails { Bad } {
+priv fn Graph.cut(mut g: Graph, a: u64, b: u64, how: How) -> u64 fails { Bad } {
     let (one, two) = (g.nodes[a].kind.clone(), g.nodes[b].kind.clone())
     if one.count() == 0 || two.count() == 0 { return g.hold(if how == .Cut { a } else { 0 }) }
     if one.dimension() != two.dimension() || one.dimension() < 2 || one.count() > 1 || two.count() > 1 {
@@ -82,12 +89,15 @@ priv fn Graph.cut(mut g: Graph, a: u64, b: u64, how: How) -> u64 needs { Kernel 
     if !g.go_together(a, b) { fail Bad { text: "- and & need two flats in the same plane, and these lie in different ones" } }
     g.made(.Cut { a, b, how })?
 }
-priv fn Graph.times(mut g: Graph, a: u64, b: u64) -> u64 needs { Kernel } fails { Bad } {
+priv fn Graph.times(mut g: Graph, a: u64, b: u64) -> u64 fails { Bad } {
     for (one, two) in [(a, b), (b, a)] {
         let kind = g.nodes[two].kind
         if kind.points && kind.count() == 1 && g.shape(two)?.points.len() == 1 {
             let by = g.shape(two)?.points[0]
             return g.made(.Placed { a: one, by: shift(by) })?
+        }
+        if g.nodes[one].make is .Shrink { a: whole, by: deep } && g.nodes[two].make is .Sphere { radius } && radius <= deep && g.nodes[whole].kind.solid {
+            return g.made(.Soften { a: whole, deep, by: radius })?
         }
     }
     g.made(.Times { a, b })?

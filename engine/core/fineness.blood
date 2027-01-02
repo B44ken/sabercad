@@ -1,9 +1,10 @@
 // how many sides a circle gets, so that it is close enough to round
 namespace engine
 
-pub const FEWEST: u64 = 16    // sides a circle has at least. soften would take fewer for faces with sharp edges between them
+pub const FEWEST: u64 = 16    // sides a circle has at least. so what bends less from one face to the next can be round: ROUND
 // against rounding errors
 pub const SAME: f64 = 1e-6    // mm: places that are no further apart are the same
+pub const THIN: f64 = 1e-5    // mm: what is no thicker is nothing. the file for the printer cannot tell it either
 pub const SHARE: f64 = 1e-9   // of a whole, so also the sine of an angle: less is nothing but rounding
 pub const TINY: f64 = 1e-300  // not 0, only so that nothing divides by 0
 

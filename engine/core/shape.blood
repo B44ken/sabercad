@@ -37,7 +37,7 @@ pub fn Kind.name(k: Kind) -> str {
     if names.len() == 0 { "nothing" } else { std.text.join(names, " and ") }
 }
 
-pub fn Shape.placed(s: Shape, by: Placing) -> Shape needs { Kernel } {
+pub fn Shape.placed(s: Shape, by: Placing) -> Shape {
     Shape {
         points: [p.placed(by) for p in s.points]
         curves: [[p.placed(by) for p in curve] for curve in s.curves]
@@ -54,22 +54,21 @@ pub fn without_doubles(points: [V3]) -> Vec<V3> {
 }
 
 /// all parts together. solids: what of them is solid
-pub fn gathered(points: [V3], move curves: Vec<Vec<V3>>, flats: [Flat], solids: [Shape]) -> Shape needs { Kernel } {
+pub fn gathered(points: [V3], move curves: Vec<Vec<V3>>, flats: [Flat], solids: [Shape]) -> Shape {
     let Shape { solid, column, .. } = solids_together(solids, .Add)
     Shape { points: without_doubles(points), curves, flats: merged(flats), solid, column }
 }
 
-pub fn Shape.volume(s: Shape) -> f64 needs { C } { if s.solid is .Some(solid) { solid.volume() } else { 0.0 } }
+pub fn Shape.volume(s: Shape) -> f64 { if s.solid is .Some(solid) { solid.volume() } else { 0.0 } }
 /// its corners in space
-pub fn Shape.corners(s: Shape) -> Vec<V3> needs { Kernel } {
+pub fn Shape.corners(s: Shape) -> Vec<V3> {
     let out = s.points.clone()
     for curve in s.curves { out.append_copy(curve) }
     for flat in s.flats {
-        for ring in flat.outline.neat_rings() { for p in ring { out.push(flat.plane.in_space(p)) } }
+        for ring in flat.outline.rings { for p in ring { out.push(flat.plane.in_space(p)) } }
     }
     if s.solid is .Some(solid) {
-        let mesh = solid.mesh()
-        out.append_copy(mesh.corners)
+        out.append_copy(solid.mesh.corners)
     }
     out
 }

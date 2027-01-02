@@ -10,24 +10,19 @@ test "random outlines with corners that touch and lie on one line" {
     let seed: u64 = 1
     let refused: u64 = 0
     let holes: u64 = 0
-    provide { C } { provide { Pool.Live } {
-        for round in 0..3000u64 {
-            let whole: Vec<Outline> = [rectangle(40.0, 40.0)]
-            for _ in 0..1 + round % 24 {
-                let at = v2(next(mut seed, 41) - 20.0, next(mut seed, 41) - 20.0)
-                let size = 1.0 + next(mut seed, 6)
-                let kind = next(mut seed, 3)
-                let one = if kind == 0.0 { rectangle(size, size + 2.0) } else if kind == 1.0 { circle(size, 4) } else { circle(size, 24) }
-                whole.push(one.moved(at))
-            }
-            let outline = boolean_flat(whole, .Cut)
-            if round % 3 == 0 { outline = outline.placed(v2(0.8, 0.6), v2(-0.6, 0.8), v2(0.1, 0.2)) }
-            if round % 3 == 1 { outline = outline.grown(-0.5, .Sharp) }
-            let rings = outline.neat_rings()
-            holes += rings.len()
-            if swept(rings).is_none() { refused += 1 }
+    for round in 0..3000u64 {
+        let outline = rectangle(40.0, 40.0)
+        for _ in 0..1 + round % 24 {
+            let at = v2(next(mut seed, 41) - 20.0, next(mut seed, 41) - 20.0)
+            let size = 1.0 + next(mut seed, 6)
+            let kind = next(mut seed, 3)
+            let one = if kind == 0.0 { rectangle(size, size + 2.0) } else if kind == 1.0 { circle(size, 4) } else { circle(size, 24) }
+            outline = outline.minus(one.moved(at))
         }
-    } }
-    // where corners touch, rounding can leave an outline that crosses itself by a hair. that is left to manifold
-    assert refused < 260
+        if round % 3 == 0 { outline = outline.placed(v2(0.8, 0.6), v2(-0.6, 0.8), v2(0.1, 0.2)) }
+        if round % 3 == 1 { outline = outline.grown(-0.5, .Sharp) }
+        holes += outline.rings.len()
+        if swept(outline.rings, 0.0).is_none() { refused += 1 }
+    }
+    assert refused == 0
 }

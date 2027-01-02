@@ -1,0 +1,138 @@
+// outlines: rings in the plane, with all corners on the grid
+namespace engine
+
+/// counterclockwise rings are filled, clockwise ones are holes. no ring crosses itself or another one
+pub struct Outline { pub rings: Vec<Vec<V2>> }
+@derive(Copy, Eq) pub enum Corners { Round { sides: u64 }, Sharp }
+
+pub fn circle(radius: f64, sides: u64) -> Outline {
+    Outline { rings: [[v2(c * radius, s * radius).on_grid() for (s, c) in [(std.f64.TAU * i.to_f64() / sides.to_f64()).sin_cos() for i in 0..sides]]] }
+}
+pub fn rectangle(x: f64, y: f64) -> Outline {
+    Outline { rings: [[p.on_grid() for p in [v2(-x / 2.0, -y / 2.0), v2(x / 2.0, -y / 2.0), v2(x / 2.0, y / 2.0), v2(-x / 2.0, y / 2.0)]]] }
+}
+/// what a tangle of rings goes around, whichever way
+pub fn outline_of(rings: Vec<Vec<V2>>) -> Outline { arranged(sides_of([[p.on_grid() for p in ring] for ring in rings]), []) { a, _ => a != 0 } }
+priv fn sides_of(rings: Vec<Vec<V2>>) -> Vec<(V2, V2)> {
+    let out: Vec<(V2, V2)> = []
+    for ring in rings { for i in 0..ring.len() { out.push((ring[i], ring[(i + 1) % ring.len()])) } }
+    out
+}
+
+pub fn Outline.plus(a: Outline, b: Outline) -> Outline { arranged(sides_of(a.rings), sides_of(b.rings)) { a, b => a + b > 0 } }
+pub fn Outline.minus(a: Outline, b: Outline) -> Outline { arranged(sides_of(a.rings), sides_of(b.rings)) { a, b => a > 0 && b <= 0 } }
+pub fn Outline.common(a: Outline, b: Outline) -> Outline { arranged(sides_of(a.rings), sides_of(b.rings)) { a, b => a > 0 && b > 0 } }
+pub fn Outline.combined(a: Outline, others: [Outline], how: How) -> Outline {
+    if others.len() == 0 { return a.clone() }
+    if how == .Common { let out = a.clone(); for one in others { out = out.common(one) }; return out }
+    let rest: Vec<(V2, V2)> = []
+    for one in others { rest.append_move(sides_of(one.rings)) }
+    if how == .Add { arranged(sides_of(a.rings), rest) { a, b => a + b > 0 } } else { arranged(sides_of(a.rings), rest) { a, b => a > 0 && b <= 0 } }
+}
+/// all of these together
+pub fn joined(outlines: [Outline]) -> Outline {
+    let sides: Vec<(V2, V2)> = []
+    for one in outlines { sides.append_move(sides_of(one.rings)) }
+    arranged(sides, []) { a, _ => a > 0 }
+}
+
+pub fn hull_outline(corners: [V2]) -> Outline {
+    let all = [p.on_grid() for p in corners]
+    all.sort_unstable_by() { a, b => a.x.cmp(b.x).then(a.y.cmp(b.y)) }
+    let ring: Vec<V2> = []
+    for _ in 0..2u64 {  // the lower side from left to right, then the upper one back
+        let least = ring.len() + 1
+        for p in all {
+            while ring.len() > least && ring[ring.len() - 1].minus(ring[ring.len() - 2]).exact_cross(p.minus(ring[ring.len() - 1])) <= 0.0 { let _ = ring.try_pop() }
+            if ring.len() < least || ring[ring.len() - 1] != p { ring.push(p) }
+        }
+        let _ = ring.try_pop()
+        all.reverse()
+    }
+    Outline { rings: if ring.len() > 2 { [move ring] } else { [] } }
+}
+pub fn Outline.convex_hull(a: Outline) -> Outline { hull_outline(all_of(a.rings)) }
+
+pub fn Outline.moved(a: Outline, by: V2) -> Outline { a.placed(v2(1.0, 0.0), v2(0.0, 1.0), by) }
+/// x and y: where these go
+pub fn Outline.placed(a: Outline, x: V2, y: V2, by: V2) -> Outline {
+    let rings = [[x.times(p.x).plus(y.times(p.y)).plus(by).on_grid() for p in ring] for ring in a.rings]
+    if x.cross(y) < 0.0 { for ring in mut rings { ring.reverse() } }
+    Outline { rings }
+}
+
+/// with a border of this width around it, or without one. every side moves, and around a corner that opens there is an arc or a tip
+pub fn Outline.grown(a: Outline, by: f64, corners: Corners) -> Outline {
+    let rings: Vec<Vec<V2>> = []
+    for ring in a.rings {
+        let ways = [ring[(i + 1) % ring.len()].minus(ring[i]) for i in 0..ring.len()]
+        for way in mut ways { way = way.times(1.0 / way.length().max(TINY)) }
+        let out: Vec<V2> = []
+        for i in 0..ring.len() {
+            let (p, before, after) = (ring[i], ways[(i + ring.len() - 1) % ring.len()], ways[i])
+            let (from, to) = (v2(before.y, -before.x).times(by), v2(after.y, -after.x).times(by))
+            let turn = std.f64.atan2(before.cross(after), before.dot(after)) * by.signum()
+            out.push(p.plus(from))
+            if turn < 0.0 { out.push(p) } else {
+                match corners {
+                    .Round { sides } => {
+                        let steps = (turn / std.f64.TAU * sides.to_f64() - SHARE).ceil()
+                        for k in 1..steps.max(1.0).to_u64() {
+                            let (s, c) = (turn * by.signum() * k.to_f64() / steps).sin_cos()
+                            out.push(p.plus(v2(from.x * c - from.y * s, from.x * s + from.y * c)))
+                        }
+                    }
+                    .Sharp => {  // a tip that would reach further than twice the width is cut off
+                        let far = by.abs() * (turn / 2.0).tan().min(1.8)
+                        out.push(p.plus(from).plus(before.times(far)))
+                        out.push(p.plus(to).minus(after.times(far)))
+                    }
+                }
+            }
+            out.push(p.plus(to))
+        }
+        rings.push([p.on_grid() for p in out])
+    }
+    arranged(sides_of(rings), []) { a, _ => a > 0 }
+}
+
+pub fn Outline.area(a: Outline) -> f64 {
+    let out: f64 = 0.0
+    for ring in a.rings { out += area_of(ring) }
+    out
+}
+/// how long all its sides are
+pub fn Outline.around(a: Outline) -> f64 {
+    let out: f64 = 0.0
+    for side in sides_of(a.rings) { out += side.1.minus(side.0).length() }
+    out
+}
+pub fn Outline.is_convex(a: Outline) -> bool { a.convex_hull().area() - a.area() < SAME * a.around() }
+priv fn area_of(ring: Vec<V2>) -> f64 {
+    let out: f64 = 0.0
+    for i in 2..ring.len() { out += ring[i - 1].minus(ring[0]).cross(ring[i].minus(ring[0])) / 2.0 }
+    out
+}
+/// each filled ring with its holes
+pub fn Outline.pieces(a: Outline) -> Vec<Outline> {
+    let out: Vec<Outline> = [Outline { rings: [ring.clone()] } for ring in a.rings if area_of(ring) > 0.0]
+    for hole in a.rings {
+        if area_of(hole) > 0.0 { continue }
+        let place = hole[0].plus(hole[1]).times(0.5)
+        let (best, least) = (0u64, std.f64.INFINITY)
+        for i in 0..out.len() {
+            let size = area_of(out[i].rings[0])
+            if size < least && goes_around(out[i].rings[0], place) { best = i; least = size }
+        }
+        out[best].rings.push(hole.clone())
+    }
+    out
+}
+priv fn goes_around(ring: Vec<V2>, p: V2) -> bool {
+    let out = false
+    for i in 0..ring.len() {
+        let (a, b) = (ring[i], ring[(i + 1) % ring.len()])
+        if (a.y > p.y) != (b.y > p.y) && (b.minus(a).cross(p.minus(a)) > 0.0) == (b.y > a.y) { out = !out }
+    }
+    out
+}

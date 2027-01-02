@@ -1,0 +1,257 @@
+// what is inside of a closed mesh that goes through itself in a few places
+namespace engine
+
+priv const WIDTH: f64 = 5e-3  // mm: gaps from rounding are not wider. lines that cross at flat angles meet somewhere along this much
+
+/// where an edge goes through a triangle. edge: that of its two sides with the lower number. along: how far on that side, from 0 to 1.
+/// deeper: 1 if the side goes in there, else -1. at: the corner there
+@derive(Copy) priv struct Through { edge: u64, along: f64, deeper: i64, at: u64 }
+/// the line in which a triangle meets another one. on its left it is once more inside
+@derive(Copy) priv struct Crease { triangle: u64, from: u64, to: u64 }
+/// corners: those of the mesh, and then all where edges go through triangles. names: of these, by edge and triangle
+priv struct Tangle { m: Mesh, twins: Vec<u64>, spots: Vec<Spot>, through: Vec<Through> = [], lines: Vec<Crease> = [], names: Map<(u64, u64), u64> = Map.new(), broken: bool = false }
+
+/// all places that the mesh goes around once or more, as a mesh that goes through itself nowhere. or none, where rounding makes that a
+/// matter of opinion. every triangle is cut along the lines in which others meet it, and what is not outside goes. grows: 1 if what
+/// touches is to become one, else -1. gives back of which triangle each one is a part too, and which corner each one was
+pub fn Mesh.outermost(m: Mesh, twins: Vec<u64>, grows: f64, seed: u64) -> Option<(Mesh, Vec<u64>, Vec<u64>)> {
+    let (boxes, own) = (m.boxes(), m.corners.len())
+    let t = Tangle { m: Mesh { corners: m.corners.clone(), triangles: m.triangles.clone() }, twins: twins.clone(), spots: m.spots(grows, seed) }
+    meeting_others(boxes) { i, k => t.meet(i, k) }
+    if t.broken { return .None }
+    let sides = t.twins.len()
+    t.through.sort_unstable_by() { a, b => a.edge.cmp(b.edge).then(a.along.cmp(b.along)) }
+    t.lines.sort_unstable_by() { a, b => a.triangle.cmp(b.triangle) }
+    let hits = Vec.filled<u64>(sides + 1, t.through.len())  // where those of an edge begin
+    for back in 1..=t.through.len() { hits[t.through[t.through.len() - back].edge] = t.through.len() - back }
+    let lines = Vec.filled<u64>(sides / 3 + 1, t.lines.len())  // and the lines of a triangle
+    for back in 1..=t.lines.len() { lines[t.lines[t.lines.len() - back].triangle] = t.lines.len() - back }
+    let thin = [t.m.across(t.m.triangles[i]).length() < THIN * t.m.way(3 * i).length().max(t.m.way(3 * i + 1).length()).max(t.m.way(3 * i + 2).length()) for i in 0..sides / 3]
+    let cut = [lines[side / 3] < t.lines.len() || t.on_edge(hits, side).len() > 0 for side in 0..sides]
+
+    // how often each side is inside of all, where it starts. that only changes along lines
+    let deep = Depths { up: [(side, 0) for side in 0..sides] }
+    let along = [{ let sum: i64 = 0; for one in t.on_edge(hits, side) { sum += one.deeper }; sum } for side in 0..sides]
+    let crowded = t.crowded()
+    for (_, some) in crowded.entries() { if !t.fit_around(some, along, mut deep) { return .None } }
+    for side in 0..sides {
+        let (back, next, end, more) = (t.twins[side], next_side(side), t.m.start(next_side(side)), along[side])
+        if side < back && !crowded.contains(t.edge_of(side)) && !deep.fits(side, back, more) { return .None }
+        for line in t.in_triangle(lines, side / 3) { if line.from == end { more -= 1 } else if line.to == end { more += 1 } }
+        if side % 3 < 2 && !deep.fits(side, next, more) { return .None }
+    }
+    // of all that hang together one place beside a triangle tells how often that is. the middle of a large one that is not cut is best, and
+    // else it is close to where a side starts. but none where another one lies on it, and where that is so everywhere there is nothing
+    let large = [(-t.m.across(t.m.triangles[i]).length(), 3 * i) for i in 0..sides / 3 if !thin[i] && !cut[3 * i] && !cut[3 * i + 1] && !cut[3 * i + 2]]
+    for side in 0..sides { if !thin[side / 3] && t.m.start(side) < own && (cut[side] || cut[next_side(side)] || cut[next_side(next_side(side))]) { large.push((1.0 / t.m.way(side).length().max(TINY), side)) } }
+    large.sort_unstable()
+    let base: Map<u64, i64> = Map.new()
+    for few in [8u64, 400] {  // mostly the first ones do
+        let (some, places): (Vec<u64>, Vec<Spot>) = ([], [])
+        let seen: Map<u64, u64> = Map.new()
+        for (size, side) in large {
+            let (root, one) = (deep.find(side).0, t.m.triangles[side / 3])
+            let count = seen.get(root) ?? 0
+            if base.contains(root) || count == few { continue }
+            seen.insert(root, count + 1)
+            some.push(side)
+            let (up, way, hit) = (t.m.across(one).unit(), t.m.way(side), t.on_edge(hits, side))
+            let near = way.times(if hit.len() > 0 { hit[0].along / 2.0 } else { 0.5 })
+            let place = if size < 0.0 { t.m.corners[one.a].plus(t.m.corners[one.b]).plus(t.m.corners[one.c]).times(1.0 / 3.0) } else { t.m.corners[t.m.start(side)].plus(near).plus(up.cross(near).times(0.01)) }
+            for far in [2.0 * THIN, -2.0 * THIN] { places.push(Spot { at: place.plus(up.times(far)).on_grid(), way: V3 {} }) }
+        }
+        if some.len() == 0 { break }
+        let depths = depths_of(places, t.m.triangles, t.spots, boxes)
+        for k in 0..some.len() {
+            let (root, more) = deep.find(some[k])
+            if depths[2 * k + 1] == depths[2 * k] + 1 && !base.contains(root) { base.insert(root, depths[2 * k] - more) }
+        }
+    }
+
+    if t.through.len() == 0 && crowded.len() == 0 {  // nothing goes through anything
+        let stay: Vec<u64> = [i for i in 0..sides / 3 if { let (root, more) = deep.find(3 * i); base.contains(root) && (base.get(root) ?? 0) + more == 0 }]
+        return .Some((Mesh { corners: t.m.corners.clone(), triangles: [t.m.triangles[i] for i in stay] }, stay, [v for v in 0..own]))
+    }
+
+    // corners in the same place are one, and new ones that are next to another one too
+    let (made, old, names): (Vec<V3>, Vec<u64>, Map<(u64, u64, u64), u64>) = ([], [], Map.new())
+    let name = [{
+        let p = t.m.corners[v]
+        let key = (p.x.to_bits(), p.y.to_bits(), p.z.to_bits())
+        if names.lookup(key) is .Some(known) { known } else { names.insert(key, made.len()); made.push(p); old.push(if v < own { v } else { NONE }); made.len() - 1 }
+    } for v in 0..t.m.corners.len()]
+    let first = close_ones(made, old)
+    for one in mut name { one = first[one] }
+    let from: Vec<u64> = []
+    let out: Vec<Triangle> = []
+    for i in 0..sides / 3 {
+        if !base.contains(deep.find(3 * i).0) { continue }
+        let depth = [{ let (root, more) = deep.find(side); (base.get(root) ?? 0) + more } for side in 3 * i..3 * i + 3]
+        let one = t.m.triangles[i]
+        if !cut[3 * i] && !cut[3 * i + 1] && !cut[3 * i + 2] {
+            if depth[0] == 0 { out.push(Triangle { a: name[one.a], b: name[one.b], c: name[one.c] }); from.push(i) }
+            continue
+        }
+        if thin[i] { continue }  // its plane could be any. it leaves a slit, if anything
+        // around each part of it goes one more than how often it is inside
+        let (up, all): (V3, Vec<(u64, u64, i64)>) = (t.m.across(one).unit(), [(name[line.from], name[line.to], 1i64) for line in t.in_triangle(lines, i)])
+        for side in 3 * i..3 * i + 3 {
+            let (last, copies) = (name[t.m.start(side)], depth[side % 3] + 1)
+            for hit in t.on_edge(hits, side) { all.push((last, name[hit.at], copies)); last = name[hit.at]; copies += hit.deeper }
+            all.push((last, name[t.m.start(next_side(side))], copies))
+        }
+        let places: Map<(u64, u64), u64> = Map.new()
+        for (from, to, _) in all { for v in [from, to] { let p = made[v].seen_along(up); places.insert((p.x.to_bits(), p.y.to_bits()), v) } }
+        let rings = once_around([(made[from].seen_along(up), made[to].seen_along(up), copies) for (from, to, copies) in all if from != to])
+        let corners = [{
+            let key = (p.x.to_bits(), p.y.to_bits())
+            if places.lookup(key) is .Some(v) { v } else { places.insert(key, made.len()); made.push(p.back_on(up, up.dot(t.m.corners[one.a])).on_grid()); old.push(NONE); made.len() - 1 }
+        } for p in all_of(rings)]
+        for some in triangulated(rings) { out.push(Triangle { a: corners[some.a], b: corners[some.b], c: corners[some.c] }); from.push(i) }
+    }
+    // where three triangles meet each of them has found the same corner, but for rounding
+    let same = close_ones(made, old)
+    let (all, left): (Mesh, Vec<u64>) = (Mesh { corners: made, triangles: [] }, [])
+    for i in 0..out.len() {
+        let one = Triangle { a: same[out[i].a], b: same[out[i].b], c: same[out[i].c] }
+        if one.a != one.b && one.b != one.c && one.c != one.a { all.triangles.push(one); left.push(from[i]) }
+    }
+    if all.close_gaps(mut left) { .Some((all, left, old)) } else { .None }
+}
+/// of each corner, another one that it is next to. old ones are always themselves
+priv fn close_ones(places: [V3], old: [u64]) -> Vec<u64> {
+    let close: Vec<(u64, u64)> = []
+    meeting_others([empty_box().with(p).wider(THIN / 2.0) for p in places]) { i, k => if old[i] == NONE || old[k] == NONE { close.push((i, k)) } }
+    groups_around([v != NONE for v in old], places.len(), close)
+}
+/// where a side goes through others, from its start to its end
+priv fn Tangle.on_edge(t: Tangle, hits: [u64], side: u64) -> Vec<Through> {
+    let edge = std.num.min(side, t.twins[side])
+    let out: Vec<Through> = []
+    let at = hits[edge]
+    while at < t.through.len() && t.through[at].edge == edge { out.push(t.through[at]); at += 1 }
+    if edge == side || out.len() == 0 { return out }
+    [Through { along: 1.0 - one.along, deeper: -one.deeper, ..one } for one in [out[out.len() - 1 - i] for i in 0..out.len()]]
+}
+priv fn Tangle.in_triangle(t: Tangle, lines: [u64], i: u64) -> [Crease] {
+    let end = lines[i]
+    while end < t.lines.len() && t.lines[end].triangle == i { end += 1 }
+    t.lines[lines[i]..end]
+}
+/// finds the line in which two triangles meet. it goes from where a side of one goes through the other to the next such place, or to a
+/// corner that both have
+priv fn Tangle.meet(mut t: Tangle, i: u64, k: u64) {
+    let (p, q) = (t.m.triangles[i], t.m.triangles[k])
+    let both = [v for v in [p.a, p.b, p.c] if v == q.a || v == q.b || v == q.c]
+    if both.len() > 1 { return }
+    for (one, two) in [(p, q), (q, p)] {  // mostly one is on one side of the other
+        let high = [above(t.spots[two.a], t.spots[two.b], t.spots[two.c], t.spots[v]) >= 0.0 for v in [one.a, one.b, one.c] if !both.contains(v)]
+        if !high.contains(true) || !high.contains(false) { return }
+    }
+    let (from, to) = (NONE, NONE)
+    for (one, two) in [(i, k), (k, i)] { for side in 3 * one..3 * one + 3 {
+        if both.contains(t.m.start(side)) || both.contains(t.m.start(next_side(side))) { continue }
+        let (at, deeper) = t.pass(side, two)
+        if deeper != 0 { if (deeper > 0) == (one == i) { to = at } else { from = at } }
+    } }
+    if from == NONE && to == NONE { return }
+    if both.len() == 1 { if from == NONE { from = both[0] } else if to == NONE { to = both[0] } }
+    if from == NONE || to == NONE { t.broken = true; return }
+    t.lines.push(Crease { triangle: i, from, to })
+    t.lines.push(Crease { triangle: k, from: to, to: from })
+}
+/// where a side goes through a triangle, and whether it goes in or out. 0: neither
+priv fn Tangle.pass(mut t: Tangle, side: u64, k: u64) -> (u64, i64) {
+    let edge = std.num.min(side, t.twins[side])
+    let (a, b, one) = (t.m.start(edge), t.m.start(next_side(edge)), t.m.triangles[k])
+    let wall = [t.spots[one.a], t.spots[one.b], t.spots[one.c]]
+    let deeper = deeper(t.spots[a], t.spots[b], wall)
+    if deeper == 0 { return (NONE, 0) }
+    let at = t.names.lookup((edge, k)) ?? NONE
+    if at == NONE {
+        let (start, end) = (above(wall[0], wall[1], wall[2], t.spots[a]), above(wall[0], wall[1], wall[2], t.spots[b]))
+        let along = start / (start - end)
+        at = t.m.corners.len()
+        t.names.insert((edge, k), at)
+        t.m.corners.push(t.m.corners[a].plus(t.m.corners[b].minus(t.m.corners[a]).times(along)).on_grid())
+        t.through.push(Through { edge, along, deeper, at })
+    }
+    (at, if edge == side { deeper } else { -deeper })
+}
+@inline priv fn Tangle.edge_of(t: Tangle, side: u64) -> (u64, u64) {
+    let (a, b) = (t.m.start(side), t.m.start(next_side(side)))
+    (std.num.min(a, b), std.num.max(a, b))
+}
+/// edges with more than two triangles, and all their sides
+priv fn Tangle.crowded(t: Tangle) -> Map<(u64, u64), Vec<u64>> {
+    let (seen, out): (Set<(u64, u64)>, Map<(u64, u64), Vec<u64>>) = (Set.new(), Map.new())
+    for side in 0..t.twins.len() { if t.m.start(side) < t.m.start(next_side(side)) && !seen.insert(t.edge_of(side)) { out.insert(t.edge_of(side), []) } }
+    if out.len() > 0 { for side in 0..t.twins.len() { if out.remove(t.edge_of(side)) is .Some(some) { some.push(side); out.insert(t.edge_of(side), move some) } } }
+    out
+}
+/// once around such an edge: between one triangle and the next it is as often inside
+priv fn Tangle.fit_around(t: Tangle, some: Vec<u64>, along: [i64], mut deep: Depths) -> bool {
+    let (p, q) = t.edge_of(some[0])
+    let tip = [t.spots[t.m.start(next_side(next_side(side)))] for side in some]
+    let half = [above(t.spots[p], t.spots[q], tip[0], tip[i]) < 0.0 for i in 0..some.len()]  // more than half a turn from the first
+    let order = [i for i in 0..some.len()]
+    order.sort_unstable_by() { i, k =>
+        let turn = above(t.spots[p], t.spots[q], tip[i], tip[k])
+        // of the same triangle twice the first one lies in front
+        let behind = if some[i] < some[k] { t.m.start(some[i]) != p } else { t.m.start(some[k]) == p }
+        half[i].cmp(half[k]).then(if i == k { .Equal } else if turn > 0.0 || turn == 0.0 && behind { .Less } else { .Greater })
+    }
+    for at in 0..order.len() {
+        let (one, two) = (some[order[at]], some[order[(at + 1) % order.len()]])
+        let (on, back) = (t.m.start(one) == p, t.m.start(two) == p)  // whether they go from p to q
+        let more = (if on { 0i64 } else { 1 + along[one] }) - (if back { 1 } else { along[two] })
+        if !deep.fits(one, two, more) { return false }
+    }
+    true
+}
+/// rounding can leave gaps where faces lie in the same plane, and slits, where one triangle has a corner on its side and the next one has
+/// not. they are filled. false if one is neither flat nor thin
+priv fn Mesh.close_gaps(mut m: Mesh, mut from: Vec<u64>) -> bool {
+    let twins = m.twins()
+    let next: Map<u64, Vec<(u64, u64)>> = Map.new()  // from each corner, where sides that are missing go, and beside which triangle
+    let starts: Vec<u64> = []
+    for side in 0..twins.len() { if twins[side] == NONE {
+        let start = m.start(next_side(side))
+        let some = next.remove(start) ?? []
+        some.push((m.start(side), side / 3))
+        next.insert(start, move some)
+        starts.push(start)
+    } }
+    if starts.len() == 0 { return true }
+    for start in starts {
+        let path: Vec<u64> = [start]
+        loop {
+            let at = path[path.len() - 1]
+            let some = next.remove(at) ?? []
+            let .Some((to, beside)) = some.try_pop() else { break }
+            next.insert(at, move some)
+            let .Some(first) = path.find_index({ v => v == to }) else { path.push(to); continue }
+            // once around: what is left of the path goes on from there
+            let ring = path[first..].to_vec()
+            while path.len() > first + 1 { let _ = path.try_pop() }
+            if !m.is_flat(ring) { return false }
+            while ring.len() > 2 {  // the smallest first: that closes a slit from its ends, and spans nothing across a bend
+                let ears = [Triangle { a: ring[(i + ring.len() - 1) % ring.len()], b: ring[i], c: ring[(i + 1) % ring.len()] } for i in 0..ring.len()]
+                let (best, least): (u64, f64) = (0, 1e300)
+                for i in 0..ears.len() { let size = m.across(ears[i]).length(); if size < least { best = i; least = size } }
+                m.triangles.push(ears[best])
+                from.push(from[beside])
+                let _ = ring.try_remove(best)
+            }
+        }
+    }
+    !m.twins().contains(NONE)
+}
+priv fn Mesh.is_flat(m: Mesh, ring: [u64]) -> bool {
+    let (from, across, long) = (m.corners[ring[0]], V3 {}, 0.0f64)
+    for i in 1..ring.len() - 1 { across = across.plus(m.across(Triangle { a: ring[0], b: ring[i], c: ring[i + 1] })) }
+    for v in ring { long = long.max(m.corners[v].minus(from).length()) }
+    let up = across.times(1.0 / across.length().max(TINY))
+    across.length() < WIDTH * long || ring.all({ v => m.corners[v].minus(from).dot(up).abs() < WIDTH })
+}
+@inline priv fn Mesh.way(m: Mesh, side: u64) -> V3 { m.corners[m.start(next_side(side))].minus(m.corners[m.start(side)]) }

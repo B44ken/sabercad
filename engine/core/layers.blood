@@ -10,12 +10,12 @@ pub struct Level { pub z: f64, pub up: Vec<Vec<u64>>, pub down: Vec<Vec<u64>>, p
 
 /// if all its walls are upright and all else is level. same: what may be uneven, as a boolean leaves walls that lean by a hair.
 /// longest: a side of a ring
-pub fn Solid.layers(solid: Solid, same: f64, longest: f64) -> Option<(Points, Vec<Level>)> needs { Kernel } {
-    let .Some(heights) = solid.mesh().heights(same) else { return .None }
+pub fn Solid.layers(solid: Solid, same: f64, longest: f64) -> Option<(Points, Vec<Level>)> {
+    let .Some(heights) = solid.mesh.heights(same) else { return .None }
     let points = Points { all: [], same }
     let levels: Vec<Level> = []
     for i in 0..heights.len() {
-        let walls = if i + 1 == heights.len() { [] } else { points.numbers(solid.sliced((heights[i] + heights[i + 1]) / 2.0).neat_rings()) }
+        let walls = if i + 1 == heights.len() { [] } else { points.numbers(solid.sliced((heights[i] + heights[i + 1]) / 2.0).rings) }
         levels.push(Level { z: heights[i], up: [], down: [], walls })
     }
     let last = levels.len() - 1
@@ -23,8 +23,8 @@ pub fn Solid.layers(solid: Solid, same: f64, longest: f64) -> Option<(Points, Ve
         let order = points.from_left()
         let outlines = [outline_of(points.places(points.with_all(level.walls, order))) for level in levels]
         for i in 1..last {
-            levels[i].up = points.numbers(boolean_flat([outlines[i - 1], outlines[i]], .Cut).neat_rings())
-            levels[i].down = points.numbers(boolean_flat([outlines[i], outlines[i - 1]], .Cut).neat_rings())
+            levels[i].up = points.numbers(outlines[i - 1].minus(outlines[i]).rings)
+            levels[i].down = points.numbers(outlines[i].minus(outlines[i - 1]).rings)
         }
     }
     let order = points.from_left()  // also those where two outlines cross

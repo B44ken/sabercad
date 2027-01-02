@@ -23,8 +23,10 @@ namespace engine
 @inline pub fn V3.unit(a: V3) -> V3 { a.times(1.0 / a.length()) }
 @inline pub fn V3.at(a: V3, m: Matrix) -> V3 { m.x.times(a.x).plus(m.y.times(a.y)).plus(m.z.times(a.z)) }
 @inline pub fn V3.placed(a: V3, p: Placing) -> V3 { a.at(p.turn).plus(p.move_by) }
-@inline pub fn V3.low(a: V3, b: V3) -> V3 { v3(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z)) }
-@inline pub fn V3.high(a: V3, b: V3) -> V3 { v3(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z)) }
+@inline pub fn V3.low(a: V3, b: V3) -> V3 { v3(less(a.x, b.x), less(a.y, b.y), less(a.z, b.z)) }
+@inline pub fn V3.high(a: V3, b: V3) -> V3 { v3(more(a.x, b.x), more(a.y, b.y), more(a.z, b.z)) }
+@inline pub fn less(a: f64, b: f64) -> f64 { if a < b { a } else { b } }  // twice as fast as min, that also looks for NaN
+@inline pub fn more(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
 @inline pub fn V3.largest(a: V3) -> f64 { a.x.abs().max(a.y.abs()).max(a.z.abs()) }
 
 @inline pub fn V2.plus(a: V2, b: V2) -> V2 { v2(a.x + b.x, a.y + b.y) }

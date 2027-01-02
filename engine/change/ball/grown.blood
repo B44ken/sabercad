@@ -1,26 +1,101 @@
 // a solid times a ball, and a solid without all that is close to its outside
 namespace engine
 
+priv const MISTAKES: u64 = 20  // places that come out wrong, but could be right if only they were taken apart
+
 /// by > 0: every point that is not further than that from the solid. by < 0: every point that is deeper inside than that
 /// every triangle is pushed out, or in, and what it passes is a prism. an edge that opens a gap gets a wedge with a round back,
-/// and a corner a piece of a ball. all these are cells that share their walls, so side by side they are one closed solid. only
-/// where cells go through each other they are parts of different solids, and one boolean joins these few
-pub fn grown(solid: Solid, by: f64, coarse: f64) -> Solid needs { Kernel } {
+/// and a corner a piece of a ball. all these are cells that share their walls, so side by side they are one closed solid
+pub fn grown(solid: Solid, by: f64, coarse: f64) -> Solid {
     let off = coarse.min(by.abs())  // more would simplify the shape away
-    let neat = solid.simplified(off / 4.0)
-    let surface = surface_of(neat.mesh(), off)
-    let pushed = surface.pushed(by, off)
-    let count = sides(by.abs(), off)
-    let cells = surface.cells(pushed, by, count)
-    let parts: Vec<Solid> = [neat]
-    parts.append_move(cells.solids(surface.unjoined(pushed, by.signum()), by < 0.0))
-    parts.append_move(surface.balls(cells, by, sides(by.abs(), off / 2.0)))
-    boolean(parts, if by > 0.0 { .Add } else { .Cut }).without_crumbs(off)
+    let s = surface_of(solid.fairer(off / 4.0).simplified(off / 4.0).fairer(THIN).mesh.clone(), off)
+    let p = s.pushed(by, off, .Exact)
+    if s.passed(mut p, by, off, sides(by.abs(), off), .Exact) is .Some((_, all, _)) { return all.mesh.neat() }
+    let cells = s.cells(p, by, sides(by.abs(), off), COLLAPSED)
+    cells.balls(s, by, off)
+    cells.one_by_one(by < 0.0)
+}
+/// what is around the solid and all that it passes. where a corner of that is closer than it should be, or further away, all that comes
+/// from the same corner of the solid is taken apart, and it starts again. gives back how many of these are left too
+priv fn Surface.passed(s: Surface, mut p: Pushed, by: f64, off: f64, count: u64, aim: Aim) -> Option<(Cells, Skin, u64)> {
+    let (best, least): (Option<(Cells, Skin, u64)>, u64) = (.None, NONE)
+    for _ in 0..6 {
+        let cells = s.cells(p, by, count, if aim == .Inside { 0.0 } else { COLLAPSED })
+        cells.balls(s, by, off)
+        let .Some(all) = cells.skin(s.unjoined(p, by.signum())).outermost(by < 0.0, off) else { break }
+        let (again, near): (Set<u64>, Vec<bool>) = (Set.new(), Vec.filled<bool>(all.mesh.corners.len(), false))
+        for v in all.mesh.misplaced(s, 0.9 * by.abs(), 1.1 * by.abs()) { near[v] = true }
+        for i in 0..all.cell.len() {
+            let (t, (one, two)) = (all.mesh.triangles[i], cells.at[all.cell[i]])
+            for v in [t.a, t.b, t.c] { if near[v] {
+                if all.home[v] != NONE { let _ = again.insert(all.home[v]) } else { let _ = again.insert(one); let _ = again.insert(two) }
+            } }
+        }
+        if again.len() >= least { break }
+        least = again.len()
+        best = .Some((cells, all, least))
+        if least == 0 || least > MISTAKES || !p.loosen(s, again, by, off, aim) { break }
+    }
+    best
 }
 
 /// a ball that is stretched is round in a space of its own
-pub fn times_ball(solid: Solid, ball: Ball, off: f64) -> Solid needs { Kernel } {
+pub fn times_ball(solid: Solid, ball: Ball, off: f64) -> Solid {
     let radius = ball.matrix.stretch()
     let shape = ball.matrix.scaled(1.0 / radius)
     grown(solid.placed(Placing { turn: shape.inverse(), move_by: V3 {} }), radius, off).placed(Placing { turn: shape, move_by: ball.center })
+}
+
+/// shrunk by one radius, and then times a ball that is no larger than that. with one just as large only the places that no ball inside of
+/// the solid gets to are gone. on the way back all goes exactly to where it came from, or as far as the ball gets it, and only where it doesn't
+/// all go together something new comes out
+pub fn opened(solid: Solid, by: f64, out: f64, coarse: f64) -> Solid {
+    let off = coarse.min(out)
+    let count = sides(out, off)
+    let slack = 5.0 * by * (1.0 - (std.f64.PI / count.to_f64()).cos())  // a round part of straight pieces is no closer to a ball than that
+    let s = surface_of(solid.fairer(off / 4.0).simplified(off / 4.0).fairer(THIN).mesh.clone(), off)
+    // a few large triangles, and corners that go in no further than they have to. mostly the ball fits at all of them
+    let p = s.pushed(-by, off, .Inside)
+    let cells = s.cells(p, -by, count, 0.0)
+    cells.balls(s, -by, off)
+    let there = cells.skin([])
+    if !p.right || s.unjoined(p, -1.0).len() > 0 || there.mesh.misplaced(s, by - slack, std.f64.INFINITY).len() > 0 {
+        let least = NONE
+        for aim in [Aim.Inside, Aim.Exact] {
+            if least == 0 { break }
+            if aim == .Exact { p = s.pushed(-by, off, aim) }
+            if s.passed(mut p, -by, off, count, aim) is .Some((which, all, wrong)) && wrong < least { cells = which; there = all; least = wrong }
+        }
+        if least == NONE { return grown(grown(solid, -by, coarse), out, coarse) }
+    }
+    if there.mesh.triangles.len() == 0 { return nothing() }
+    let back = there.way_back(cells, s, by, out, off)
+    let q = back.pushed(out, off, .Back)
+    let round = back.cells(q, out, count, slack)
+    round.balls(back, out, off)
+    round.together(back.unjoined(q, 1.0), off)
+}
+/// the corners that are closer to a solid than `low`, or further away than `high`
+priv fn Mesh.misplaced(m: Mesh, s: Surface, low: f64, high: f64) -> Vec<u64> {
+    let used = Vec.filled<bool>(m.corners.len(), false)
+    for t in m.triangles { for i in [t.a, t.b, t.c] { used[i] = true } }
+    let which = [i for i in 0..used.len() if used[i]]
+    let (far, solid) = (Vec.filled<f64>(which.len(), std.f64.INFINITY), Mesh { corners: s.corners.clone(), triangles: s.triangles.clone() })
+    meeting([empty_box().with(m.corners[i]).wider(if high.is_finite() { high } else { low }) for i in which], solid.boxes()) { i, k =>
+        let t = s.triangles[k]
+        if far[i] >= low { far[i] = far[i].min(m.corners[which[i]].to_triangle(s.corners[t.a], s.corners[t.b], s.corners[t.c])) }
+    }
+    [which[i] for i in 0..which.len() if far[i] < low || far[i] > high]
+}
+/// how far a point is from a triangle
+priv fn V3.to_triangle(p: V3, a: V3, b: V3, c: V3) -> f64 {
+    let (up, inside, out): (V3, bool, f64) = (b.minus(a).cross(c.minus(a)), true, 1e300)
+    for (x, y) in [(a, b), (b, c), (c, a)] {
+        let (way, to) = (y.minus(x), p.minus(x))
+        if up.cross(way).dot(to) >= 0.0 { continue }  // only sides that it is beyond can be nearest
+        inside = false
+        let from = to.minus(way.times((to.dot(way) / way.dot(way)).clamp(0.0, 1.0)))
+        out = out.min(from.dot(from))
+    }
+    if inside { p.minus(a).dot(up).abs() / up.length().max(TINY) } else { out.sqrt() }
 }

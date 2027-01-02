@@ -1,7 +1,7 @@
 // a flat outline from its corners
 namespace engine
 
-pub fn polygon(corners: Vec<V3>) -> Outline needs { Kernel } fails { Bad } {
+pub fn polygon(corners: Vec<V3>) -> Outline fails { Bad } {
     if corners.len() < 3 { fail Bad { text: "a polygon needs three corners" } }
     let ring: Vec<V2> = []
     let area: f64 = 0.0
@@ -14,6 +14,6 @@ pub fn polygon(corners: Vec<V3>) -> Outline needs { Kernel } fails { Bad } {
     if area < 0.0 { ring.reverse() }
     let outline = outline_of([ring])
     if outline.area() < SAME * SAME { fail Bad { text: "this polygon has no area" } }
-    if (outline.area() - area.abs()).abs() > SHARE * outline.area() { fail Bad { text: "the outline of this polygon crosses itself" } }
+    if (outline.area() - area.abs()).abs() > SAME * outline.around() { fail Bad { text: "the outline of this polygon crosses itself" } }
     outline
 }

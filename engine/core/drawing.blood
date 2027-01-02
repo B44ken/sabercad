@@ -2,12 +2,12 @@
 namespace engine
 
 /// the shape itself, worked out
-pub fn Graph.shape(mut g: Graph, id: u64) -> view Shape needs { Kernel } fails { Bad } {
+pub fn Graph.shape(mut g: Graph, id: u64) -> view Shape fails { Bad } {
     g.draw(id, 1.0)?
     g.drawn(id, 1.0)
 }
 /// what it is made from first. by hand and not by recursion, as a loop can make thousands of steps
-pub fn Graph.draw(mut g: Graph, id: u64, larger: f64) needs { Kernel } fails { Bad } {
+pub fn Graph.draw(mut g: Graph, id: u64, larger: f64) fails { Bad } {
     let todo: Vec<(u64, f64)> = [(id, larger)]
     while todo.len() > 0 {
         let (id, larger) = todo[todo.len() - 1]
@@ -19,20 +19,11 @@ pub fn Graph.draw(mut g: Graph, id: u64, larger: f64) needs { Kernel } fails { B
         let _ = todo.try_pop()
         if g.is_drawn(id, larger) { continue }
         let shape = g.worked_out(id, larger)?
-        g.keep(id, larger, g.fine_up_to(id, larger), shape)
+        let fine = g.fine_up_to(id, larger)
+        g.nodes[id].drawn.push(Drawn { larger, fine, shape })
         if !g.nodes[id].round { g.forget_make(id) }
     }
 }
-pub fn Graph.keep(mut g: Graph, id: u64, larger: f64, fine: f64, s: Shape) needs { C } {
-    let shape = Shape {
-        points: s.points.clone(), curves: s.curves.clone(), ball: s.ball
-        flats: [Flat { outline: flat.outline.kept(), plane: flat.plane } for flat in s.flats]
-        solid: if s.solid is .Some(solid) { .Some(solid.kept()) } else { .None }
-        column: if s.column is .Some(Column { flat, way }) { .Some(Column { flat: Flat { outline: flat.outline.kept(), plane: flat.plane }, way }) } else { .None }
-    }
-    g.nodes[id].drawn.push(Drawn { larger, fine, shape })
-}
-
 pub fn Graph.drawn_at(g: Graph, id: u64, larger: f64) -> Option<u64> { g.nodes[id].drawn.find_index({ one => one.larger <= larger && larger <= one.fine }) }
 pub fn Graph.is_drawn(g: Graph, id: u64, larger: f64) -> bool { g.drawn_at(id, larger).is_some() }
 pub fn Graph.drawn(g: Graph, id: u64, larger: f64) -> view Shape {
@@ -60,7 +51,7 @@ priv fn Graph.fine_up_to(g: Graph, id: u64, larger: f64) -> f64 {
 }
 
 /// a shape made from others that are drawn already, at most this much off
-pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape needs { Kernel } fails { Bad } {
+pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape fails { Bad } {
     match make {
         .Disc { radius } => flat_shape(circle(radius, sides(radius, off))),
         .Sphere { radius } => Shape {
@@ -80,7 +71,7 @@ pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape needs { Ker
             let curves = a.curves.clone()
             curves.append_cloned(b.curves)
             let flats = a.flats.clone()
-            flats.append_copy(b.flats)
+            flats.append_cloned(b.flats)
             gathered(points, move curves, flats, [a.to_owned(), b.to_owned()])
         }
         .Times { .. } => product(args[0], args[1], off),
@@ -89,17 +80,17 @@ pub fn drawn_from(make: Make, args: [view Shape], off: f64) -> Shape needs { Ker
         .Revolve { angle, .. } => revolved_shape(args[0], angle, off)?,
         .Twist { angle, .. } => args[0].twisted(angle, off),
         .Shrink { by, .. } => shrunk(args[0], by, off)?,
-        .Soften { by, inside, .. } => softened(args[0], by, inside, off),
+        .Soften { deep, by, .. } => args[0].shrunk_times(deep, by, off)?,
         .Given | .Cut { .. } => Shape {},  // these are never drawn from here
     }
 }
 /// two circles with as many corners each, or one and a point, and what lies between
-priv fn cone(r1: f64, r2: f64, h: f64, around: u64) -> Solid needs { Kernel } {
+priv fn cone(r1: f64, r2: f64, h: f64, around: u64) -> Solid {
     let corners: Vec<V3> = []
     let ends: Vec<(f64, f64)> = [(r1, 0.0), (r2, h)]
     for (r, z) in ends {
         if r == 0.0 { corners.push(v3(0.0, 0.0, z)); continue }
-        for p in all_of(circle(r, around).neat_rings()) { corners.push(v3(p.x, p.y, z)) }
+        for p in all_of(circle(r, around).rings) { corners.push(v3(p.x, p.y, z)) }
     }
     hull_of(corners)
 }

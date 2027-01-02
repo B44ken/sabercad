@@ -2,16 +2,17 @@
 // together, or a cut that goes all the way through one, are worked out in the plane, which is much less work
 namespace engine
 
-@derive(Copy) pub struct Column { pub flat: Flat, pub way: V3 }
+pub struct Column { pub flat: Flat, pub way: V3 }
 
-pub fn Flat.column(flat: Flat, way: V3) -> Shape needs { Kernel } {
+pub fn Flat.column(move flat: Flat, way: V3) -> Shape {
+    let solid = flat.pushed(way)
     let column = Column { flat, way }
-    Shape { solid: .Some(flat.pushed(way)), column: if column.is_straight() { .Some(column) } else { .None } }
+    Shape { solid: .Some(solid), column: if column.is_straight() { .Some(column) } else { .None } }
 }
 
 /// the solid a flat leaves behind when it moves along `way`, which leads out of its plane
-pub fn Flat.pushed(f: Flat, way: V3) -> Solid needs { Kernel } {
-    let rings = f.outline.neat_rings()
+pub fn Flat.pushed(f: Flat, way: V3) -> Solid {
+    let rings = f.outline.rings
     let corners = [f.plane.in_space(p) for p in all_of(rings)]
     let count = corners.len()
     for i in 0..count { corners.push(corners[i].plus(way)) }
@@ -33,7 +34,7 @@ pub fn Flat.pushed(f: Flat, way: V3) -> Solid needs { Kernel } {
     Mesh { corners, triangles }.solid()
 }
 priv fn Column.is_straight(c: Column) -> bool { c.way.cross(c.flat.plane.rows.z).length() < SHARE * c.way.length() }
-pub fn Column.placed(c: Column, by: Placing) -> Option<Column> needs { Kernel } {
+pub fn Column.placed(c: Column, by: Placing) -> Option<Column> {
     let out = Column { flat: c.flat.placed(by), way: c.way.at(by.turn) }
     if out.is_straight() { .Some(out) } else { .None }
 }
@@ -50,26 +51,23 @@ priv fn Column.fits(a: Column, b: Column, how: How) -> bool {
 }
 
 /// the solids of all these shapes. first in the plane what can be, then the rest
-pub fn solids_together(shapes: [Shape], how: How) -> Shape needs { Kernel } {
-    let left: Vec<Shape> = [Shape { solid: one.solid, column: one.column } for one in shapes if one.solid.is_some()]
+pub fn solids_together(shapes: [Shape], how: How) -> Shape {
+    let left = [i for i in 0..shapes.len() if shapes[i].solid.is_some()]
     let done: Vec<Solid> = []
     while left.len() > 0 {
-        let first = left[0].clone()
-        let rest: Vec<Shape> = []
-        if first.column is .Some(column) && (how == .Add || done.len() == 0) {
-            let outlines: Vec<Outline> = [column.flat.outline]
-            for one in left[1..] {
-                if one.column is .Some(other) && column.fits(other, how) { outlines.push(column.flat.plane.view(other.flat)) } else { rest.push(one.clone()) }
-            }
-            if outlines.len() > 1 {
-                first = Flat { outline: boolean_flat(outlines, how), plane: column.flat.plane }.column(column.way)
-            }
-        } else {
-            rest = left[1..].to_vec()
+        let first = shapes[left[0]]
+        let (outlines, rest): (Vec<Outline>, Vec<u64>) = ([], [])
+        for i in left[1..] {
+            if first.column is .Some(column) && (how == .Add || done.len() == 0) && shapes[i].column is .Some(other) && column.fits(other, how) {
+                outlines.push(column.flat.plane.view(other.flat))
+            } else { rest.push(i) }
         }
-        if done.len() == 0 && rest.len() == 0 { return first }
-        if first.solid is .Some(solid) { done.push(solid) }
+        let shape = if first.column is .Some(column) && outlines.len() > 0 {
+            Flat { outline: column.flat.outline.combined(outlines, how), plane: column.flat.plane }.column(column.way)
+        } else if done.len() == 0 && rest.len() == 0 { first.clone() } else { Shape { solid: first.solid.clone() } }
+        if done.len() == 0 && rest.len() == 0 { return shape }
+        if shape.solid is .Some(solid) { done.push(solid.clone()) }
         left = move rest
     }
-    if done.len() == 0 { Shape {} } else { Shape { solid: .Some(boolean(done, how)) } }
+    if done.len() == 0 { Shape {} } else { Shape { solid: .Some(combined(done, how)) } }
 }

@@ -1,0 +1,64 @@
+// balls, and what an outline goes around when it turns
+namespace engine
+
+/// where row r of the upper half of a ball begins, counted from the pole down. each has r corners in each quarter
+priv fn row(r: u64) -> u64 { if r == 0 { 0 } else { 1 + 2 * r * (r - 1) } }
+
+/// eight triangles, each cut into n * n, blown up to a ball. sides: of a circle around it, 4 * n
+pub fn sphere(radius: f64, sides: u64) -> Solid {
+    let n = sides / 4
+    let bent = [(std.f64.HALF_PI * i.to_f64() / n.to_f64()).sin() for i in 0..=n]
+    let corners: Vec<V3> = []
+    let triangles: Vec<Triangle> = Vec.with_capacity(2 * sides * n)
+    for up in [1.0f64, -1.0f64] {
+        for r in 0..(if up > 0.0 { n + 1 } else { n }) { for k in 0..std.num.max(4 * r, 1) {
+            let i = if r == 0 { 0 } else { k % r }
+            let (s, c) = (std.f64.HALF_PI * (k / std.num.max(r, 1)).to_f64()).sin_cos()
+            corners.push(v3(bent[r - i] * c - bent[i] * s, bent[r - i] * s + bent[i] * c, bent[n - r] * up).unit().times(radius))
+        } }
+        let start = if up > 0.0 { 0 } else { row(n + 1) }  // the lower half ends with the last row of the upper one
+        for r in 0..n { for q in 0..4u64 { for i in 0..=r {
+            let below = if r + 1 == n { row(n) } else { start + row(r + 1) }
+            let (here, low) = (start + row(r), 4 * (r + 1))
+            let (a, b) = (below + q * (r + 1) + i, below + (q * (r + 1) + i + 1) % low)
+            let c = here + (q * r + i) % std.num.max(4 * r, 1)
+            triangles.push(if up > 0.0 { Triangle { a, b, c } } else { Triangle { a: b, b: a, c } })
+            if i == r { continue }
+            let d = here + (q * r + i + 1) % (4 * r)
+            triangles.push(if up > 0.0 { Triangle { a: c, b, c: d } } else { Triangle { a: b, b: c, c: d } })
+        } } }
+    }
+    Mesh { corners, triangles }.solid()
+}
+
+/// an outline with x >= 0 that turns around the z axis by so many degrees, with its y upwards. sides: of a full turn
+pub fn revolved(outline: Outline, sides: u64, angle: f64) -> Solid {
+    let whole = angle >= 360.0
+    let steps = if whole { sides } else { (sides.to_f64() * angle / 360.0 - SHARE).ceil().max(1.0).to_u64() }
+    let turns = [(angle * std.f64.PI / 180.0 * k.to_f64() / steps.to_f64()).sin_cos() for k in 0..(if whole { steps } else { steps + 1 })]
+    let (corners, triangles, places): (Vec<V3>, Vec<Triangle>, Vec<Turning>) = ([], [], [])
+    for p in all_of(outline.rings) {
+        let on_axis = p.x <= SAME
+        places.push(Turning { first: corners.len(), rows: if on_axis { 1 } else { turns.len() } })
+        for (s, c) in turns { corners.push(if on_axis { v3(0.0, 0.0, p.y) } else { v3(p.x * c, p.x * s, p.y) }); if on_axis { break } }
+    }
+    let first: u64 = 0
+    for ring in outline.rings {
+        for i in 0..ring.len() { for k in 0..steps {
+            let (p, q) = (places[first + i], places[first + (i + 1) % ring.len()])
+            if p.rows > 1 { triangles.push(Triangle { a: p.at(k), b: p.at(k + 1), c: q.at(k + 1) }) }
+            if q.rows > 1 { triangles.push(Triangle { a: p.at(k), b: q.at(k + 1), c: q.at(k) }) }
+        } }
+        first += ring.len()
+    }
+    if !whole {
+        for t in triangulated(outline.rings) {
+            triangles.push(Triangle { a: places[t.a].at(0), b: places[t.b].at(0), c: places[t.c].at(0) })
+            triangles.push(Triangle { a: places[t.a].at(steps), b: places[t.c].at(steps), c: places[t.b].at(steps) })
+        }
+    }
+    Mesh { corners, triangles }.neat()
+}
+/// a corner that turns, with one of its own in each row, or only one in the axis
+@derive(Copy) priv struct Turning { first: u64, rows: u64 }
+priv fn Turning.at(t: Turning, row: u64) -> u64 { t.first + row % t.rows }

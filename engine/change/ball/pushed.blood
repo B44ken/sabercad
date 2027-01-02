@@ -1,0 +1,256 @@
+// where each corner goes when all triangles around it move out by the radius of a ball, or in
+namespace engine
+
+priv const ROUND: f64 = 0.44  // an edge that bends less can be one between two sides of a circle: these have at least 16
+
+/// Exact: every triangle moves by just that. Inside: a corner moves in no further than it has to, so that the ball fits there. Back: all
+/// goes back to where it came from
+@derive(Copy, Eq) pub enum Aim { Exact, Inside, Back }
+
+/// around a corner are one or more groups of triangles. each group takes the corner to a place of its own. a triangle can be in two
+/// of them, one for each of its sides: then its corner opens into an arc
+pub struct Pushed {
+    pub start: Vec<u64> = []    // the group of each side at its start
+    pub end: Vec<u64> = []      // and at its end
+    pub push: Vec<V3> = []      // of each group: from the corner to its new place, if the ball has radius 1
+    pub right: bool = true      // whether all go where they should
+    first: Vec<u64> = []        // of each corner a side that starts there
+    pub joined: Vec<(u64, u64)> = []  // groups that all but meet, at the middle of something round
+    open: Vec<bool> = []        // of each side: whether a new group begins there, on the way around its start
+    split: Vec<bool> = []       // or in its triangle
+}
+/// what holds for all corners. off: how much a place may be off, for a ball of radius 1. step: an edge that opens less needs no arc
+@derive(Copy) priv struct Push { by: f64, off: f64, step: f64, aim: Aim }
+
+/// the group on the other side of the edge, at the start of this side
+@inline pub fn Surface.beyond(s: Surface, p: Pushed, side: u64) -> u64 { p.end[s.twin[side]] }
+
+pub fn Surface.pushed(s: Surface, by: f64, off: f64, aim: Aim) -> Pushed {
+    let (sides, sign) = (s.twin.len(), by.signum())
+    let how = push(by, off, aim)
+    let p = Pushed { start: Vec.filled<u64>(sides, 0), end: Vec.filled<u64>(sides, 0), open: [bend * sign >= how.step for bend in s.bend], split: Vec.filled<bool>(sides, false) }
+    let first = Vec.filled<u64>(s.corners.len(), NONE)
+    for side in 0..sides { if first[s.start(side)] == NONE { first[s.start(side)] = side } }
+    let short = Vec.filled<bool>(s.corners.len(), false)
+    if aim != .Back {  // where it is so round that all comes together sooner, it goes no further: from there on others are closer
+        let out = [if at == NONE { V3 {} } else { let ring = s.around(at); s.sum(ring, s.angles(ring)).unit() } for at in first]
+        for v in 0..first.len() { if first[v] != NONE && s.comes_together(s.around(first[v]), out, by) is .Some(far) {
+            short[v] = true
+            for side in s.around(first[v]) { p.start[side] = p.push.len(); p.end[before(side)] = p.push.len() }
+            p.push.push(out[v].times(far / by.abs()))
+        } }
+        for side in 0..sides { if short[s.start(side)] && short[s.end(side)] {
+            let (way, more) = (s.way(side), p.push[p.end[side]].minus(p.push[p.start[side]]).times(by))
+            if way.plus(more).dot(way) < 0.3 * way.dot(way) { p.joined.push((p.start[side], p.end[side])) }
+        } }
+    }
+    for v in 0..first.len() { if first[v] != NONE && !short[v] { p.settle(s, first[v], how) } }
+    p.first = first.clone()
+    if aim != .Exact { return p }
+    // where triangles turn over all around them has to go further apart. on the way in a fold mostly lies inside of others
+    let todo = [i for i in 0..s.triangles.len()]
+    while todo.len() > 0 {
+        let again: Set<u64> = Set.new()
+        for i in todo { if s.turns_over(p, i, by, if by > 0.0 { 0.5 * off } else { 5.0 * off }) {
+            let corners = [first[s.start(side)] for side in 3 * i..3 * i + 3]
+            let sharp = [s.around(at).any({ side => p.can_open(s, side, how.step) }) for at in corners]
+            for k in 0..3 { if sharp[k] == sharp.contains(true) && !short[s.start(corners[k])] { let _ = again.insert(corners[k]) } }
+        } }
+        todo.clear()
+        for at in again.items() { if p.take_apart(s, s.around(at), how) { p.settle(s, at, how); for side in s.around(at) { todo.push(side / 3) } } }
+    }
+    p
+}
+priv fn push(by: f64, off: f64, aim: Aim) -> Push {
+    let step = 2.0 * (1.0 / (1.0 + off / by.abs())).acos()
+    Push { by, off: off / by.abs(), step: if aim == .Exact { step } else { step.max(ROUND) }, aim }
+}
+/// takes what is around these corners further apart. false if there is nothing left to do
+pub fn Pushed.loosen(mut p: Pushed, s: Surface, some: Set<u64>, by: f64, off: f64, aim: Aim) -> bool {
+    let (how, more) = (push(by, off, aim), false)
+    for v in some.items() { if p.take_apart(s, s.around(p.first[v]), how) { p.settle(s, p.first[v], how); more = true } }
+    more
+}
+/// how far from a corner on a round part its neighbors on two sides across from each other come to where it goes, if the ball is larger
+priv fn Surface.comes_together(s: Surface, ring: [u64], out: [V3], by: f64) -> Option<f64> {
+    if ring.any({ side => s.bend[side].abs() >= ROUND }) { return .None }
+    let near: Vec<(V3, f64)> = []  // which way those are, and how far
+    for side in ring {
+        let way = s.way(side)
+        let closer = out[s.start(side)].minus(out[s.end(side)]).dot(way) * by
+        if way.dot(way) < closer && way.length() > THIN { near.push((way.unit(), way.dot(way) / closer * by.abs())) }
+    }
+    let least = by.abs()
+    for (one, far) in near { for (two, more) in near { if one.dot(two) < -0.5 { least = least.min(far.max(more)) } } }
+    if least < by.abs() { .Some(least) } else { .None }
+}
+/// all sides that start where this one does, one after the other
+priv fn Surface.around(s: Surface, side: u64) -> Vec<u64> {
+    let (out, at): (Vec<u64>, u64) = ([side], s.twin[before(side)])
+    while at != side { out.push(at); at = s.twin[before(at)] }
+    out
+}
+@inline priv fn Pushed.can_open(p: Pushed, s: Surface, side: u64, least: f64) -> bool { !p.open[side] && s.bend[side].abs() >= least }
+/// the sharpest edges first, and if there are none all others. false if nothing is left
+priv fn Pushed.take_apart(mut p: Pushed, s: Surface, ring: [u64], how: Push) -> bool {
+    let some = [side for side in ring if p.can_open(s, side, how.step)]
+    if some.len() == 0 { some = [side for side in ring if p.can_open(s, side, SHARE)] }
+    if how.aim == .Back {  // only edges that stick out
+        let most: f64 = SHARE
+        for side in ring { if !p.open[side] { most = most.max(s.bend[side]) } }
+        some = [side for side in ring if !p.open[side] && s.bend[side] >= 0.99 * most]
+    }
+    for side in some { p.open[side] = true }
+    some.len() > 0
+}
+
+/// finds the groups around the start of a side, and where they go. first all go together, but for those beside an edge that opens a gap.
+/// where a flat goes around such an edge it opens too, in one of its triangles. where that takes some to a wrong place they are taken apart
+priv fn Pushed.settle(mut p: Pushed, s: Surface, first: u64, how: Push) {
+    let ring = s.around(first)
+    let tried = ring.any({ side => p.split[side] })
+    loop {
+        // each triangle twice, once for each of its sides here. where do new groups begin?
+        let halves = 2 * ring.len()
+        let breaks = [h for h in 0..halves if if h % 2 == 0 { p.open[ring[h / 2]] } else { p.split[ring[h / 2]] }]
+        let right = true
+        for k in 0..std.num.max(breaks.len(), 1) {
+            let from = if breaks.len() == 0 { 0 } else { breaks[k] }
+            let to = if k + 1 < breaks.len() { breaks[k + 1] } else if breaks.len() == 0 { halves } else { breaks[0] + halves }
+            let some = [ring[h / 2 % ring.len()] for h in from..to]
+            let bends = [s.bend[ring[h / 2 % ring.len()]] for h in from..=to if h % 2 == 0 && !p.open[ring[h / 2 % ring.len()]]]
+            let push = s.push_of(some, bends, breaks.len() == 0, how)
+            for i in 0..some.len() { if (from + i) % 2 == 0 { p.start[some[i]] = p.push.len() } else { p.end[before(some[i])] = p.push.len() } }
+            p.push.push(push)
+            right = right && s.is_right(some, bends, push, how)
+        }
+        let single = breaks.len() == 1  // others closed a gap that has to stay open
+        if single && !tried {
+            tried = true
+            if s.facing(ring[breaks[0] / 2], how.by.signum()) is .Some(corner) { p.split[corner] = true; continue }
+        }
+        if right && !single && (how.aim != .Exact || ring.all({ side => !p.open[side] || s.arc_is_right(p, side, how) })) { return }
+        if !p.take_apart(s, ring, how) { p.right = false; return }
+    }
+}
+/// the triangle at the start of an edge that opens, that the middle of its arc goes into. a side of it starts there too
+priv fn Surface.facing(s: Surface, side: u64, sign: f64) -> Option<u64> {
+    let along = s.along[side]
+    let way = s.normals[side / 3].plus(s.normals[s.twin[side] / 3]).times(sign)
+    for at in s.around(side)[1..] {
+        let (up, from, to) = (s.normals[at / 3], s.way(at), s.way(before(at)).times(-1.0))
+        if up.dot(along).abs() > 0.1 {
+            let flat = way.minus(along.times(way.dot(up) / along.dot(up)))
+            if from.cross(flat).dot(up) >= 0.0 && flat.cross(to).dot(up) >= 0.0 && from.cross(to).dot(up) > 0.0 { return .Some(at) }
+        }
+    }
+    .None
+}
+
+/// of triangles, given as sides, at their starts. one of none still counts a little
+priv fn Surface.angles(s: Surface, some: [u64]) -> Vec<f64> {
+    [{ let (one, two) = (s.way(side), s.way(before(side))); one.cross(two).length().atan2(-one.dot(two)) + 1e-6 } for side in some]
+}
+/// where these go, each as much as its angle
+priv fn Surface.sum(s: Surface, some: [u64], angles: [f64]) -> V3 {
+    let out = V3 {}
+    for i in 0..some.len() { out = out.plus(s.goal[some[i]].times(angles[i])) }
+    out
+}
+/// where a group goes. some: its triangles, as sides that start here. bends: between them. whole: whether these are all around
+priv fn Surface.push_of(s: Surface, some: [u64], bends: [f64], whole: bool, how: Push) -> V3 {
+    let angles = s.angles(some)
+    let sum = s.sum(some, angles)
+    if how.aim == .Inside {
+        if !bends.any({ bend => bend.abs() >= how.step }) { return s.solved(some, angles, sum.times(1.0 / sum.length().max(SHARE)), 0.01) }
+        // 1 or more along each normal, but no further than that takes (Hildreth)
+        let (out, much) = (V3 {}, Vec.filled<f64>(some.len(), 0.0))
+        for _ in 0..40 {
+            let most: f64 = 0.0
+            for i in 0..some.len() {
+                let n = s.normals[some[i] / 3]
+                let more = (1.0 - n.dot(out)).max(-much[i])
+                much[i] += more
+                out = out.plus(n.times(more))
+                most = most.max(more.abs())
+            }
+            if most < 1e-4 { break }
+        }
+        return out
+    }
+    if how.aim == .Exact { return s.solved(some, angles, sum.times(1.0 / sum.length().max(SHARE)), 0.01) }
+    // back to the corner it came from if all goes there, or if that is about where it goes. else to the middle between all that differ
+    let home = if s.home[s.start(some[0])] is .Some(place) { place.minus(s.corners[s.start(some[0])]).times(1.0 / how.by) } else { v3(std.f64.INFINITY, 0.0, 0.0) }
+    if whole && home.x.is_finite() { return home }
+    for side in some { if s.root[side / 3] is .Edge(_) && s.is_right(some, bends, s.goal[side], how) { return s.goal[side] } }
+    let goals: Vec<V3> = []
+    for side in some { if !goals.any({ goal => goal.minus(s.goal[side]).length() < 1e-5 }) { goals.push(s.goal[side]) } }
+    let (middle, far) = (V3 {}, 0.0f64)
+    for goal in goals { middle = middle.plus(goal) }
+    middle = middle.unit()
+    for goal in goals { far += goal.dot(goal) / goal.dot(middle).max(0.1) / goals.len().to_f64() }
+    middle = middle.times(far)
+    if goals.len() == 2 {  // where both planes meet
+        let (one, two, both) = (goals[0].dot(goals[0]), goals[1].dot(goals[1]), goals[0].dot(goals[1]))
+        let part = 1.0 / (one * two - both * both).max(TINY)
+        let place = goals[0].times(two * (one - both) * part).plus(goals[1].times(one * (two - both) * part))
+        if place.minus(middle).length() < 0.1 { middle = place }
+    }
+    let out = s.solved(some, angles, middle, 0.1)
+    if home.minus(out).length() < how.off { home } else { out }
+}
+/// 1 along each normal, or as nearly as it can: least squares. soft: keeps it from going far sideways for next to nothing
+priv fn Surface.solved(s: Surface, some: [u64], angles: [f64], first: V3, soft: f64) -> V3 {
+    let (out, lean) = (first, Matrix { x: v3(soft, 0.0, 0.0), y: v3(0.0, soft, 0.0), z: v3(0.0, 0.0, soft) })
+    for i in 0..some.len() {
+        let (root, much) = (s.root[some[i] / 3], angles[i])
+        lean = Matrix { x: lean.x.plus(root.away(v3(much, 0.0, 0.0))), y: lean.y.plus(root.away(v3(0.0, much, 0.0))), z: lean.z.plus(root.away(v3(0.0, 0.0, much))) }
+    }
+    lean = lean.inverse()
+    for _ in 0..8 {
+        let miss = V3 {}
+        for i in 0..some.len() { miss = miss.plus(s.root[some[i] / 3].away(s.goal[some[i]].minus(out)).times(angles[i])) }
+        out = out.plus(miss.at(lean))
+    }
+    out
+}
+/// whether a group goes where it should, but for as much as it may be off
+priv fn Surface.is_right(s: Surface, some: [u64], bends: [f64], push: V3, how: Push) -> bool {
+    let sharp = bends.any({ bend => bend.abs() >= how.step })
+    if how.aim == .Inside && !sharp { return true }
+    if some.any({ side => s.root[side / 3].away(push.minus(s.goal[side])).length() > 2.0 * how.off }) { return false }
+    let hollow = bends.any({ bend => bend * how.by < 0.0 })  // with an edge that closes
+    how.aim != .Exact || push.length() - 1.0 <= (if hollow { 3.0 } else { 1.5 * how.off })  // where walls all but touch they meet far away
+}
+/// the same for both groups beside an edge that is open
+priv fn Surface.arc_is_right(s: Surface, p: Pushed, side: u64, how: Push) -> bool {
+    let (one, two, along, bend) = (p.push[p.start[side]], p.push[s.beyond(p, side)], s.along[side], s.bend[side] * how.by.signum())
+    // over an edge that closes the walls on both sides have to go through each other, or a gap is left
+    if bend <= 0.0 { return how.by.signum() * one.cross(two).dot(along) <= SHARE }
+    // the middle of an arc is as far from its edge as both its ends
+    let middle = one.plus(two).times(0.5 / (bend / 2.0).cos().max(0.1))
+    (middle.cross(along).length() - 1.0).abs() <= 2.0 * how.off
+}
+
+/// one that comes together to a line is all right, and so is a fold no larger than this
+priv fn Surface.turns_over(s: Surface, p: Pushed, i: u64, by: f64, fold: f64) -> bool {
+    let t = s.triangles[i]
+    for ends in [false, true] {
+        let spots = [s.corners[t.corner(k)].plus(p.push[if ends { p.end[before(3 * i + k)] } else { p.start[3 * i + k] }].times(by)) for k in 0..3u64]
+        let (one, two) = (spots[1].minus(spots[0]), spots[2].minus(spots[0]))
+        if one.cross(two).dot(s.normals[i]) < -fold * one.length().max(two.length()) { return true }
+    }
+    false
+}
+
+/// from one way to another in an arc. part: how far, of 1
+pub fn on_arc(one: V3, two: V3, part: f64) -> V3 {
+    let bend = one.cross(two).length().atan2(one.dot(two))
+    let way = one.unit().times(((1.0 - part) * bend).sin()).plus(two.unit().times((part * bend).sin()))
+    way.unit().times(one.length() * (1.0 - part) + two.length() * part)
+}
+
+/// the triangles beside edges that close, but aren't joined: they go through each other
+pub fn Surface.unjoined(s: Surface, p: Pushed, sign: f64) -> Vec<u64> {
+    [side / 3 for side in 0..s.twin.len() if s.bend[side] * sign < 0.0 && (p.start[side] != s.beyond(p, side) || p.end[side] != p.start[s.twin[side]])]
+}
