@@ -8,5 +8,6 @@ if [ "$1" = web ]; then
 else
   cargo build --release
   case $(uname) in Darwin) end=dylib ;; *) end=so ;; esac
+  rm -f ../saber/core/libsaber.$end # macOS kills what loads a signed library that was written over
   cp target/release/libsaber.$end ../saber/core/
 fi
