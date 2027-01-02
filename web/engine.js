@@ -3,11 +3,10 @@ const BROKEN = 'a mistake in the engine of saber itself, please report it. The e
 
 export async function load() {
   const { instance: { exports: c } } = await WebAssembly.instantiate(await file())
-  c.__wasm_call_ctors()
   const graph = c.saber_open()
   let broken = false
 
-  const room = size => c.blood_alloc(size || 1, 16) >>> 0
+  const room = size => c.saber_room(size) >>> 0
   // calls with lists that lie in the engine's memory meanwhile, each as its place and its length
   function call(name, ...lists) {
     if (broken) throw new Error(BROKEN)
@@ -15,7 +14,7 @@ export async function load() {
     try {
       lists.forEach((list, i) => new Uint8Array(c.memory.buffer, places[i]).set(bytes(list)))
       const out = Number(c[name](graph, ...lists.flatMap((list, i) => [places[i], list.length])))
-      lists.forEach((list, i) => c.blood_free(places[i], list.byteLength || 1))
+      lists.forEach((list, i) => c.saber_free(places[i], list.byteLength))
       return out
     } catch (error) {
       broken = true
@@ -30,7 +29,7 @@ export async function load() {
     const place = room(size)
     c.saber_answer(graph, place, size)
     const out = new Uint8Array(c.memory.buffer, place, size).slice()
-    c.blood_free(place, size || 1)
+    c.saber_free(place, size)
     return out
   }
   return {

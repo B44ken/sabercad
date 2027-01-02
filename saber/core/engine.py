@@ -1,4 +1,4 @@
-"""the library in Blood that holds all shapes and does all the work. here a shape is only its number"""
+"""the library in Rust that holds all shapes and does all the work. here a shape is only its number"""
 import sys
 from ctypes import POINTER, PyDLL, c_char_p, c_double, c_int64, c_size_t, c_uint64, create_string_buffer
 from os.path import abspath, dirname, exists
@@ -9,7 +9,7 @@ name = 'libsaber.dylib' if sys.platform == 'darwin' else 'libsaber.so'
 file = f'{root}/saber/core/{name}'
 if not exists(file):
     raise ImportError(f"saber's engine is not built yet. This builds it:\n"
-                      f'cd {root}/engine; blood build --emit cdylib -o ../saber/core/{name}')
+                      f'{root}/engine/build.sh')
 library = PyDLL(file)  # one call at a time, whatever thread it comes from
 LIST = [POINTER(c_double), c_size_t]
 SHAPES = [POINTER(c_uint64), c_size_t]
@@ -38,7 +38,7 @@ def ask(what, *shapes):
 
 
 def checked(out):
-    if out == -1 or out == 0 and library.blood_last_trap_code():
+    if out == -1:
         raise RuntimeError('a mistake in the engine of saber itself, please report it. Python has to start again')
     if out < 0:
         raise ValueError(answer(-out).decode())
